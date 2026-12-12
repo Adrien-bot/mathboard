@@ -150,6 +150,18 @@ The Graph tool uses the existing product-event adapter and committed board-opera
 
 UI committed Plot creations, real edits, and deletions retain the existing engagement/action milestones; local-agent and MCP operations do not become human actions. No LaTeX, board content, object/board IDs, error messages, coordinates, parameter symbols, numeric values, or slider previews are transmitted. The native desktop transport uses the same event taxonomy; its post-2026-11-06 forwarding behavior relies on caller-owned metadata minimization rather than a Rust event allowlist.
 
+## Texify (handwriting to formula) funnel
+
+| Interaction | Event | Allowed metadata |
+| --- | --- | --- |
+| Explicit Texify tool selection (button or X) | `texify_tool_selected` | none |
+| Accept a suggestion (directly or after Edit) | `texify_accepted` | `engine=texo\|myscript` |
+| Ask for another suggestion | `texify_retried` | `engine=texo\|myscript` |
+| Close the review without accepting | `texify_cancelled` | none |
+| No usable suggestion or a recognizer error | `texify_failed` | none |
+
+No LaTeX, images, strokes, coordinates, keys or error messages are transmitted. The accepted formula is also counted once by the existing `object_created` event.
+
 ## Formula funnel
 
 Measure Formula intent → open → assist interaction → submit → success/failure, separately from create/edit cancellation. Do **not** send LaTeX, formula HTML, coordinates, error messages, or user identifiers.

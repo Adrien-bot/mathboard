@@ -71,6 +71,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <button
         type="button"
         class="tool-button tool-button--shortcut tool-secondary"
+        :class="{ selected: selected === 'texify' }"
+        :aria-pressed="selected === 'texify'"
+        aria-label="Texify"
+        title="Texify: turn handwriting into a formula (X)"
+        @click="select('texify')"
+      >
+        <font-awesome-icon :icon="['fas', 'wand-magic']" />
+        <span class="tool-shortcut-hint" aria-hidden="true">{{ getToolShortcutHint('texify') }}</span>
+      </button>
+      <button
+        type="button"
+        class="tool-button tool-button--shortcut tool-secondary"
         :class="{ selected: selected === 'formula' }"
         :aria-pressed="selected === 'formula'"
         aria-label="Formula"

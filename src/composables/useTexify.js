@@ -1,0 +1,229 @@
+/*
+MathBoard
+
+Copyright (C) 2026 Giacomo Bartoloni
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+import { ref, watch } from 'vue'
+import { ANALYTICS_EVENTS, ANALYTICS_TEXIFY_ENGINES } from '../analytics/events.js'
+
+export const TEXIFY_STATUS = Object.freeze({
+  LOADING: 'loading',
+  WORKING: 'working',
+  READY: 'ready',
+  EXHAUSTED: 'exhausted',
+  ERROR: 'error',
+  EMPTY_REGION: 'empty-region',
+})
+
+const engineMetadata = (engineId) => (
+  Object.values(ANALYTICS_TEXIFY_ENGINES).includes(engineId) ? { engine: engineId } : {}
+)
+
+/**
+ * Owns one Texify review at a time: region → suggestion → Accept / Retry / Edit / Cancel.
+ * Board mutations stay in DrawBoard (one history command per Accept).
+ */
+export function useTexify({ drawBoardRef, selectedTool, trackEvent, texifyService }) {
+  const texifyReview = ref(null)
+  let request = null
+  let abort = null
+  let noticeTimer = null
+  let preloaded = false
+
+  const engine = texifyService?.engine('texo')
+  engine?.onProgress?.(({ file, loaded, total }) => {
+    if (!request || !texifyReview.value || texifyReview.value.status !== TEXIFY_STATUS.LOADING) return
+    request.progress[file] = { loaded, total }
+    const parts = Object.values(request.progress)
+    const sum = (key) => parts.reduce((value, part) => value + (part[key] || 0), 0)
+    const totalBytes = sum('total')
+    texifyReview.value = { ...texifyReview.value, progress: totalBytes ? Math.min(1, sum('loaded') / totalBytes) : null }
+  })
+
+  const anchor = () => drawBoardRef.value?.texifyClientRect?.() ?? null
+
+  const stop = () => {
+    abort?.abort()
+    abort = null
+  }
+
+  const close = () => {
+    stop()
+    clearTimeout(noticeTimer)
+    request = null
+    texifyReview.value = null
+    drawBoardRef.value?.clearTexifyRegion?.()
+  }
+
+  const runNext = async () => {
+    if (!request) return
+    stop()
+    const current = request
+    const controller = new AbortController()
+    abort = controller
+    texifyReview.value = { ...texifyReview.value, status: TEXIFY_STATUS.WORKING, anchor: anchor() }
+    drawBoardRef.value?.setTexifyBusy?.(true)
+    try {
+      const candidate = await current.session.next({
+        signal: controller.signal,
+        onLoading: () => {
+          if (request === current) {
+            texifyReview.value = { ...texifyReview.value, status: TEXIFY_STATUS.LOADING, progress: null }
+          }
+        },
+      })
+      if (request !== current) return
+      if (candidate) {
+        current.candidate = candidate
+        current.attempts += 1
+        texifyReview.value = {
+          status: TEXIFY_STATUS.READY,
+          latex: candidate.latex,
+          engineId: candidate.engineId,
+          attempt: current.attempts,
+          canRetry: current.session.remaining > 0,
+          anchor: anchor(),
+        }
+      } else {
+        trackEvent(ANALYTICS_EVENTS.TEXIFY_FAILED)
+        texifyReview.value = {
+          ...texifyReview.value,
+          status: current.attempts ? TEXIFY_STATUS.EXHAUSTED : TEXIFY_STATUS.ERROR,
+          latex: current.candidate?.latex ?? null,
+          engineId: current.candidate?.engineId ?? null,
+          canRetry: false,
+          message: current.attempts ? 'No other suggestion.' : 'No formula recognized here.',
+          anchor: anchor(),
+        }
+      }
+    } catch (error) {
+      if (error?.code === 'texify_cancelled' || request !== current) return
+      trackEvent(ANALYTICS_EVENTS.TEXIFY_FAILED)
+      texifyReview.value = {
+        ...texifyReview.value,
+        status: TEXIFY_STATUS.ERROR,
+        canRetry: current.session.remaining > 0,
+        message: error?.code === 'texify_timeout' ? 'Recognition took too long.' : (error?.message || 'Recognition failed.'),
+        anchor: anchor(),
+      }
+    } finally {
+      if (abort === controller) abort = null
+      if (request === current) drawBoardRef.value?.setTexifyBusy?.(false)
+    }
+  }
+
+  const onTexifyRegion = ({ ids, strokes, bounds, image }) => {
+    if (!texifyService) return
+    stop()
+    clearTimeout(noticeTimer)
+    request = {
+      ids, bounds, attempts: 0, candidate: null, progress: {},
+      session: texifyService.createSession({ strokes, bounds, image }),
+    }
+    texifyReview.value = { status: TEXIFY_STATUS.WORKING, anchor: anchor() }
+    runNext()
+  }
+
+  const onTexifyEmpty = () => {
+    close()
+    texifyReview.value = { status: TEXIFY_STATUS.EMPTY_REGION, message: 'No handwriting in this area.', anchor: null }
+    noticeTimer = setTimeout(() => {
+      if (texifyReview.value?.status === TEXIFY_STATUS.EMPTY_REGION) texifyReview.value = null
+    }, 2500)
+  }
+
+  const acceptLatex = async (latex) => {
+    const current = request
+    if (!current || !latex) return false
+    const engineId = current.candidate?.engineId
+    const accepted = await drawBoardRef.value?.acceptTexify({ ids: current.ids, latex, bounds: current.bounds })
+    if (request === current) close()
+    if (accepted) trackEvent(ANALYTICS_EVENTS.TEXIFY_ACCEPTED, engineMetadata(engineId))
+    return Boolean(accepted)
+  }
+
+  const acceptTexify = () => acceptLatex(texifyReview.value?.latex)
+
+  const retryTexify = () => {
+    if (!request || !texifyReview.value?.canRetry) return
+    trackEvent(ANALYTICS_EVENTS.TEXIFY_RETRIED, engineMetadata(request.candidate?.engineId))
+    runNext()
+  }
+
+  const cancelTexify = () => {
+    if (!request && !texifyReview.value) return
+    if (request) trackEvent(ANALYTICS_EVENTS.TEXIFY_CANCELLED)
+    close()
+  }
+
+  /** Hands the current suggestion to the Formula editor; its Insert accepts it. */
+  const editTexify = () => {
+    if (!request) return null
+    stop()
+    const latex = texifyReview.value?.latex ?? ''
+    texifyReview.value = { ...texifyReview.value, editing: true }
+    return latex
+  }
+
+  const isEditingTexify = () => Boolean(request && texifyReview.value?.editing)
+
+  const resumeTexifyReview = () => {
+    if (texifyReview.value?.editing) texifyReview.value = { ...texifyReview.value, editing: false, anchor: anchor() }
+  }
+
+  /** Enter accepts and Escape cancels while a review is open; other shortcuts wait. */
+  const handleTexifyKeyDown = (event) => {
+    const review = texifyReview.value
+    if (!review || review.status === TEXIFY_STATUS.EMPTY_REGION || review.editing) return false
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      cancelTexify()
+      return true
+    }
+    if (event.key === 'Enter' && review.status === TEXIFY_STATUS.READY) {
+      if (event.target?.closest?.('button, input, textarea, select, details')) return false
+      event.preventDefault()
+      acceptTexify()
+      return true
+    }
+    if (event.target?.closest?.('.texify-review')) return false
+    // Keep tool letters (R, C, …) from changing tools under an open review.
+    return !(event.ctrlKey || event.metaKey)
+  }
+
+  watch(selectedTool, (tool, previous) => {
+    if (tool === 'texify' && !preloaded) {
+      preloaded = true
+      texifyService?.preload()
+    }
+    if (previous === 'texify' && tool !== 'texify' && !isEditingTexify()) cancelTexify()
+  })
+
+  return {
+    texifyReview,
+    onTexifyRegion,
+    onTexifyEmpty,
+    acceptTexify,
+    acceptLatex,
+    retryTexify,
+    cancelTexify,
+    editTexify,
+    isEditingTexify,
+    resumeTexifyReview,
+    handleTexifyKeyDown,
+  }
+}

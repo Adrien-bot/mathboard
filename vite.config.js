@@ -96,6 +96,13 @@ export default defineConfig(({ mode }) => ({
     ...(mode === 'e2e' ? [e2eEntryPlugin()] : []),
     ...(mode === 'agent' ? [localAgentModePlugin()] : []),
   ],
+  resolve: {
+    alias: {
+      // Texify serves the ONNX Runtime WebAssembly build from MathBoard itself (no CDN).
+      // The package's export map hides dist/, so the worker reaches it through this alias.
+      '@texify-ort': fileURLToPath(new URL('./node_modules/@huggingface/transformers/dist', import.meta.url)),
+    },
+  },
   clearScreen: false,
   server: {
     port: 5173,

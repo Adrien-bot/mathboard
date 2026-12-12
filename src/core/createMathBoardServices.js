@@ -21,6 +21,31 @@ import { BoardObjectPolicy } from '../board/BoardObjectPolicy.js'
 import { MathJaxRuntime } from '../formulas/MathJaxRuntime.js'
 import { MathJaxSvgFormulaRenderer } from '../formulas/MathJaxSvgFormulaRenderer.js'
 import { createPlotRenderCoordinator } from '../plots/PlotRenderCoordinator.js'
+import { TexifyService } from '../texify/TexifyService.js'
+import { TexoEngine } from '../texify/engines/TexoEngine.js'
+import { MyScriptEngine } from '../texify/engines/MyScriptEngine.js'
+import { createTexifySettings } from '../texify/texifySettings.js'
+
+// KaTeX loads on first use, like the Formula editor, to keep it out of first paint.
+async function katexAccepts(latex) {
+  try {
+    const { default: katex } = await import('katex')
+    katex.renderToString(latex, { throwOnError: true, displayMode: true })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Texify engines are created lazily: the worker and model load on first use. */
+export function createTexifyService() {
+  const settings = createTexifySettings()
+  return new TexifyService({
+    engines: [new TexoEngine(), new MyScriptEngine({ getKeys: () => settings.myscriptKeys() })],
+    settings,
+    validateLatex: katexAccepts,
+  })
+}
 
 /**
  * Application services composed at bootstrap. Callers should receive these
@@ -31,10 +56,12 @@ export function createMathBoardServices() {
   const mathJaxRuntime = new MathJaxRuntime()
   const formulaRenderer = new MathJaxSvgFormulaRenderer(mathJaxRuntime)
   const plotRenderCoordinator = createPlotRenderCoordinator()
+  const texifyService = createTexifyService()
 
   return {
     boardObjectPolicy,
     formulaRenderer,
     plotRenderCoordinator,
+    texifyService,
   }
 }

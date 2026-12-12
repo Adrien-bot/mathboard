@@ -28,7 +28,7 @@ const DELETION_TYPES = new Set([
   ANALYTICS_OBJECT_TYPES.GROUP, ANALYTICS_OBJECT_TYPES.UNKNOWN,
 ])
 const SHAPES = new Set(Object.values(ANALYTICS_SHAPES))
-const COMMAND_TYPES = new Set(['add', 'batch-add', 'modify', 'replace', 'delete', 'duplicate', 'group', 'ungroup', 'recolor'])
+const COMMAND_TYPES = new Set(['add', 'batch-add', 'modify', 'replace', 'replace-many', 'delete', 'duplicate', 'group', 'ungroup', 'recolor'])
 const MAX_ROOTS = 10000
 
 function safeCall(fn, ...args) {

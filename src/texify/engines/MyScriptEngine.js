@@ -1,0 +1,113 @@
+/*
+MathBoard
+
+Copyright (C) 2026 Giacomo Bartoloni
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+/**
+ * MyScript Cloud math recognizer, using the person's own free developer keys.
+ * Keys stay in this browser's localStorage; they never enter board files or links.
+ * Strokes are sent to cloud.myscript.com only when this engine is chosen.
+ */
+
+export const MYSCRIPT_BATCH_URL = 'https://cloud.myscript.com/api/v4.0/iink/batch'
+const SAMPLE_INTERVAL_MS = 8
+const STROKE_GAP_MS = 120
+
+export async function signMyScriptBody(body, applicationKey, hmacKey, subtle = globalThis.crypto?.subtle) {
+  const encoder = new TextEncoder()
+  const key = await subtle.importKey('raw', encoder.encode(applicationKey + hmacKey),
+    { name: 'HMAC', hash: { name: 'SHA-512' } }, false, ['sign'])
+  const signature = new Uint8Array(await subtle.sign('HMAC', key, encoder.encode(body)))
+  return Array.from(signature, (byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
+/**
+ * Builds the batch request. Fabric pen paths carry no timing, so points get
+ * synthetic, increasing timestamps in drawing (z-) order.
+ */
+export function buildMyScriptRequest(strokes, bounds) {
+  let time = 0
+  const wire = strokes.map((points) => {
+    const stroke = { pointerType: 'PEN', x: [], y: [], t: [] }
+    for (const { x, y } of points) {
+      stroke.x.push(Math.round((x - bounds.left) * 100) / 100)
+      stroke.y.push(Math.round((y - bounds.top) * 100) / 100)
+      stroke.t.push(time)
+      time += SAMPLE_INTERVAL_MS
+    }
+    time += STROKE_GAP_MS
+    return stroke
+  })
+  return {
+    configuration: {
+      lang: 'en_US',
+      math: { mimeTypes: ['application/x-latex'], solver: { enable: false } },
+      export: { jiix: { strokes: false } },
+    },
+    xDPI: 96,
+    yDPI: 96,
+    contentType: 'Math',
+    width: Math.ceil(bounds.width) + 1,
+    height: Math.ceil(bounds.height) + 1,
+    strokeGroups: [{ strokes: wire }],
+  }
+}
+
+export class MyScriptEngine {
+  constructor({ getKeys, fetchImpl = (...args) => globalThis.fetch(...args), subtle } = {}) {
+    this.id = 'myscript'
+    this.label = 'MyScript Cloud'
+    this._getKeys = getKeys
+    this._fetch = fetchImpl
+    this._subtle = subtle
+  }
+
+  get ready() { return this.available }
+
+  get available() {
+    const keys = this._getKeys?.()
+    return Boolean(keys?.applicationKey && keys?.hmacKey)
+  }
+
+  async recognize({ strokes, bounds }, { signal } = {}) {
+    const keys = this._getKeys?.()
+    if (!keys?.applicationKey || !keys?.hmacKey) throw new Error('Add your MyScript keys first.')
+    const body = JSON.stringify(buildMyScriptRequest(strokes, bounds))
+    const hmac = await signMyScriptBody(body, keys.applicationKey, keys.hmacKey, this._subtle)
+    const response = await this._fetch(MYSCRIPT_BATCH_URL, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json,application/x-latex',
+        'Content-Type': 'application/json',
+        applicationKey: keys.applicationKey,
+        hmac,
+      },
+      body,
+      credentials: 'omit',
+      signal,
+    })
+    if (!response.ok) {
+      const detail = await response.text().catch(() => '')
+      if (response.status === 401 || response.status === 403) throw new Error('MyScript rejected the keys.')
+      if (response.status === 429 || /quota/i.test(detail)) throw new Error('MyScript monthly quota reached.')
+      throw new Error(`MyScript request failed (${response.status}).`)
+    }
+    return response.text()
+  }
+
+  dispose() {}
+}

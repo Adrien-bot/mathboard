@@ -33,6 +33,13 @@ import { BoardControllerError, BOARD_CONTROLLER_ERROR_CODES as C } from './Board
 
 export { BoardControllerError, BOARD_CONTROLLER_ERROR_CODES } from './BoardControllerError.js'
 
+function fitObjectToBox(object, box, { minScale = 0.5, maxScale = 3 } = {}) {
+  const height = object.height || 1
+  const scale = Math.min(maxScale, Math.max(minScale, box.height / height))
+  object.set({ scaleX: scale, scaleY: scale, originX: 'center', originY: 'center',
+    left: box.left + box.width / 2, top: box.top + box.height / 2 })
+}
+
 function findNode(nodes, id) {
   for (const node of nodes) {
     if (node.id === id) return node
@@ -381,6 +388,67 @@ export class BoardController {
       },
     ]), () => ({ type: 'group', group, index, members }), () => this._readForResult(group),
     { kind: 'group' })
+  }
+
+  /**
+   * Replaces top-level objects with one new Formula in a single history command.
+   * `fitBox` (scene coordinates) centres the formula on the box and scales it to
+   * the box height within `minScale`..`maxScale`. Nothing changes if rendering fails.
+   */
+  async replaceWithFormula(ids, spec, options = {}) {
+    const canvas = this._canvas()
+    this._assertCanMutate()
+    if (!Array.isArray(ids) || !ids.length || Array.from(ids).some((id) => typeof id !== 'string' || !id.trim())
+      || new Set(ids).size !== ids.length) {
+      throw new BoardControllerError(C.INVALID_SPEC, 'Expected a non-empty array of unique object IDs.')
+    }
+    if (!spec || spec.type !== 'formula') throw new BoardControllerError(C.INVALID_SPEC, 'Expected a formula spec.')
+    validateCreateSpec(spec)
+    const targets = new Set(ids.map((id) => this._target(canvas, id)))
+    const lease = this._lifecycle?.capture()
+    let materializedSpec
+    try { materializedSpec = normalizeExplicitPaint(normalizeCreateOrigins(structuredClone(spec))) } catch (cause) {
+      throw new BoardControllerError(C.INVALID_SPEC, 'Cannot clone object spec.', { cause })
+    }
+    const [next] = await this._materialize([materializedSpec])
+    let committed = false
+    try {
+      if (this._canvas() !== canvas || (lease && !this._lifecycle.assertCurrent(lease))) {
+        throw new BoardControllerError(C.NOT_READY, 'Board changed while rendering.')
+      }
+      if ([...targets].some((object) => !canvas.getObjects().includes(object))) {
+        throw new BoardControllerError(C.COMMIT_FAILED, 'Objects changed while rendering.')
+      }
+      this._assertCanMutate()
+      regenerateMathBoardObjectIds([next], { boardObjectPolicy: this._policy })
+      this._prepareCreatedObject(next, materializedSpec)
+      if (options.fitBox) fitObjectToBox(next, options.fitBox, options)
+      next.setCoords()
+      const removed = canvas.getObjects().flatMap((object, index) => targets.has(object) ? [{ object, index }] : [])
+      const index = removed[0].index
+      const discardSelection = canvas.getActiveObjects().some((object) => targets.has(object))
+      const result = this._commit(canvas, () => {
+        if (discardSelection) canvas.discardActiveObject()
+        for (const { object } of removed) {
+          canvas.remove(object)
+          if (canvas.getObjects().includes(object)) throw new Error('Object was not removed.')
+        }
+        canvas.insertAt(index, next)
+        if (!canvas.getObjects().includes(next)) throw new Error('Formula was not inserted.')
+        if (options.select === true) canvas.setActiveObject(next)
+      }, () => this._rollback([
+        () => { if (this._selectionContains(canvas, next)) canvas.discardActiveObject() },
+        () => canvas.remove(next),
+        ...removed.map(({ object, index: at }) => () => {
+          if (!canvas.getObjects().includes(object)) canvas.insertAt(at, object)
+        }),
+      ]), { type: 'replace-many', index, removed, added: next }, () => this._readForResult(next),
+      { kind: 'create', objectKinds: [this._policy.kindOf(next)] }, lease)
+      committed = true
+      return result
+    } finally {
+      if (!committed && !canvas.getObjects().includes(next)) disposeMaterializedObject(next)
+    }
   }
 
   async delete(id) {

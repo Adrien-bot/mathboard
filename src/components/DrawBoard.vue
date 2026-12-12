@@ -31,12 +31,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :actions="selectionPanel.actions"
         @action="onSelectionAction"
       />
+      <div
+        v-if="texifyOverlay"
+        class="texify-region"
+        :class="{ 'texify-region--busy': texifyOverlay.busy }"
+        :style="{ left: texifyOverlay.left + 'px', top: texifyOverlay.top + 'px', width: texifyOverlay.width + 'px', height: texifyOverlay.height + 'px' }"
+        aria-hidden="true"
+      ></div>
     </div>
   </div>
 </template>
 
 <script>
 import { workspaceSafeArea } from "../board/layout/workspaceSafeArea.js";
+import { TexifyGesture } from "../board/interactions/TexifyGesture.js";
+import { collectInkStrokes, pathToSceneStrokes, strokesBounds } from "../texify/inkStrokes.js";
+import { rasterizeStrokes } from "../texify/rasterizeStrokes.js";
 import { markRaw, toRaw } from "vue";
 import { plotSemanticProps } from '../plots/plotSpec.js';
 import { Canvas, PencilBrush, Shadow, InteractiveFabricObject, ActiveSelection, Group } from "fabric";
@@ -179,6 +189,7 @@ export default {
         selectionCount: 0,
         actions: [],
       },
+      texifyOverlay: null,
     };
   },
   provide() {
@@ -201,6 +212,8 @@ export default {
     this._selectionGesture = false;
     this._geometryEditing = null;
     this._shapeGesture = null;
+    this._texifyGesture = null;
+    this._texifySceneBox = null;
     this._panGesture = null;
     this._textInsertion = null;
     this._wasSidebarPinned = false;
@@ -510,7 +523,7 @@ export default {
         this.setCursor(CURSOR_TYPES.text);
         return;
       }
-      if (tool === 'formula' || tool === 'graph') {
+      if (tool === 'formula' || tool === 'graph' || tool === 'texify') {
         this.setCursor(CURSOR_TYPES.crosshair);
         return;
       }
@@ -1123,6 +1136,102 @@ export default {
       }
       return true;
     },
+    enableTexify() {
+      this.canvas.isDrawingMode = false;
+      const selected = this.canvas.getActiveObjects();
+      this.canvas.selection = false;
+      this.canvas.discardActiveObject();
+      this.setObjectsSelectable(false);
+      this._texifyGesture.activate();
+      this.canvas.requestRenderAll();
+      // A selection made before choosing Texify is converted right away.
+      const paths = selected.filter((object) => this._boardObjectPolicy.kindOf(object) === 'path'
+        && this.canvas.getObjects().includes(object));
+      if (paths.length) this._emitTexifyStrokes(paths);
+    },
+    disableTexify() {
+      this._texifyGesture?.deactivate();
+      this.canvas.selection = true;
+      this.setObjectsSelectable(true);
+    },
+    _setTexifyOverlay(sceneBox, busy) {
+      this._texifySceneBox = sceneBox;
+      if (!sceneBox || !this.canvas) {
+        this.texifyOverlay = null;
+        return;
+      }
+      const box = sceneBoxToViewport(sceneBox, this.canvas.viewportTransform);
+      this.texifyOverlay = box ? { ...box, busy } : null;
+    },
+    _refreshTexifyOverlay() {
+      if (!this._texifySceneBox || !this.texifyOverlay) return;
+      const box = sceneBoxToViewport(this._texifySceneBox, this.canvas.viewportTransform);
+      const current = this.texifyOverlay;
+      if (!box || (box.left === current.left && box.top === current.top
+        && box.width === current.width && box.height === current.height)) return;
+      this.texifyOverlay = { ...box, busy: current.busy };
+    },
+    _emitTexifyRegion(region) {
+      const paths = collectInkStrokes(this.canvas.getObjects(), region, this._boardObjectPolicy);
+      if (!paths.length) {
+        this.$emit('texify-empty');
+        return;
+      }
+      this._emitTexifyStrokes(paths);
+    },
+    _emitTexifyStrokes(paths) {
+      const strokes = paths.flatMap((path) => pathToSceneStrokes(path));
+      const bounds = strokesBounds(strokes);
+      if (!bounds) {
+        this.$emit('texify-empty');
+        return;
+      }
+      const image = rasterizeStrokes(strokes, bounds, (width, height) => {
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        return canvas;
+      });
+      const pad = 6 / (this.canvas.getZoom() || 1);
+      this._setTexifyOverlay({ left: bounds.left - pad, top: bounds.top - pad,
+        width: bounds.width + pad * 2, height: bounds.height + pad * 2 }, true);
+      this.$emit('texify-region', {
+        ids: paths.map((path) => ensureMathBoardObjectId(path)),
+        strokes,
+        bounds,
+        image,
+      });
+    },
+    /** Client-space rectangle of the region under review, for anchoring the review panel. */
+    texifyClientRect() {
+      if (!this.texifyOverlay) return null;
+      const root = this.$refs.boardRoot.getBoundingClientRect();
+      const { left, top, width, height } = this.texifyOverlay;
+      return { left: root.left + left, top: root.top + top, width, height };
+    },
+    setTexifyBusy(busy) {
+      if (this.texifyOverlay) this.texifyOverlay = { ...this.texifyOverlay, busy };
+    },
+    clearTexifyRegion() {
+      this._setTexifyOverlay(null, false);
+    },
+    async acceptTexify({ ids, latex, bounds }) {
+      try {
+        await this._ensureBoardController('ui').replaceWithFormula(ids, { type: 'formula', latex }, {
+          fitBox: bounds,
+          minScale: 0.5,
+          maxScale: 3,
+        });
+      } catch (error) {
+        if (error.code === BOARD_CONTROLLER_ERROR_CODES.FORMULA_RENDER_FAILED) {
+          trackEvent(ANALYTICS_EVENTS.FORMULA_RENDER_FAILED, { mode: ANALYTICS_FORMULA_MODES.CREATE });
+        }
+        return false;
+      } finally {
+        this.clearTexifyRegion();
+      }
+      return true;
+    },
     enableShapeDrawing() {
       this.canvas.isDrawingMode = false;
       this.canvas.selection = false;
@@ -1458,6 +1567,13 @@ export default {
         },
         onComplete: () => this.$emit('shape-drawing-completed'),
       });
+      this._texifyGesture = new TexifyGesture({
+        canvas: this.canvas,
+        onChange: (box) => this._setTexifyOverlay(box, false),
+        onComplete: (box) => this._emitTexifyRegion(box),
+      });
+      // Keep the Texify outline on its strokes while the board pans or zooms.
+      this.canvas.on('after:render', () => this._refreshTexifyOverlay());
       this._panGesture = new PanGesture({
         canvas: this.canvas,
         canStartMiddle: () => this.sessionReady,
@@ -1546,6 +1662,7 @@ export default {
     this.disablePlotInsertion();
     this._clearGeometryEditing();
     this._shapeGesture?.dispose();
+    this._texifyGesture?.dispose();
     this._textInsertion?.dispose();
     this._panGesture?.dispose();
     this.$refs.boardRoot.removeEventListener('wheel', this.onWheelZoom);
@@ -1616,6 +1733,7 @@ export default {
       this.disableShapeDrawing();
       this.disableFormulaInsertion();
       this.disablePlotInsertion();
+      this.disableTexify();
       
       switch(newTool) {
         case 'select':
@@ -1647,6 +1765,9 @@ export default {
         case 'graph':
           this.enablePlotInsertion();
           break;
+        case 'texify':
+          this.enableTexify();
+          break;
         case 'shapes':
           this.enableShapeDrawing();
           break;
@@ -1674,6 +1795,22 @@ div#boardcontainer {
 }
 div#boardcontainer:focus {
   outline: none;
+}
+.texify-region {
+  position: absolute;
+  border: 1.5px dashed var(--selected-bg, #2f6fed);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--selected-bg, #2f6fed) 8%, transparent);
+  pointer-events: none;
+}
+.texify-region--busy {
+  animation: texify-pulse 1.2s ease-in-out infinite;
+}
+@keyframes texify-pulse {
+  50% { background: color-mix(in srgb, var(--selected-bg, #2f6fed) 18%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .texify-region--busy { animation: none; }
 }
 .selection-overlay {
   position: absolute;

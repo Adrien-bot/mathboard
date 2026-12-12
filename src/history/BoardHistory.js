@@ -214,6 +214,19 @@ export class BoardHistory {
           return;
         }
 
+        if (command.type === 'replace-many') {
+          canvas.discardActiveObject();
+          if (direction === 'forward') {
+            command.removed.forEach(({ object }) => this._removeRetained(object));
+            this._insertRetained(command.added, command.index);
+          } else {
+            this._removeRetained(command.added);
+            // Lowest index first, so each stored index lands in its original gap.
+            command.removed.forEach(({ object, index }) => this._insertRetained(object, index));
+          }
+          return;
+        }
+
         if (command.type === 'recolor') {
           command.entries.forEach(({ object, before, after }) => {
             object.set(direction === 'forward' ? after : before);

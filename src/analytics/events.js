@@ -36,6 +36,12 @@ export const ANALYTICS_EVENTS = Object.freeze({
   FORMULA_MODAL_CANCELLED: 'formula_modal_cancelled',
   FORMULA_RENDER_FAILED: 'formula_render_failed',
 
+  TEXIFY_TOOL_SELECTED: 'texify_tool_selected',
+  TEXIFY_ACCEPTED: 'texify_accepted',
+  TEXIFY_RETRIED: 'texify_retried',
+  TEXIFY_CANCELLED: 'texify_cancelled',
+  TEXIFY_FAILED: 'texify_failed',
+
   PLOT_TOOL_SELECTED: 'plot_tool_selected',
   PLOT_MODAL_OPENED: 'plot_modal_opened',
   PLOT_SUBMITTED: 'plot_submitted',
@@ -102,6 +108,11 @@ export const ANALYTICS_SHAPES = Object.freeze({
   RECTANGLE: 'rectangle',
   CIRCLE: 'circle',
   ARROW: 'arrow',
+})
+
+export const ANALYTICS_TEXIFY_ENGINES = Object.freeze({
+  TEXO: 'texo',
+  MYSCRIPT: 'myscript',
 })
 
 export const ANALYTICS_FORMULA_MODES = Object.freeze({

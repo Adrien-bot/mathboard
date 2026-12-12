@@ -68,6 +68,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @edit-formula="onEditFormula"
         @edit-plot="onEditPlot"
         @request-plot="onOpenPlot"
+        @texify-region="onTexifyRegion"
+        @texify-empty="onTexifyEmpty"
         @text-editing-completed="onTextEditingCompleted"
         @shape-drawing-completed="onShapeDrawingCompleted"
         @zoom-changed="updateZoomLevel"
@@ -121,6 +123,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @assist-used="onFormulaAssistUsed"
     />
 
+    <TexifyReviewPanel v-if="texifyReview && !texifyReview.editing" :review="texifyReview" :settings="texifySettings"
+      @accept="acceptTexify" @retry="retryTexify" @edit="onEditTexify" @cancel="cancelTexify" />
+
     <PlotModal v-if="showPlotModal" :board-theme="boardTheme" :initial-spec="editingPlotSpec" :busy="plotBusy" :commit-error="plotError"
       @close="closePlotModal" @submit-plot="onSubmitPlot" />
     <ShareBoardPanel v-if="showBoardSharePanel" :busy="boardShareBusy" :url="boardShareUrl"
@@ -157,7 +162,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script>
-import { computed, defineAsyncComponent, markRaw, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref } from 'vue'
+import { computed, defineAsyncComponent, inject, markRaw, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref } from 'vue'
 import DrawBoard from './components/DrawBoard.vue'
 import MathBoardWordmark from './components/MathBoardWordmark.vue'
 import LibrarySidebar from './components/LibrarySidebar.vue'
@@ -167,6 +172,7 @@ const FormulaModal = defineAsyncComponent(() => import('./components/FormulaModa
 const PlotModal = defineAsyncComponent(() => import('./components/PlotModal.vue'))
 const ShareStampModal = defineAsyncComponent(() => import('./components/ShareStampModal.vue'))
 const ShareBoardPanel = defineAsyncComponent(() => import('./components/ShareBoardPanel.vue'))
+const TexifyReviewPanel = defineAsyncComponent(() => import('./components/TexifyReviewPanel.vue'))
 import SupportPanel from './components/SupportPanel.vue'
 import ZoomPanel from './components/ZoomPanel.vue'
 import {
@@ -206,6 +212,8 @@ import { useBoardLibrary } from './composables/useBoardLibrary.js'
 import { useBoardLinkBootstrap } from './composables/useBoardLinkBootstrap.js'
 import { useBoardSharePanel } from './composables/useBoardSharePanel.js'
 import { usePlotEditor } from './composables/usePlotEditor.js'
+import { useTexify } from './composables/useTexify.js'
+import { MATHBOARD_SERVICES } from './core/serviceKeys.js'
 import { useLibrarySidebar } from './composables/useLibrarySidebar.js'
 import {
   ANALYTICS_EVENTS,
@@ -236,6 +244,7 @@ export default {
     PlotModal,
     ShareStampModal,
     ShareBoardPanel,
+    TexifyReviewPanel,
     SupportPanel,
     ZoomPanel,
   },
@@ -282,6 +291,12 @@ export default {
       showPlotModal, editingPlotSpec, plotBusy, plotError,
       onOpenPlot, onEditPlot, onSubmitPlot, closePlotModal,
     } = usePlotEditor({ drawBoardRef, selectedTool, trackEvent })
+    const texifyService = inject(MATHBOARD_SERVICES, null)?.texifyService ?? null
+    const texifySettings = texifyService ? markRaw(texifyService.settings) : null
+    const {
+      texifyReview, onTexifyRegion, onTexifyEmpty, acceptTexify, acceptLatex, retryTexify,
+      cancelTexify, editTexify, isEditingTexify, resumeTexifyReview, handleTexifyKeyDown,
+    } = useTexify({ drawBoardRef, selectedTool, trackEvent, texifyService })
     const showFormulaModal = ref(false)
     const formulaModalMode = ref(ANALYTICS_FORMULA_MODES.CREATE)
     const {
@@ -509,6 +524,9 @@ export default {
       if (tool === 'graph') {
         trackEvent(ANALYTICS_EVENTS.PLOT_TOOL_SELECTED)
       }
+      if (tool === 'texify') {
+        trackEvent(ANALYTICS_EVENTS.TEXIFY_TOOL_SELECTED)
+      }
     }
 
     const onShapeSelected = (shape) => {
@@ -566,6 +584,7 @@ export default {
     const onKeyDown = (event) => {
       if (!boardSessionReady.value) return
       if (showPlotModal.value) return
+      if (!showFormulaModal.value && handleTexifyKeyDown(event)) return
       if (isEscapeShortcut(event)) {
         // The browser uses Escape to leave fullscreen. Do not cancel that.
         if (document.fullscreenElement) return
@@ -761,6 +780,16 @@ export default {
       })
     }
 
+    const onEditTexify = () => {
+      const latex = editTexify()
+      if (latex === null) return
+      editingLatex.value = latex
+      editingElement.value = null
+      formulaModalMode.value = ANALYTICS_FORMULA_MODES.CREATE
+      showFormulaModal.value = true
+      trackEvent(ANALYTICS_EVENTS.FORMULA_MODAL_OPENED, { mode: ANALYTICS_FORMULA_MODES.CREATE })
+    }
+
     const onFormulaModalClose = (reason) => {
       const allowed = Object.values(ANALYTICS_FORMULA_CLOSE_REASONS)
       const closeReason = allowed.includes(reason)
@@ -771,6 +800,7 @@ export default {
         reason: closeReason,
       })
       showFormulaModal.value = false
+      resumeTexifyReview()
     }
 
     const onFormulaAssistUsed = ({ source, group } = {}) => {
@@ -826,6 +856,13 @@ export default {
       const mode = formulaModalMode.value
       trackEvent(ANALYTICS_EVENTS.FORMULA_SUBMITTED, { mode })
 
+      if (isEditingTexify()) {
+        // Texify Edit: the edited LaTeX replaces the selected strokes in one gesture.
+        acceptLatex(formulaData.latex)
+        showFormulaModal.value = false
+        editingLatex.value = ''
+        return
+      }
       if (editingElement.value) {
         // One gesture: replace the formula on the command log; do not remove first.
         // Removing here would drop the existing formula if the new render failed.
@@ -846,6 +883,7 @@ export default {
     }
 
     return {
+      texifyReview, texifySettings, onTexifyRegion, onTexifyEmpty, acceptTexify, retryTexify, cancelTexify, onEditTexify,
       desktopRuntime,
       boardSessionReady,
       selectedTool,
