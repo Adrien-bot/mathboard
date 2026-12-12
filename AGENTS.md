@@ -59,6 +59,7 @@ For the combined local Programmable Board acceptance/release gate (F014–F020 a
 ## Key implementation details
 
 - **Formulas**: FormulaModal uses KaTeX for entry/preview/validation. Board formulas use `MathJaxSvgFormulaRenderer` → MathJax SVG → Fabric vector `FormulaObject` (atomic Group). LaTeX remains source of truth; Stamp persists semantic formula nodes and v2 semantic plot nodes, not path soup. MathJax NewCM dynamic SVG font ranges load via Vite same-origin chunks (no CDN). ADR: `docs/adr/0004-semantic-object-model-and-renderer-boundaries.md`
+- **Texify**: tool X turns selected pen paths into a Formula via `texifyService` (Texo in a Web Worker by default, optional MyScript with user keys); Accept is one `replace-many` command. E2E uses a fake service. Docs: `docs/texify.md`, ADR: `docs/adr/0014-texify-handwriting-recognition.md`
 - **Undo/redo**: command log, one entry per gesture, limit 50. Decision: `docs/adr/0001-command-log-history.md`
 - **Pan**: manipulates `viewportTransform[4/5]` directly
 - **Zoom**: `canvas.setZoom()`, clamp 0.1–5x
