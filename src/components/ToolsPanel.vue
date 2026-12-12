@@ -74,7 +74,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :class="{ selected: selected === 'texify' }"
         :aria-pressed="selected === 'texify'"
         aria-label="Texify"
-        title="Texify: turn handwriting into a formula (X)"
+        title="Texify (X)"
         @click="select('texify')"
       >
         <font-awesome-icon :icon="['fas', 'wand-magic']" />

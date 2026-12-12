@@ -203,7 +203,7 @@ test('plain color digits map to COLOR_PRESETS order', () => {
 
 
 test('visible tool hints round-trip to the executable shortcut', () => {
-  const expected = { select: 'V', pan: 'H', pencil: 'P', font: 'T', formula: 'F', graph: 'G', shapes: 'S' }
+  const expected = { select: 'V', pan: 'H', pencil: 'P', font: 'T', texify: 'X', formula: 'F', graph: 'G', shapes: 'S' }
   for (const [tool, hint] of Object.entries(expected)) {
     assert.equal(getToolShortcutHint(tool), hint)
     assert.equal(isPlainToolKey({ key: hint.toLowerCase() }), tool)

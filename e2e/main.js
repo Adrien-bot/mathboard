@@ -22,7 +22,10 @@ import '@fontsource/satisfy/400.css'
 import { installBoardE2eHook } from './instrumentation/board-hook.js'
 
 import { installBootstrapGate } from './instrumentation/bootstrap-gate.js'
+import { createFakeTexifyService } from './instrumentation/texify-fake.js'
+import { createMathBoardServices } from '../src/core/createMathBoardServices.js'
 
 const gate = installBootstrapGate()
-const root = mountMathBoard()
+// Texify recognition is replaced by a deterministic engine: no model download in CI.
+const root = mountMathBoard({ services: { ...createMathBoardServices(), texifyService: createFakeTexifyService() } })
 installBoardE2eHook(() => root.drawBoardRef, gate)
