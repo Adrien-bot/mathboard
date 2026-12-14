@@ -57,7 +57,7 @@ test('Accept replaces the strokes with one formula; one Undo brings the strokes 
   await expect(dialog.locator('code')).toHaveText('x^{2}+1')
   const calls = await page.evaluate(() => window.__MATHBOARD_E2E_TEXIFY__.calls)
   expect(calls[0].strokes).toBeGreaterThanOrEqual(2)
-  expect(calls[0].height).toBeGreaterThan(100)
+  expect(calls[0].height).toBeGreaterThan(30)
 
   await dialog.getByRole('button', { name: 'Accept' }).click()
   let state = await waitForState(page, (s) => formulas(s).length === 1, { timeout: 15000 })

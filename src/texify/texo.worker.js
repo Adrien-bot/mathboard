@@ -26,6 +26,7 @@ import { env, VisionEncoderDecoderModel, PreTrainedTokenizer, Tensor, cat } from
 import ortWasmUrl from '@texify-ort/ort-wasm-simd-threaded.jsep.wasm?url'
 import ortFactoryUrl from '@texify-ort/ort-wasm-simd-threaded.jsep.mjs?url'
 import { TEXO_INPUT_SIZE } from './texoPreprocess.js'
+import { serveWorkerRequests } from './workerProtocol.js'
 
 env.allowLocalModels = false
 env.backends.onnx.wasm.wasmPaths = { wasm: ortWasmUrl, mjs: ortFactoryUrl }
@@ -42,7 +43,7 @@ function load(config) {
     env.remotePathTemplate = config.remotePathTemplate
     const progress_callback = (event) => {
       if (event.status === 'progress') {
-        self.postMessage({ type: 'progress', file: event.file, loaded: event.loaded, total: event.total })
+        postEvent('progress', { file: event.file, loaded: event.loaded, total: event.total })
       }
     }
     loading = Promise.all([
@@ -72,20 +73,10 @@ async function recognize({ pixels, sample }) {
   return tokenizer.batch_decode(output, { skip_special_tokens: true })[0] ?? ''
 }
 
-self.onmessage = async ({ data }) => {
-  const { id, type } = data
-  try {
-    if (type === 'load') {
-      await load(data.config)
-      self.postMessage({ type: 'ready', id })
-      return
-    }
-    if (type === 'recognize') {
-      await load(data.config)
-      const text = await recognize(data)
-      self.postMessage({ type: 'result', id, text })
-    }
-  } catch (error) {
-    self.postMessage({ type: 'error', id, message: String(error?.message || error) })
-  }
-}
+const postEvent = serveWorkerRequests(self, {
+  load: async ({ config }) => { await load(config) },
+  recognize: async (request) => {
+    await load(request.config)
+    return recognize(request)
+  },
+})

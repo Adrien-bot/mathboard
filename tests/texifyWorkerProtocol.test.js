@@ -1,0 +1,87 @@
+/*
+MathBoard
+
+Copyright (C) 2026 Giacomo Bartoloni
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { WorkerClient, serveWorkerRequests } from '../src/texify/workerProtocol.js'
+import { TexoEngine } from '../src/texify/engines/TexoEngine.js'
+import { TEXO_INPUT_SIZE } from '../src/texify/texoPreprocess.js'
+
+/** A page/worker pair connected in memory, with the worker side served by `handlers`. */
+function connectedWorker(handlers) {
+  const page = { terminated: false, terminate() { this.terminated = true } }
+  const scope = { postMessage: (data) => queueMicrotask(() => page.onmessage?.({ data })) }
+  page.postMessage = (data) => queueMicrotask(() => scope.onmessage({ data }))
+  const postEvent = serveWorkerRequests(scope, handlers)
+  return { page, postEvent }
+}
+
+test('requests resolve with the handler value and reject with its error message', async () => {
+  const events = []
+  const { page } = connectedWorker({
+    double: ({ value }) => value * 2,
+    fail: () => { throw new Error('nope') },
+  })
+  const client = new WorkerClient(() => page, { onEvent: (event) => events.push(event) })
+  assert.equal(await client.request('double', { value: 21 }), 42)
+  await assert.rejects(client.request('fail'), /nope/)
+  await assert.rejects(client.request('missing'), /Unknown request: missing/)
+})
+
+test('events without an id reach onEvent; a crash rejects pending requests and restarts lazily', async () => {
+  const events = []
+  let created = 0
+  let postEvent
+  const client = new WorkerClient(() => {
+    created += 1
+    const pair = connectedWorker({ wait: () => new Promise(() => {}), ping: () => 'pong' })
+    postEvent = pair.postEvent
+    return pair.page
+  }, { onEvent: (event) => events.push(event) })
+  const pending = client.request('wait')
+  postEvent('progress', { loaded: 1 })
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.deepEqual(events, [{ event: 'progress', loaded: 1 }])
+  client._worker.onerror({ message: 'boom' })
+  await assert.rejects(pending, /boom/)
+  assert.equal(await client.request('ping'), 'pong')
+  assert.equal(created, 2)
+})
+
+test('Texo renders each ink once, sends a fresh copy per attempt and samples on Retry', async () => {
+  let drawn = 0
+  const createCanvas = (width, height) => ({
+    getContext: () => ({
+      fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, arc() {}, fill() {},
+      getImageData: () => { drawn += 1; return { data: new Uint8ClampedArray(width * height * 4).fill(255) } },
+    }),
+  })
+  const received = []
+  const { page } = connectedWorker({ recognize: ({ pixels, sample }) => { received.push({ length: pixels.length, sample }); return 'x' } })
+  const engine = new TexoEngine({ createWorker: () => page, createCanvas })
+  const input = { strokes: [[{ x: 0, y: 0 }, { x: 10, y: 10 }]], bounds: { left: 0, top: 0, width: 10, height: 10 } }
+  assert.equal(await engine.recognize(input, { attempt: 0 }), 'x')
+  assert.equal(await engine.recognize(input, { attempt: 1 }), 'x')
+  assert.equal(drawn, 1)
+  assert.equal(engine.ready, true)
+  assert.deepEqual(received, [
+    { length: TEXO_INPUT_SIZE * TEXO_INPUT_SIZE, sample: false },
+    { length: TEXO_INPUT_SIZE * TEXO_INPUT_SIZE, sample: true },
+  ])
+})

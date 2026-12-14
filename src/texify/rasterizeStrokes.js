@@ -42,11 +42,20 @@ export function planRaster(bounds, options = {}) {
   }
 }
 
+/** A drawing surface for the current context: OffscreenCanvas when available (also in workers). */
+export function createRasterCanvas(width, height) {
+  if (typeof OffscreenCanvas === 'function') return new OffscreenCanvas(width, height)
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  return canvas
+}
+
 /**
  * Draws onto a 2D context created by `createCanvas(width, height)`.
  * Returns grayscale pixels: one byte per pixel, 0 = ink, 255 = paper.
  */
-export function rasterizeStrokes(strokes, bounds, createCanvas, options = {}) {
+export function rasterizeStrokes(strokes, bounds, createCanvas = createRasterCanvas, options = {}) {
   const { lineWidth } = { ...RASTER_DEFAULTS, ...options }
   const plan = planRaster(bounds, options)
   const canvas = createCanvas(plan.width, plan.height)

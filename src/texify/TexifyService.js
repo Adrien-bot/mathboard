@@ -19,35 +19,40 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { normalizeRecognizedLatex } from './normalizeRecognizedLatex.js'
 import { TEXIFY_ENGINE_IDS } from './texifySettings.js'
+import { isTexifyCancellation, withDeadline } from './errors.js'
 
 export const TEXIFY_DEADLINE_MS = 10_000
+export const TEXIFY_PRELOAD_DEADLINE_MS = 10 * 60_000
 export const TEXO_ATTEMPTS = 4
 
-export class TexifyTimeoutError extends Error {
-  constructor() {
-    super('Recognition took longer than 10 seconds.')
-    this.code = 'texify_timeout'
-  }
-}
+/**
+ * Ink handed to every engine. Engines derive their own input from it
+ * (Texo renders pixels, MyScript sends the strokes).
+ * @typedef {object} TexifyInput
+ * @property {Array<Array<{x: number, y: number}>>} strokes Scene-space polylines, in drawing order.
+ * @property {{left: number, top: number, width: number, height: number}} bounds Scene-space box of the strokes.
+ */
 
-function withDeadline(promise, ms, signal) {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new TexifyTimeoutError()), ms)
-    const abort = () => { clearTimeout(timer); reject(Object.assign(new Error('Cancelled.'), { code: 'texify_cancelled' })) }
-    if (signal?.aborted) return abort()
-    signal?.addEventListener('abort', abort, { once: true })
-    promise.then(resolve, reject).finally(() => {
-      clearTimeout(timer)
-      signal?.removeEventListener('abort', abort)
-    })
-  })
-}
+/**
+ * What TexifyService expects from a recognizer.
+ * @typedef {object} TexifyEngine
+ * @property {string} id One of TEXIFY_ENGINE_IDS.
+ * @property {string} label Human-readable name.
+ * @property {boolean} ready False until a first-use download has finished.
+ * @property {boolean} [available] False when the engine cannot run (e.g. no keys).
+ * @property {() => Promise<void>} [preload] One-off download; called before the first recognize.
+ * @property {(input: TexifyInput, options: {attempt: number, signal?: AbortSignal}) => Promise<string|null>} recognize
+ *   Raw LaTeX for one attempt; attempt 0 is the engine's best guess, later attempts may differ.
+ * @property {(listener: Function) => Function} [onProgress] Download progress subscription.
+ * @property {() => void} [dispose]
+ */
 
 /**
  * Picks engines, runs one recognition attempt at a time and filters the output.
  * Retry walks the plan: more on-device samples, then the other engine.
  */
 export class TexifyService {
+  /** @param {{engines: TexifyEngine[], settings?: object, validateLatex?: (latex: string) => boolean|Promise<boolean>, deadlineMs?: number}} options */
   constructor({ engines, settings, validateLatex = () => true, deadlineMs = TEXIFY_DEADLINE_MS }) {
     this._engines = new Map(engines.map((engine) => [engine.id, engine]))
     this._settings = settings
@@ -96,7 +101,7 @@ export class TexifyService {
           try {
             if (!engine.ready && typeof engine.preload === 'function') {
               onLoading?.(engine)
-              await withDeadline(engine.preload(), 10 * 60_000, signal)
+              await withDeadline(engine.preload(), TEXIFY_PRELOAD_DEADLINE_MS, signal)
             }
             const raw = await withDeadline(engine.recognize(input, { attempt, signal }), this._deadlineMs, signal)
             const latex = normalizeRecognizedLatex(raw)
@@ -104,7 +109,7 @@ export class TexifyService {
             seen.add(latex)
             return { latex, engineId: engine.id, attempt }
           } catch (error) {
-            if (error?.code === 'texify_cancelled') throw error
+            if (isTexifyCancellation(error)) throw error
             lastError = error
           }
         }

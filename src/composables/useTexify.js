@@ -19,6 +19,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { ref, watch } from 'vue'
 import { ANALYTICS_EVENTS, ANALYTICS_TEXIFY_ENGINES } from '../analytics/events.js'
+import { isTexifyCancellation, TEXIFY_ERROR_CODES } from '../texify/errors.js'
 
 export const TEXIFY_STATUS = Object.freeze({
   LOADING: 'loading',
@@ -115,13 +116,13 @@ export function useTexify({ drawBoardRef, selectedTool, trackEvent, texifyServic
         }
       }
     } catch (error) {
-      if (error?.code === 'texify_cancelled' || request !== current) return
+      if (isTexifyCancellation(error) || request !== current) return
       trackEvent(ANALYTICS_EVENTS.TEXIFY_FAILED)
       texifyReview.value = {
         ...texifyReview.value,
         status: TEXIFY_STATUS.ERROR,
         canRetry: current.session.remaining > 0,
-        message: error?.code === 'texify_timeout' ? 'Recognition took too long.' : (error?.message || 'Recognition failed.'),
+        message: error?.code === TEXIFY_ERROR_CODES.TIMEOUT ? 'Recognition took too long.' : (error?.message || 'Recognition failed.'),
         anchor: anchor(),
       }
     } finally {
@@ -130,13 +131,13 @@ export function useTexify({ drawBoardRef, selectedTool, trackEvent, texifyServic
     }
   }
 
-  const onTexifyRegion = ({ ids, strokes, bounds, image }) => {
+  const onTexifyRegion = ({ ids, strokes, bounds }) => {
     if (!texifyService) return
     stop()
     clearTimeout(noticeTimer)
     request = {
       ids, bounds, strokes, attempts: 0, candidate: null, progress: {},
-      session: texifyService.createSession({ strokes, bounds, image }),
+      session: texifyService.createSession({ strokes, bounds }),
     }
     texifyReview.value = { status: TEXIFY_STATUS.WORKING, anchor: anchor() }
     runNext()

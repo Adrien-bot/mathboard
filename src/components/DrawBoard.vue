@@ -46,7 +46,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { workspaceSafeArea } from "../board/layout/workspaceSafeArea.js";
 import { TexifyGesture } from "../board/interactions/TexifyGesture.js";
 import { collectInkStrokes, pathToSceneStrokes, strokesBounds } from "../texify/inkStrokes.js";
-import { rasterizeStrokes } from "../texify/rasterizeStrokes.js";
 import { markRaw, toRaw } from "vue";
 import { plotSemanticProps } from '../plots/plotSpec.js';
 import { Canvas, PencilBrush, Shadow, InteractiveFabricObject, ActiveSelection, Group } from "fabric";
@@ -1186,12 +1185,6 @@ export default {
         this.$emit('texify-empty');
         return;
       }
-      const image = rasterizeStrokes(strokes, bounds, (width, height) => {
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        return canvas;
-      });
       const pad = 6 / (this.canvas.getZoom() || 1);
       this._setTexifyOverlay({ left: bounds.left - pad, top: bounds.top - pad,
         width: bounds.width + pad * 2, height: bounds.height + pad * 2 }, true);
@@ -1199,7 +1192,6 @@ export default {
         ids: paths.map((path) => ensureMathBoardObjectId(path)),
         strokes,
         bounds,
-        image,
       });
     },
     /** Client-space rectangle of the region under review, for anchoring the review panel. */

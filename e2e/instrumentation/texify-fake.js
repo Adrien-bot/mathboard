@@ -35,7 +35,7 @@ export function createFakeTexifyService() {
     async recognize(input, { attempt }) {
       const config = (window.__MATHBOARD_E2E_TEXIFY__ ??= {})
       const calls = (config.calls ??= [])
-      calls.push({ attempt, strokes: input.strokes.length, width: input.image.width, height: input.image.height })
+      calls.push({ attempt, strokes: input.strokes.length, width: input.bounds.width, height: input.bounds.height })
       const candidates = config.candidates ?? ['x^{2}+1', 'y']
       return candidates[attempt] ?? null
     },

@@ -18,6 +18,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 import { prepareTexoInput } from '../texoPreprocess.js'
+import { createRasterCanvas, rasterizeStrokes } from '../rasterizeStrokes.js'
+import { WorkerClient } from '../workerProtocol.js'
 
 /**
  * Model files come from Hugging Face at a pinned revision by default (AGPL-3.0,
@@ -39,16 +41,20 @@ function defaultCreateWorker() {
 
 /** In-browser recognizer: free, offline after the first download, nothing leaves the device. */
 export class TexoEngine {
-  constructor({ createWorker = defaultCreateWorker, config = TEXO_MODEL_CONFIG } = {}) {
+  constructor({ createWorker = defaultCreateWorker, config = TEXO_MODEL_CONFIG, createCanvas = createRasterCanvas } = {}) {
     this.id = 'texo'
     this.label = 'On-device (Texo)'
-    this._createWorker = createWorker
     this._config = config
-    this._worker = null
-    this._pending = new Map()
-    this._nextId = 1
+    this._createCanvas = createCanvas
     this._ready = false
     this._progress = new Set()
+    // Retries reuse the pixels of the same ink.
+    this._pixels = new WeakMap()
+    this._worker = new WorkerClient(createWorker, {
+      onEvent: (message) => {
+        if (message.event === 'progress') this._progress.forEach((listener) => listener(message))
+      },
+    })
   }
 
   get ready() { return this._ready }
@@ -58,57 +64,35 @@ export class TexoEngine {
     return () => this._progress.delete(listener)
   }
 
-  _ensureWorker() {
-    if (this._worker) return this._worker
-    const worker = this._createWorker()
-    worker.onmessage = ({ data }) => {
-      if (data.type === 'progress') {
-        this._progress.forEach((listener) => listener(data))
-        return
-      }
-      const pending = this._pending.get(data.id)
-      if (!pending) return
-      this._pending.delete(data.id)
-      if (data.type === 'error') pending.reject(new Error(data.message))
-      else {
-        this._ready = true
-        pending.resolve(data.text ?? null)
-      }
-    }
-    worker.onerror = (event) => {
-      const error = new Error(event?.message || 'Recognizer worker failed.')
-      this._pending.forEach(({ reject }) => reject(error))
-      this._pending.clear()
-      this._worker?.terminate()
-      this._worker = null
-    }
-    this._worker = worker
-    return worker
-  }
-
-  _request(message, transfer = []) {
-    const worker = this._ensureWorker()
-    const id = this._nextId++
-    return new Promise((resolve, reject) => {
-      this._pending.set(id, { resolve, reject })
-      worker.postMessage({ ...message, id, config: { ...this._config } }, transfer)
-    })
+  async _request(type, payload = {}, transfer = []) {
+    const value = await this._worker.request(type, { ...payload, config: { ...this._config } }, transfer)
+    this._ready = true
+    return value
   }
 
   /** Starts the one-off model download without recognizing anything. */
-  preload() {
-    return this._request({ type: 'load' })
+  async preload() {
+    await this._request('load')
   }
 
-  async recognize({ image }, { attempt = 0 } = {}) {
-    const pixels = prepareTexoInput(image)
-    return this._request({ type: 'recognize', pixels, sample: attempt > 0 }, [pixels.buffer])
+  /** Model input for some ink: rendered at the benchmarked scale, then Texo-normalized. */
+  pixelsFor(input) {
+    let pixels = this._pixels.get(input)
+    if (!pixels) {
+      pixels = prepareTexoInput(rasterizeStrokes(input.strokes, input.bounds, this._createCanvas))
+      this._pixels.set(input, pixels)
+    }
+    return pixels
+  }
+
+  async recognize(input, { attempt = 0 } = {}) {
+    // The copy is transferred to the worker; the cached pixels stay here for Retry.
+    const pixels = this.pixelsFor(input).slice()
+    const text = await this._request('recognize', { pixels, sample: attempt > 0 }, [pixels.buffer])
+    return text ?? null
   }
 
   dispose() {
-    this._worker?.terminate()
-    this._worker = null
-    this._pending.forEach(({ reject }) => reject(new Error('Recognizer stopped.')))
-    this._pending.clear()
+    this._worker.dispose('Recognizer stopped.')
   }
 }
