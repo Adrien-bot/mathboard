@@ -64,12 +64,47 @@ test('the first download of a patched file is patched, and the cache keeps the o
   assert.deepEqual([...store.entries.get(ENCODER)], [...model()])
 })
 
-test('other files pass straight through to the browser cache', async () => {
+test('other files are downloaded once, stored unchanged, and served from the cache after', async () => {
   const store = memoryCache()
-  const cache = createPatchingCache({ openCache: async () => store, fetchFile: async () => assert.fail('no download') })
-  assert.equal(await cache.match('https://example.test/tokenizer.json'), undefined)
-  await cache.put('https://example.test/tokenizer.json', new Response('{}'))
-  assert.equal(await (await cache.match('https://example.test/tokenizer.json')).text(), '{}')
+  let downloads = 0
+  const cache = createPatchingCache({ openCache: async () => store, fetchFile: async () => { downloads += 1; return new Response('{}') } })
+  const url = 'https://example.test/m/resolve/rev/tokenizer.json'
+  assert.equal(await (await cache.match(url)).text(), '{}')
+  assert.equal(await (await cache.match(url)).text(), '{}')
+  assert.equal(downloads, 1)
+  assert.equal(new TextDecoder().decode(store.entries.get(url)), '{}')
+  await cache.put('https://example.test/other.json', new Response('[]'))
+  assert.equal(new TextDecoder().decode(store.entries.get('https://example.test/other.json')), '[]')
+})
+
+test('HTTP errors are left to transformers.js, so optional files can be missing', async () => {
+  const cache = createPatchingCache({ openCache: async () => memoryCache(), fetchFile: async () => new Response('no', { status: 404 }) })
+  assert.equal(await cache.match('https://example.test/m/resolve/rev/generation_config.json'), undefined)
+})
+
+test('network failures and cut-off transfers are retried, then reported with the host', async () => {
+  const progress = []
+  let calls = 0
+  const flaky = createPatchingCache({
+    openCache: async () => memoryCache(), wait: async () => {},
+    onProgress: (event) => progress.push(event.file),
+    fetchFile: async () => {
+      calls += 1
+      if (calls === 1) throw new TypeError('NetworkError when attempting to fetch resource.')
+      if (calls === 2) return new Response(model().slice(0, 4), { headers: { 'content-length': String(model().length) } })
+      return new Response(model(), { headers: { 'content-length': String(model().length) } })
+    },
+  })
+  const bytes = new Uint8Array(await (await flaky.match(ENCODER)).arrayBuffer())
+  assert.equal(calls, 3)
+  assert.deepEqual([...bytes], [1, 2, 3, ...attribute(0), 4, 5])
+  assert.equal(progress.at(-1), 'onnx/encoder_model.onnx')
+
+  const down = createPatchingCache({
+    openCache: async () => memoryCache(), wait: async () => {},
+    fetchFile: async () => { throw new TypeError('NetworkError when attempting to fetch resource.') },
+  })
+  await assert.rejects(down.match(ENCODER), /download the recognizer model from example\.test \(NetworkError/)
 })
 
 test('without a usable browser cache, patched files are still served', async () => {
