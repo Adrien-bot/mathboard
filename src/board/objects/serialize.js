@@ -19,6 +19,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 import { util } from 'fabric'
 import { plotSemanticProps } from '../../plots/plotSpec.js'
+import { matrixSemanticProps } from '../../matrices/matrixSpec.js'
 import { BoardObjectPolicy } from '../BoardObjectPolicy.js'
 import { ensureMathBoardObjectId, getMathBoardObjectId } from '../ids.js'
 import { STYLE_KEYS, TEXT_KEYS, TRANSFORM_KEYS } from './constants.js'
@@ -138,6 +139,8 @@ export function readSemanticBoardObject(object, options = {}) {
   const withId = (node) => (includeId && id ? { id, ...node } : node)
 
   if (policy.isPlot(object)) return withId({type:'plot',...plotSemanticProps(object.plotSpec),...commonProps(object)})
+
+  if (policy.isMatrix(object)) return withId({ type: 'matrix', ...matrixSemanticProps(object.matrixSpec), ...commonProps(object) })
 
   if (policy.isFormula(object)) {
     if (typeof object.latex !== 'string' || !object.latex.trim()) {

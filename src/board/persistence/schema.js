@@ -18,6 +18,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
 import { validatePlotSpec } from '../../plots/plotSpec.js'
+import { validateMatrixSpec } from '../../matrices/matrixSpec.js'
 import { hasValidShapeGeometry, invalidPathField } from '../objects/shapeGeometry.js'
 
 import { BOARD_SEMANTIC_TYPES as BOARD_OBJECT_TYPES, STYLE_KEYS, TRANSFORM_KEYS } from '../objects/constants.js'
@@ -25,10 +26,20 @@ import { BOARD_SEMANTIC_TYPES as BOARD_OBJECT_TYPES, STYLE_KEYS, TRANSFORM_KEYS 
 export const BOARD_DOCUMENT_FORMAT = 'mathboard-board'
 export const BOARD_DOCUMENT_VERSION = 1
 export const BOARD_DOCUMENT_PLOT_VERSION = 2
-export const BOARD_DOCUMENT_SUPPORTED_VERSIONS = [1, 2]
+/** Matrices are unknown to v2 readers, so documents containing one are v3. */
+export const BOARD_DOCUMENT_MATRIX_VERSION = 3
+export const BOARD_DOCUMENT_SUPPORTED_VERSIONS = [1, 2, 3]
 
+/** Lowest document version able to describe these objects. */
 export function boardDocumentVersionForObjects(objects) {
-  return objects.some(node => node.type === 'plot' || (node.type === 'group' && boardDocumentVersionForObjects(node.objects || []) === 2)) ? 2 : 1
+  let version = BOARD_DOCUMENT_VERSION
+  for (const node of objects) {
+    if (node?.type === 'matrix') return BOARD_DOCUMENT_MATRIX_VERSION
+    if (node?.type === 'plot') version = BOARD_DOCUMENT_PLOT_VERSION
+    if (node?.type === 'group') version = Math.max(version, boardDocumentVersionForObjects(node.objects || []))
+    if (version === BOARD_DOCUMENT_MATRIX_VERSION) return version
+  }
+  return version
 }
 
 export const BOARD_DOCUMENT_MAX_BYTES = 8 * 1024 * 1024
@@ -242,6 +253,9 @@ function validateNode(node, path, depth, seenIds, counters) {
     case 'plot':
       try { validatePlotSpec(node) } catch (error) { throw new BoardDocumentError(BOARD_DOCUMENT_ERROR_CODES.INVALID, error.message) }
       break
+    case 'matrix':
+      try { validateMatrixSpec(node) } catch (error) { throw new BoardDocumentError(BOARD_DOCUMENT_ERROR_CODES.INVALID, error.message) }
+      break
     case 'formula':
       if (typeof node.latex !== 'string' || !node.latex.trim()) {
         throw new BoardDocumentError(
@@ -325,7 +339,11 @@ export function validateBoardDocument(doc) {
   doc.objects.forEach((node, index) => {
     validateNode(node, `objects[${index}]`, 0, seenIds, counters)
   })
-  if (doc.version === 1 && boardDocumentVersionForObjects(doc.objects) === 2) throw new BoardDocumentError(BOARD_DOCUMENT_ERROR_CODES.UNSUPPORTED_VERSION, 'Graphs require BoardDocument v2.')
+  const required = boardDocumentVersionForObjects(doc.objects)
+  if (doc.version < required) {
+    throw new BoardDocumentError(BOARD_DOCUMENT_ERROR_CODES.UNSUPPORTED_VERSION,
+      required === BOARD_DOCUMENT_MATRIX_VERSION ? 'Matrices require BoardDocument v3.' : 'Graphs require BoardDocument v2.')
+  }
   return doc
 }
 

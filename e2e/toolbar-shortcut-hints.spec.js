@@ -23,7 +23,7 @@ import { clickOnCanvas, getBoardState } from './helpers/canvas.js'
 
 const tools = [
   ['Select', 'V'], ['Pan', 'H'], ['Pen', 'P'],
-  ['Text', 'T'], ['Texify', 'X'], ['Formula', 'F'], ['Graph', 'G'], ['Shapes', 'S'],
+  ['Text', 'T'], ['Texify', 'X'], ['Formula', 'F'], ['Graph', 'G'], ['Matrix', 'M'], ['Shapes', 'S'],
 ]
 
 test('desktop hints preserve accessible names, tab order and board state', async ({ page }) => {

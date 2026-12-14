@@ -19,7 +19,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { BoardObjectPolicy } from '../board/BoardObjectPolicy.js'
 import { readSemanticBoardObject, toStampNode } from '../board/objects/serialize.js'
-import { STAMP_VERSION, STAMP_PLOT_VERSION, STAMP_ERROR_CODES, StampError } from './schema.js'
+import { STAMP_VERSION, STAMP_PLOT_VERSION, STAMP_MATRIX_VERSION, STAMP_ERROR_CODES, StampError } from './schema.js'
 import { encodeStampDocument } from './encode.js'
 
 const boardObjectPolicy = new BoardObjectPolicy()
@@ -67,10 +67,12 @@ export function stampDocumentFromObjects(objects) {
     )
   }
   const nodes = objects.map((object) => serializeFabricObject(object))
-  const hasPlot = (items) => items.some((node) => node.type === 'plot'
-    || (node.type === 'group' && hasPlot(node.objects)))
+  const hasType = (items, type) => items.some((node) => node.type === type
+    || (node.type === 'group' && hasType(node.objects, type)))
+  const version = hasType(nodes, 'matrix') ? STAMP_MATRIX_VERSION
+    : hasType(nodes, 'plot') ? STAMP_PLOT_VERSION : STAMP_VERSION
   return {
-    version: hasPlot(nodes) ? STAMP_PLOT_VERSION : STAMP_VERSION,
+    version,
     objects: nodes,
   }
 }

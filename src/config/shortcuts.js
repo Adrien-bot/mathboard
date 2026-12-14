@@ -32,6 +32,7 @@ export const TOOL_SHORTCUTS = {
   x: 'texify',
   f: 'formula',
   g: 'graph',
+  m: 'matrix',
   s: 'shapes',
 }
 
@@ -193,6 +194,7 @@ export const SHORTCUT_HELP = [
       { id: 'texify', label: 'Texify (handwriting to formula)', keys: 'X' },
       { id: 'formula', label: 'Formula', keys: 'F' },
       { id: 'graph', label: 'Graph', keys: 'G' },
+      { id: 'matrix', label: 'Matrix / table', keys: 'M' },
       { id: 'shapes', label: 'Shapes', keys: 'S' },
       { id: 'rectangle', label: 'Rectangle', keys: 'R' },
       { id: 'circle', label: 'Circle', keys: 'C' },

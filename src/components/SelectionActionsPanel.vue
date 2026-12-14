@@ -37,15 +37,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :class="{ 'is-danger': action.id === 'delete' }"
       :title="action.title"
       :aria-label="action.label"
+      :disabled="action.disabled"
       @click.stop="onAction(action.id)"
     >
-      <font-awesome-icon :icon="action.icon" />
+      <svg v-if="action.svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="action.svg" /></svg>
+      <font-awesome-icon v-else :icon="action.icon" />
     </button>
   </div>
 </template>
 
 <script>
-import { PANEL_ACTION_GAP, PANEL_BUTTON, PANEL_PAD } from '../config/selectionActions'
+import { PANEL_ACTION_GAP, PANEL_BUTTON, PANEL_PAD, panelColumns } from '../config/selectionActions'
+import { MATRIX_BORDER_LABELS, MATRIX_LIMITS, nextMatrixBorder } from '../matrices/matrixSpec.js'
+
+const MATRIX_BORDER_ICONS = {
+  parens: 'M8 4c-3 4-3 12 0 16M16 4c3 4 3 12 0 16',
+  brackets: 'M9 4H6v16h3M15 4h3v16h-3',
+  bars: 'M7 4v16M17 4v16',
+  box: 'M4 5h16v14H4z',
+  grid: 'M4 5h16v14H4zM12 5v14M4 12h16',
+  none: 'M8 9h.01M16 9h.01M8 15h.01M16 15h.01',
+}
 
 const ACTION_CATALOG = {
   edit: {
@@ -73,6 +86,20 @@ const ACTION_CATALOG = {
     title: 'Delete selection',
     icon: ['fas', 'trash'],
   },
+  'matrix-border': {
+    label: 'Change border',
+    title: 'Change border',
+    svg: MATRIX_BORDER_ICONS.brackets,
+  },
+  'matrix-to-formula': {
+    label: 'Convert to formula',
+    title: 'Convert to formula (or double-click with the Formula tool)',
+    icon: ['fas', 'square-root-alt'],
+  },
+  'matrix-add-row': { label: 'Add row', title: 'Add row', svg: 'M4 5h16v6H4zM12 15v6M9 18h6' },
+  'matrix-remove-row': { label: 'Remove row', title: 'Remove last row', svg: 'M4 5h16v6H4zM9 18h6' },
+  'matrix-add-column': { label: 'Add column', title: 'Add column', svg: 'M4 4h6v16H4zM17 9v6M14 12h6' },
+  'matrix-remove-column': { label: 'Remove column', title: 'Remove last column', svg: 'M4 4h6v16H4zM14 12h6' },
 }
 
 export default {
@@ -85,6 +112,7 @@ export default {
     selectionType: { type: String, default: null },
     selectionCount: { type: Number, default: 0 },
     actions: { type: Array, default: () => [] },
+    matrix: { type: Object, default: null },
   },
   emits: ['action'],
   computed: {
@@ -96,8 +124,11 @@ export default {
     },
     resolvedActions() {
       return this.actions
-        .map((id) => (ACTION_CATALOG[id] ? { id, ...ACTION_CATALOG[id], ...(id === 'edit' && this.selectionType === 'plot' ? {label:'Edit graph',title:'Edit graph'} : {}) } : null))
+        .map((id) => (ACTION_CATALOG[id] ? { id, ...ACTION_CATALOG[id], ...(id === 'edit' && this.selectionType === 'plot' ? {label:'Edit graph',title:'Edit graph'} : {}), ...this.matrixOverrides(id) } : null))
         .filter(Boolean)
+    },
+    columns() {
+      return panelColumns(this.actions.length)
     },
     metricsStyle() {
       return {
@@ -106,10 +137,26 @@ export default {
         '--selection-action-size': `${PANEL_BUTTON}px`,
         '--selection-panel-pad': `${PANEL_PAD}px`,
         '--selection-action-gap': `${PANEL_ACTION_GAP}px`,
+        '--selection-panel-columns': this.columns,
       }
     },
   },
   methods: {
+    matrixOverrides(id) {
+      const matrix = this.matrix
+      if (!matrix) return {}
+      if (id === 'matrix-border') {
+        const current = MATRIX_BORDER_LABELS[matrix.border] || matrix.border
+        const next = MATRIX_BORDER_LABELS[nextMatrixBorder(matrix.border)]
+        const text = `Border: ${current} (click for ${next.toLowerCase()})`
+        return { label: text, title: text, svg: MATRIX_BORDER_ICONS[matrix.border] || MATRIX_BORDER_ICONS.brackets }
+      }
+      if (id === 'matrix-add-row') return { disabled: matrix.rows >= MATRIX_LIMITS.maxRows }
+      if (id === 'matrix-remove-row') return { disabled: matrix.rows <= 1 }
+      if (id === 'matrix-add-column') return { disabled: matrix.cols >= MATRIX_LIMITS.maxCols }
+      if (id === 'matrix-remove-column') return { disabled: matrix.cols <= 1 }
+      return {}
+    },
     onAction(actionId) {
       this.$emit('action', actionId)
     },
@@ -122,8 +169,8 @@ export default {
   position: absolute;
   z-index: 2;
   box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(var(--selection-panel-columns, 1), var(--selection-action-size));
   gap: var(--selection-action-gap);
   padding: var(--selection-panel-pad);
   border: 1px solid var(--border-color);
@@ -147,8 +194,18 @@ export default {
   touch-action: manipulation;
 }
 
-.selection-actions button:hover {
+.selection-actions button:hover:not(:disabled) {
   background: var(--hover-bg);
+}
+
+.selection-actions button:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+
+.selection-actions button svg {
+  display: block;
+  margin: auto;
 }
 
 .selection-actions button.is-danger:hover,

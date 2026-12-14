@@ -34,7 +34,7 @@ function serializeRenderedObject(object,budget,depth=0) {
   // Capture already has the painted Plot children. Rehydrate them as a plain
   // Fabric Group, not MathBoardPlot.fromObject (which rebuilds from LaTeX).
   // This is capture-only: board persistence and semantic cloning stay unchanged.
-  if(children && object.objectKind==='plot' && object.plotSpec) data.type=Group.type
+  if(children && ((object.objectKind==='plot' && object.plotSpec) || (object.objectKind==='matrix' && object.matrixSpec))) data.type=Group.type
   for(const key of ['left','top','width','height','scaleX','scaleY','skewX','skewY','angle','strokeWidth']) {
     if(typeof object[key]==='number') data[key]=object[key]
   }

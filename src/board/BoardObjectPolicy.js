@@ -33,6 +33,7 @@ import {
 export const BOARD_OBJECT_KINDS = Object.freeze({
   FORMULA: 'formula',
   PLOT: 'plot',
+  MATRIX: 'matrix',
   GROUP: 'group',
   ACTIVE_SELECTION: 'activeSelection',
   TEXT: 'text',
@@ -78,6 +79,8 @@ export class BoardObjectPolicy {
 
   isPlot(object) { return Boolean(object && object.objectKind === 'plot' && object.plotSpec) }
 
+  isMatrix(object) { return Boolean(object && object.objectKind === 'matrix' && object.matrixSpec) }
+
   isArrow(object) {
     return Boolean(object && object.mathboardShapeType === 'arrow')
   }
@@ -88,6 +91,7 @@ export class BoardObjectPolicy {
       && !this.isActiveSelection(object)
       && !this.isFormula(object)
       && !this.isPlot(object)
+      && !this.isMatrix(object)
       && !this.isArrow(object)
       && isFabricType(object, 'Group', 'group'),
     )
@@ -131,6 +135,8 @@ export class BoardObjectPolicy {
 
     if (this.isPlot(object)) return BOARD_OBJECT_KINDS.PLOT
 
+    if (this.isMatrix(object)) return BOARD_OBJECT_KINDS.MATRIX
+
     if (this.isArrow(object)) {
       return BOARD_OBJECT_KINDS.SHAPE
     }
@@ -157,6 +163,7 @@ export class BoardObjectPolicy {
   capabilitiesOf(object) {
     switch (this.kindOf(object)) {
       case BOARD_OBJECT_KINDS.PLOT:
+      case BOARD_OBJECT_KINDS.MATRIX:
       case BOARD_OBJECT_KINDS.FORMULA:
         return FORMULA_CAPABILITIES
 
