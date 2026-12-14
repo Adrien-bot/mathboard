@@ -1,0 +1,85 @@
+/*
+MathBoard
+Copyright (C) 2026 Giacomo Bartoloni
+SPDX-License-Identifier: AGPL-3.0-or-later
+*/
+
+import { onBeforeUnmount, ref } from 'vue'
+import { LiveTutorSession } from './LiveTutorSession.js'
+
+/** Visible scene rectangle of a Fabric canvas: what the tutor currently sees. */
+export function visibleSceneRect(canvas) {
+  if (!canvas) return null
+  const [zoom, , , , tx, ty] = canvas.viewportTransform
+  if (!zoom) return null
+  return { left: -tx / zoom, top: -ty / zoom, width: canvas.getWidth() / zoom, height: canvas.getHeight() / zoom }
+}
+
+/** Tutor-side state for live viewing (fork feature). */
+export function useLiveSession({ drawBoardRef, desktopRuntime }) {
+  const liveState = ref({ status: 'idle', viewers: 0, url: '', error: '' })
+  const liveAvailable = !desktopRuntime && typeof WebSocket !== 'undefined'
+  let session = null
+  let canvas = null
+
+  const onRender = () => session?.viewChanged()
+
+  const attachCanvas = () => {
+    const next = drawBoardRef.value?.canvas
+    if (next === canvas) return
+    canvas?.off('after:render', onRender)
+    canvas = next || null
+    canvas?.on('after:render', onRender)
+  }
+
+  const createSession = () => {
+    session = new LiveTutorSession({
+      getDocument: async () => drawBoardRef.value.captureBoardDocument(),
+      getViewRect: () => visibleSceneRect(drawBoardRef.value?.canvas),
+      onState: state => {
+        liveState.value = state
+        if (state.status === 'ended' || state.status === 'replaced' || state.status === 'idle') detach()
+      },
+    })
+    attachCanvas()
+    return session
+  }
+
+  const detach = () => {
+    canvas?.off('after:render', onRender)
+    canvas = null
+  }
+
+  const startLive = async () => {
+    if (!liveAvailable || session?.session) return
+    try { await createSession().start() }
+    catch { /* the error is shown from liveState */ }
+  }
+
+  const stopLive = async () => {
+    const current = session
+    session = null
+    detach()
+    if (current) await current.stop()
+    liveState.value = { status: 'idle', viewers: 0, url: '', error: '' }
+  }
+
+  /** Reconnect a session that was running before this tab reloaded. */
+  const resumeLive = () => {
+    if (!liveAvailable || session?.session) return
+    const saved = LiveTutorSession.readSaved()
+    if (saved) createSession().resume(saved)
+  }
+
+  const notifyLiveDocumentChanged = () => session?.documentChanged()
+
+  const onPageHide = () => session?.detach()
+  if (typeof window !== 'undefined') window.addEventListener('pagehide', onPageHide)
+  onBeforeUnmount(() => {
+    if (typeof window !== 'undefined') window.removeEventListener('pagehide', onPageHide)
+    session?.detach()
+    detach()
+  })
+
+  return { liveState, liveAvailable, startLive, stopLive, resumeLive, notifyLiveDocumentChanged }
+}

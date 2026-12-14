@@ -247,6 +247,7 @@ export default {
   methods: {
     _notifyDocumentChanged() {
       this._persistence?.notifyDocumentChanged();
+      this.$emit('document-changed');
     },
     _ensureObjectId(object) {
       if (!object) return null;

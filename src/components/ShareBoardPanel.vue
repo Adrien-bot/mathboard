@@ -27,6 +27,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
         <p v-if="error" class="share-board-error" role="alert">{{ error }}</p>
         <small>Link expires after 90 days.</small>
       </template>
+      <slot />
     </section>
   </div>
 </template>
