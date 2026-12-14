@@ -57,54 +57,95 @@ export const TEXO_MODEL_PATCHES = Object.freeze([
 ])
 
 /**
- * Wraps a Cache API cache for transformers.js (`env.customCache`): patched
- * files are served from the wrapper, with the original bytes kept in the
- * underlying cache. Missing patched files are downloaded here, so the first
- * load is patched too; `onProgress` reports that download.
+ * Wraps a Cache API cache for transformers.js (`env.customCache`) and becomes
+ * the model-file loader: every remote file is served from here, downloaded with
+ * retries when it is not cached yet, and stored unchanged. Files with a patch
+ * are patched on the way out, so the cache always keeps the original bytes.
+ * `onProgress` reports downloads by file path inside the model repository.
  */
-export function createPatchingCache({ openCache, fetchFile = (url) => fetch(url), patches = TEXO_MODEL_PATCHES, onProgress = () => {} }) {
+export function createPatchingCache({
+  openCache, fetchFile = (url) => fetch(url), patches = TEXO_MODEL_PATCHES, onProgress = () => {},
+  retries = 2, retryDelayMs = 1000, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+}) {
   let cachePromise = null
   const cache = () => (cachePromise ??= openCache().catch(() => null))
   const patchFor = (key) => patches.find(({ suffix }) => String(key).endsWith(suffix))
   // transformers.js also probes a local path first; only absolute URLs can be downloaded.
   const isRemote = (key) => /^https?:\/\//i.test(String(key))
 
-  async function download(url) {
+  async function downloadOnce(url) {
     const response = await fetchFile(url)
-    if (!response.ok) return null
+    if (!response.ok) return { status: response.status }
     const total = Number(response.headers.get('content-length')) || 0
-    if (!response.body || !total) return new Uint8Array(await response.arrayBuffer())
+    if (!response.body || !total) return { bytes: new Uint8Array(await response.arrayBuffer()) }
     const bytes = new Uint8Array(total)
     const reader = response.body.getReader()
     let loaded = 0
     for (;;) {
       const { done, value } = await reader.read()
       if (done) break
+      if (loaded + value.length > total) throw new Error('more data than announced')
       bytes.set(value, loaded)
       loaded += value.length
-      onProgress({ url, loaded, total })
+      onProgress({ file: modelFilePath(url), loaded, total })
     }
-    return loaded === total ? bytes : bytes.subarray(0, loaded)
+    if (loaded !== total) throw new Error('download ended early')
+    return { bytes }
+  }
+
+  /** Network failures and cut-off transfers are retried; HTTP errors are answered at once. */
+  async function download(url) {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await downloadOnce(url)
+      } catch (error) {
+        if (attempt >= retries) throw downloadError(url, error)
+        await wait(retryDelayMs * (attempt + 1))
+      }
+    }
   }
 
   return {
     async match(key) {
+      if (!isRemote(key)) return undefined
       const store = await cache()
       const patch = patchFor(key)
-      if (!patch) return store?.match(key)
-      if (!isRemote(key)) return undefined
       const cached = await store?.match(key)
-      let bytes = cached ? new Uint8Array(await cached.arrayBuffer()) : await download(String(key))
-      if (!bytes) return undefined
-      if (!cached) await store?.put(key, new Response(bytes.slice())).catch(() => {})
-      patch.apply(bytes)
+      if (cached && !patch) return cached
+      let bytes
+      if (cached) {
+        bytes = new Uint8Array(await cached.arrayBuffer())
+      } else {
+        const result = await download(String(key))
+        // Let transformers.js report HTTP errors (a missing optional file is normal).
+        if (!result.bytes) return undefined
+        bytes = result.bytes
+        await store?.put(key, new Response(bytes.slice(), { headers: { 'content-length': String(bytes.length) } })).catch(() => {})
+      }
+      patch?.apply(bytes)
       return new Response(bytes, { headers: { 'content-length': String(bytes.length) } })
     },
     async put(key, response) {
-      // Patched files were already stored, unpatched, by match().
-      if (patchFor(key)) return
+      // Files downloaded by match() are already stored, unpatched.
+      if (isRemote(key) && (patchFor(key) || await (await cache())?.match(key))) return
       const store = await cache()
       await store?.put(key, response)
     },
   }
+}
+
+/** "onnx/encoder_model.onnx" from ".../resolve/<revision>/onnx/encoder_model.onnx". */
+export function modelFilePath(url) {
+  const path = new URL(url).pathname
+  const at = path.indexOf('/resolve/')
+  return at === -1 ? path.split('/').pop() : path.slice(at + '/resolve/'.length).split('/').slice(1).join('/')
+}
+
+function downloadError(url, cause) {
+  const host = new URL(url).host
+  const reason = String(cause?.message || cause || 'network error')
+  const error = new Error(`Couldn't download the recognizer model from ${host} (${reason}). `
+    + `Check the connection, or whether a browser extension or network filter blocks ${host} or its download host *.hf.co.`)
+  error.cause = cause
+  return error
 }
