@@ -1,0 +1,170 @@
+/*
+MathBoard
+Copyright (C) 2026 Giacomo Bartoloni
+SPDX-License-Identifier: AGPL-3.0-or-later
+*/
+
+import test, { after, before } from 'node:test'
+import assert from 'node:assert/strict'
+import { createTestHarness } from 'wrangler'
+import { LIVE_FRAME_TYPES, encryptLiveFrame, decryptLiveFrame, generateLiveKey } from '../../src/live/liveCrypto.js'
+
+let harness
+let origin
+
+before(async () => {
+  harness = createTestHarness({
+    root: process.cwd(),
+    workers: [{ configPath: new URL('./wrangler.live.json', import.meta.url) }],
+  })
+  origin = (await harness.listen()).url.origin
+})
+
+after(async () => {
+  await harness?.close()
+})
+
+const api = (path, init = {}) => fetch(origin + path, { ...init, headers: { Origin: origin, ...init.headers } })
+
+async function createRoom() {
+  const response = await api('/api/live', { method: 'POST' })
+  assert.equal(response.status, 201)
+  return response.json()
+}
+
+/** Opens a socket that records every message and lets tests await the next one. */
+function openSocket(path) {
+  const ws = new WebSocket(origin.replace(/^http/, 'ws') + path)
+  ws.binaryType = 'arraybuffer'
+  const messages = []
+  const waiters = []
+  ws.onmessage = event => {
+    const value = typeof event.data === 'string' ? JSON.parse(event.data) : new Uint8Array(event.data)
+    const waiter = waiters.shift()
+    if (waiter) waiter(value)
+    else messages.push(value)
+  }
+  const closed = new Promise(resolve => { ws.onclose = event => resolve(event.code) })
+  const opened = new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject })
+  return {
+    ws, opened, closed,
+    next: () => messages.length ? Promise.resolve(messages.shift())
+      : new Promise(resolve => waiters.push(resolve)),
+    async nextJson(type) {
+      for (;;) {
+        const message = await this.next()
+        if (!(message instanceof Uint8Array) && message.type === type) return message
+      }
+    },
+    async nextBinary() {
+      for (;;) {
+        const message = await this.next()
+        if (message instanceof Uint8Array) return message
+      }
+    },
+  }
+}
+
+async function openTutor(room) {
+  const tutor = openSocket(`/api/live/${room.id}/ws?role=tutor`)
+  await tutor.opened
+  tutor.ws.send(JSON.stringify({ type: 'auth', token: room.token }))
+  const ready = await tutor.nextJson('ready')
+  return { tutor, ready }
+}
+
+const putSnapshot = (room, frame, seq, token = room.token) => api(`/api/live/${room.id}/snapshot`, {
+  method: 'PUT',
+  headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/octet-stream', 'X-Live-Seq': String(seq) },
+  body: frame,
+})
+
+test('relay stores the encrypted snapshot, forwards patches and views, and counts viewers', async () => {
+  const room = await createRoom()
+  const key = generateLiveKey()
+  const { tutor, ready } = await openTutor(room)
+  assert.equal(ready.snapshotSeq, null)
+
+  const document = { format: 'mathboard-board', version: 1, title: 'Lesson', objects: [] }
+  const snapshot = await encryptLiveFrame(document, key, { type: LIVE_FRAME_TYPES.SNAPSHOT, seq: 1 })
+  assert.equal((await putSnapshot(room, snapshot, 1)).status, 200)
+
+  const viewer = openSocket(`/api/live/${room.id}/ws`)
+  const hello = await viewer.nextJson('hello')
+  assert.deepEqual(hello, { type: 'hello', snapshotSeq: 1, tutor: true })
+  assert.equal((await tutor.nextJson('viewers')).count, 1)
+
+  const stored = await api(`/api/live/${room.id}/snapshot`)
+  assert.equal(stored.headers.get('X-Live-Seq'), '1')
+  const decoded = await decryptLiveFrame(new Uint8Array(await stored.arrayBuffer()), key)
+  assert.deepEqual(decoded.value, document)
+
+  const patch = await encryptLiveFrame({ upserts: [], removes: [], title: 'Renamed' }, key, { type: LIVE_FRAME_TYPES.PATCH, seq: 2 })
+  tutor.ws.send(patch)
+  const relayed = await viewer.nextBinary()
+  assert.deepEqual((await decryptLiveFrame(relayed, key)).value.title, 'Renamed')
+
+  const view = await encryptLiveFrame({ left: 0, top: 0, width: 800, height: 600 }, key, { type: LIVE_FRAME_TYPES.VIEW, seq: 1 })
+  tutor.ws.send(view)
+  assert.equal((await decryptLiveFrame(await viewer.nextBinary(), key)).value.width, 800)
+
+  // A late joiner receives pending patches and the latest view right after hello.
+  const late = openSocket(`/api/live/${room.id}/ws`)
+  assert.equal((await late.nextJson('hello')).snapshotSeq, 1)
+  assert.equal((await decryptLiveFrame(await late.nextBinary(), key)).seq, 2)
+  assert.equal((await decryptLiveFrame(await late.nextBinary(), key)).type, LIVE_FRAME_TYPES.VIEW)
+  assert.equal((await tutor.nextJson('viewers')).count, 2)
+
+  // A newer snapshot drops patches it already contains.
+  assert.equal((await putSnapshot(room, await encryptLiveFrame(document, key, { type: LIVE_FRAME_TYPES.SNAPSHOT, seq: 2 }), 2)).status, 200)
+  assert.equal((await viewer.nextJson('snapshot')).seq, 2)
+  const third = openSocket(`/api/live/${room.id}/ws`)
+  assert.equal((await third.nextJson('hello')).snapshotSeq, 2)
+  assert.equal((await decryptLiveFrame(await third.nextBinary(), key)).type, LIVE_FRAME_TYPES.VIEW)
+
+  late.ws.close()
+  third.ws.close()
+  viewer.ws.close()
+  tutor.ws.close()
+})
+
+test('viewers are read-only and only the tutor token can publish or stop', async () => {
+  const room = await createRoom()
+  const other = await createRoom()
+  const key = generateLiveKey()
+  const frame = await encryptLiveFrame({}, key, { type: LIVE_FRAME_TYPES.SNAPSHOT, seq: 1 })
+  assert.equal((await putSnapshot(room, frame, 1, other.token)).status, 401)
+  assert.equal((await api(`/api/live/${room.id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${other.token}` } })).status, 401)
+
+  const intruder = openSocket(`/api/live/${room.id}/ws?role=tutor`)
+  await intruder.opened
+  intruder.ws.send(JSON.stringify({ type: 'auth', token: other.token }))
+  assert.equal(await intruder.closed, 4003)
+
+  const viewer = openSocket(`/api/live/${room.id}/ws`)
+  await viewer.nextJson('hello')
+  viewer.ws.send(new Uint8Array([1, 0, 0, 0, 1, 9, 9, 9]))
+  assert.equal(await viewer.closed, 4003)
+})
+
+test('stop closes every socket and deletes the relayed board', async () => {
+  const room = await createRoom()
+  const key = generateLiveKey()
+  const { tutor } = await openTutor(room)
+  const frame = await encryptLiveFrame({ a: 1 }, key, { type: LIVE_FRAME_TYPES.SNAPSHOT, seq: 1 })
+  assert.equal((await putSnapshot(room, frame, 1)).status, 200)
+  const viewer = openSocket(`/api/live/${room.id}/ws`)
+  await viewer.nextJson('hello')
+
+  const stopped = await api(`/api/live/${room.id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${room.token}` } })
+  assert.equal(stopped.status, 200)
+  assert.equal(await viewer.closed, 4001)
+  assert.equal(await tutor.closed, 4001)
+  assert.equal((await api(`/api/live/${room.id}/snapshot`)).status, 410)
+})
+
+test('rejects other origins and malformed ids', async () => {
+  const response = await fetch(origin + '/api/live', { method: 'POST', headers: { Origin: 'https://evil.example' } })
+  assert.equal(response.status, 403)
+  assert.equal((await api('/api/live/short/snapshot')).status, 400)
+})

@@ -1,0 +1,10 @@
+{
+  "name": "mathboard-live-workerd-test",
+  "main": "../../worker/index.js",
+  "compatibility_date": "2026-02-13",
+  "send_metrics": false,
+  "durable_objects": {
+    "bindings": [{ "name": "LIVE_ROOMS", "class_name": "LiveRoom" }]
+  },
+  "migrations": [{ "tag": "live-v1", "new_sqlite_classes": ["LiveRoom"] }]
+}
