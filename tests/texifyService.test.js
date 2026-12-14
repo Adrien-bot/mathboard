@@ -88,6 +88,20 @@ test('a slow engine times out and the next step is tried', async () => {
   await assert.rejects(service.createSession({}).next(), (error) => error.code === 'texify_timeout')
 })
 
+test('a timed-out or cancelled attempt is told to stop its work', async () => {
+  const signals = []
+  const slow = { id: 'texo', ready: true, available: true, recognize: (_input, { signal }) => { signals.push(signal); return new Promise(() => {}) } }
+  const service = new TexifyService({ engines: [slow], settings: createTexifySettings(memoryStorage()), deadlineMs: 10 })
+  await assert.rejects(service.createSession({}).next())
+  assert.ok(signals.length >= 1 && signals.every((signal) => signal.aborted))
+  const controller = new AbortController()
+  const session = new TexifyService({ engines: [slow], settings: createTexifySettings(memoryStorage()) }).createSession({})
+  const pending = session.next({ signal: controller.signal })
+  controller.abort()
+  await assert.rejects(pending)
+  assert.equal(signals.at(-1).aborted, true)
+})
+
 test('cancelling stops the session immediately', async () => {
   const slow = { id: 'texo', ready: true, available: true, recognize: () => new Promise(() => {}) }
   const service = new TexifyService({ engines: [slow], settings: createTexifySettings(memoryStorage()) })

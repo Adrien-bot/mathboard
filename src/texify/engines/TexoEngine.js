@@ -35,6 +35,8 @@ export const TEXO_MODEL_CONFIG = Object.freeze({
 })
 
 export const TEXO_DOWNLOAD_BYTES = 80_000_000
+/** The worker and its model (a few hundred MB of memory) are released after this long unused. */
+export const TEXO_IDLE_UNLOAD_MS = 10 * 60_000
 
 function defaultCreateWorker() {
   return new Worker(new URL('../texo.worker.js', import.meta.url), { type: 'module' })
@@ -42,15 +44,26 @@ function defaultCreateWorker() {
 
 /** In-browser recognizer: free, offline after the first download, nothing leaves the device. */
 export class TexoEngine {
-  constructor({ createWorker = defaultCreateWorker, config = TEXO_MODEL_CONFIG, createCanvas = createRasterCanvas } = {}) {
+  constructor({
+    createWorker = defaultCreateWorker,
+    config = TEXO_MODEL_CONFIG,
+    createCanvas = createRasterCanvas,
+    idleUnloadMs = TEXO_IDLE_UNLOAD_MS,
+  } = {}) {
     this.id = TEXIFY_ENGINE_IDS.TEXO
     this.label = TEXIFY_ENGINE_LABELS[this.id]
     this._config = config
     this._createCanvas = createCanvas
     this._ready = false
     this._progress = new Set()
-    // Retries reuse the pixels of the same ink.
+    this._idleUnloadMs = idleUnloadMs
+    this._idleTimer = null
+    this._active = 0
+    // Retries reuse the pixels of the same ink; the worker also keys its encoder cache on inkId.
     this._pixels = new WeakMap()
+    this._inkIds = new WeakMap()
+    this._nextInkId = 1
+    this._nextCallId = 1
     this._worker = new WorkerClient(createWorker, {
       // A new worker (first use or after a crash) has no model until it loads one.
       onStart: () => { this._ready = false },
@@ -68,9 +81,36 @@ export class TexoEngine {
   }
 
   async _request(type, payload = {}, transfer = []) {
-    const value = await this._worker.request(type, { ...payload, config: { ...this._config } }, transfer)
-    this._ready = true
-    return value
+    clearTimeout(this._idleTimer)
+    this._active += 1
+    try {
+      const value = await this._worker.request(type, { ...payload, config: { ...this._config } }, transfer)
+      this._ready = true
+      return value
+    } finally {
+      this._active -= 1
+      this._scheduleUnload()
+    }
+  }
+
+  _scheduleUnload() {
+    clearTimeout(this._idleTimer)
+    if (this._active || !(this._idleUnloadMs > 0)) return
+    // Reopening Texify later reloads the model from the browser cache in about a second.
+    this._idleTimer = setTimeout(() => {
+      if (!this._active) this._worker.dispose('Recognizer unloaded while idle.')
+    }, this._idleUnloadMs)
+    // Never keep a Node test process alive for this timer.
+    this._idleTimer?.unref?.()
+  }
+
+  _inkId(input) {
+    let id = this._inkIds.get(input)
+    if (!id) {
+      id = this._nextInkId++
+      this._inkIds.set(input, id)
+    }
+    return id
   }
 
   /** Starts the one-off model download without recognizing anything. */
@@ -88,14 +128,26 @@ export class TexoEngine {
     return pixels
   }
 
-  async recognize(input, { attempt = 0 } = {}) {
+  async recognize(input, { attempt = 0, signal } = {}) {
     // The copy is transferred to the worker; the cached pixels stay here for Retry.
     const pixels = this.pixelsFor(input).slice()
-    const text = await this._request('recognize', { pixels, sample: attempt > 0 }, [pixels.buffer])
-    return text ?? null
+    // Cancel or a timeout stops decoding in the worker, so a later Retry never competes with it.
+    const callId = this._nextCallId++
+    const cancel = () => { if (this._worker.started) this._worker.request('cancel', { callId }).catch(() => {}) }
+    signal?.addEventListener('abort', cancel, { once: true })
+    try {
+      const text = await this._request('recognize', {
+        callId,
+        inkId: this._inkId(input), pixels, sample: attempt > 0, strokeCount: input.strokes.length,
+      }, [pixels.buffer])
+      return text ?? null
+    } finally {
+      signal?.removeEventListener('abort', cancel)
+    }
   }
 
   dispose() {
+    clearTimeout(this._idleTimer)
     this._worker.dispose('Recognizer stopped.')
   }
 }

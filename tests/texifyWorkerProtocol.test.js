@@ -109,3 +109,57 @@ test('Texo renders each ink once, sends a fresh copy per attempt and samples on 
     { length: TEXO_INPUT_SIZE * TEXO_INPUT_SIZE, sample: true },
   ])
 })
+
+const fakeCanvas = (width, height) => ({
+  getContext: () => ({
+    fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, arc() {}, fill() {},
+    getImageData: () => ({ data: new Uint8ClampedArray(width * height * 4).fill(255) }),
+  }),
+})
+const ink = () => ({ strokes: [[{ x: 0, y: 0 }, { x: 10, y: 10 }], [{ x: 5, y: 0 }]], bounds: { left: 0, top: 0, width: 10, height: 10 } })
+
+test('Texo tags each ink so the worker can reuse its encoder output on Retry', async () => {
+  const received = []
+  const { page } = connectedWorker({ recognize: (request) => { received.push(request); return 'x' } })
+  const engine = new TexoEngine({ createWorker: () => page, createCanvas: fakeCanvas, idleUnloadMs: 0 })
+  const first = ink()
+  await engine.recognize(first, { attempt: 0 })
+  await engine.recognize(first, { attempt: 1 })
+  await engine.recognize(ink(), { attempt: 0 })
+  assert.equal(received[0].inkId, received[1].inkId)
+  assert.notEqual(received[0].inkId, received[2].inkId)
+  assert.equal(received[0].strokeCount, 2)
+  assert.notEqual(received[0].callId, received[1].callId)
+})
+
+test('aborting a recognition sends cancel for that call only', async () => {
+  const cancels = []
+  let finish
+  const { page } = connectedWorker({
+    recognize: () => new Promise((resolve) => { finish = resolve }),
+    cancel: ({ callId }) => { cancels.push(callId); finish(null) },
+  })
+  const engine = new TexoEngine({ createWorker: () => page, createCanvas: fakeCanvas, idleUnloadMs: 0 })
+  const controller = new AbortController()
+  const pending = engine.recognize(ink(), { signal: controller.signal })
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  controller.abort()
+  assert.equal(await pending, null)
+  assert.deepEqual(cancels, [1])
+})
+
+test('the worker is released after the idle delay and restarts on the next use', async () => {
+  let created = 0
+  const pages = []
+  const engine = new TexoEngine({
+    createWorker: () => { created += 1; const { page } = connectedWorker({ load: () => null }); pages.push(page); return page },
+    idleUnloadMs: 20,
+  })
+  await engine.preload()
+  assert.equal(engine.ready, true)
+  await new Promise((resolve) => setTimeout(resolve, 40))
+  assert.equal(pages[0].terminated, true)
+  await engine.preload()
+  assert.equal(created, 2)
+  engine.dispose()
+})

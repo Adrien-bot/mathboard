@@ -109,7 +109,19 @@ export class TexifyService {
               onLoading?.(engine)
               await withDeadline(engine.preload(), TEXIFY_PRELOAD_DEADLINE_MS, signal, 'Loading the recognizer took too long.')
             }
-            const raw = await withDeadline(engine.recognize(input, { attempt, signal }), this._deadlineMs, signal)
+            // Each attempt gets its own signal: a timeout stops that attempt's work in the engine too.
+            const attemptController = new AbortController()
+            const stopAttempt = () => attemptController.abort()
+            signal?.addEventListener('abort', stopAttempt, { once: true })
+            let raw
+            try {
+              raw = await withDeadline(engine.recognize(input, { attempt, signal: attemptController.signal }), this._deadlineMs, signal)
+            } catch (error) {
+              stopAttempt()
+              throw error
+            } finally {
+              signal?.removeEventListener('abort', stopAttempt)
+            }
             const latex = normalizeRecognizedLatex(raw)
             if (!latex || seen.has(latex) || !(await this._validate(latex))) continue
             seen.add(latex)
