@@ -172,6 +172,11 @@ export async function materializeBoardObject(node, options = {}) {
       object = await buildPlot(node)
       break
     }
+    case 'matrix': {
+      const { buildMatrixObject } = await import('../../matrices/MatrixObject.js')
+      object = buildMatrixObject(node)
+      break
+    }
     case 'formula': {
       object = await buildFormula({
         latex: node.latex,

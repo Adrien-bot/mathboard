@@ -25,7 +25,8 @@ import {
 
 /**
  * Migrate a BoardDocument JSON to the current version.
- * V1 and V2 retain their explicit format version; adding plots requires V2.
+ * Each version retains its explicit format version; adding plots requires V2
+ * and adding matrices requires V3.
  */
 export function migrateBoardDocument(doc) {
   if (!doc || typeof doc !== 'object') {

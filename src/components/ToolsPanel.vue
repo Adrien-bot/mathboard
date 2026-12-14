@@ -87,6 +87,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 3v18h18M5 8c3 0 3 9 7 9s4-12 9-12" /></svg>
         <span class="tool-shortcut-hint" aria-hidden="true">{{ getToolShortcutHint('graph') }}</span>
       </button>
+      <button type="button" class="tool-button tool-button--shortcut tool-secondary"
+        :class="{ selected: selected === 'matrix' }" :aria-pressed="selected === 'matrix'"
+        aria-label="Matrix" title="Matrix / table (M)" @click="select('matrix')">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3H4v18h3M17 3h3v18h-3" /><path d="M9 8h.01M15 8h.01M9 16h.01M15 16h.01" stroke-width="2.6" /></svg>
+        <span class="tool-shortcut-hint" aria-hidden="true">{{ getToolShortcutHint('matrix') }}</span>
+      </button>
       <div
         class="tool-menu tool-secondary"
         @mouseenter="showShapesSubmenu = true"

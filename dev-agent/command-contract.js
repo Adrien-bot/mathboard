@@ -85,6 +85,7 @@ export function getLocalAgentHelp() {
       text: { type: 'text', text: 'Synthetic title' },
       formula: { type: 'formula', latex: 'x=2' },
       plot: { ...DEFAULT_PLOT, color: 'auto', left: 240, top: 160 },
+      matrix: { type: 'matrix', rows: 2, cols: 2, cells: [['1', '0'], ['0', '1']], border: 'brackets' },
       group: { type: 'group', objects: [{ type: 'rect', width: 40, height: 40 }] },
     },
     workflow: [

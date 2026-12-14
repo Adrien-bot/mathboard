@@ -29,6 +29,7 @@ export const BOARD_OBJECT_TYPES = Object.freeze([
   'formula',
   'group',
   'plot',
+  'matrix',
 ])
 
 // Public and persisted semantic object types share the same canonical inventory.

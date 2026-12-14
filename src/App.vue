@@ -70,6 +70,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @request-plot="onOpenPlot"
         @text-editing-completed="onTextEditingCompleted"
         @shape-drawing-completed="onShapeDrawingCompleted"
+        @matrix-insert-completed="onShapeDrawingCompleted"
         @zoom-changed="updateZoomLevel"
         @selection-color="onSelectionColor"
         @persistence-status="onPersistenceStatus"
@@ -592,7 +593,7 @@ export default {
           return
         }
         if (shouldIgnoreGlobalShortcut(event)) return
-        if (selectedTool.value === 'graph') {
+        if (selectedTool.value === 'graph' || selectedTool.value === 'matrix') {
           selectedTool.value = 'select'
           event.preventDefault()
           return

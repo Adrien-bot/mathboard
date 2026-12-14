@@ -19,11 +19,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { hasValidShapeGeometry } from '../board/objects/shapeGeometry.js'
 import { validatePlotSpec } from '../plots/plotSpec.js'
+import { validateMatrixSpec } from '../matrices/matrixSpec.js'
 
 /** Legacy Stamp wire version; keep emitting it for plot-free selections. */
 export const STAMP_VERSION = 1
 /** Semantic plots require a new version so older readers reject them safely. */
 export const STAMP_PLOT_VERSION = 2
+/** Matrices are unknown to v2 readers. */
+export const STAMP_MATRIX_VERSION = 3
 
 /** Max UTF-8 byte length of the decoded JSON document. */
 export const STAMP_MAX_BYTES = 256 * 1024
@@ -40,6 +43,7 @@ export const STAMP_NODE_TYPES = Object.freeze([
   'formula',
   'group',
   'plot',
+  'matrix',
 ])
 
 export const STAMP_ERROR_CODES = Object.freeze({
@@ -183,6 +187,9 @@ function validateNode(node, path, depth, version) {
   if (node.type === 'plot' && version === STAMP_VERSION) {
     throw new StampError(STAMP_ERROR_CODES.UNSUPPORTED_VERSION, 'Graphs require Stamp v2.')
   }
+  if (node.type === 'matrix' && version !== STAMP_MATRIX_VERSION) {
+    throw new StampError(STAMP_ERROR_CODES.UNSUPPORTED_VERSION, 'Matrices require Stamp v3.')
+  }
 
   validateCommonProps(node, path)
   if (!hasValidShapeGeometry(node)) throw new StampError(STAMP_ERROR_CODES.INVALID_SHAPE, `Invalid shape geometry at ${path}.`)
@@ -237,6 +244,13 @@ function validateNode(node, path, depth, version) {
         throw new StampError(STAMP_ERROR_CODES.INVALID_SHAPE, error.message)
       }
       break
+    case 'matrix':
+      try {
+        validateMatrixSpec(node)
+      } catch (error) {
+        throw new StampError(STAMP_ERROR_CODES.INVALID_SHAPE, error.message)
+      }
+      break
     case 'formula':
       if (typeof node.latex !== 'string' || !node.latex.trim()) {
         throw new StampError(
@@ -269,7 +283,7 @@ export function validateStampDocument(doc) {
   if (!isPlainObject(doc)) {
     throw new StampError(STAMP_ERROR_CODES.INVALID_SHAPE, 'Root must be an object.')
   }
-  if (doc.version !== STAMP_VERSION && doc.version !== STAMP_PLOT_VERSION) {
+  if (![STAMP_VERSION, STAMP_PLOT_VERSION, STAMP_MATRIX_VERSION].includes(doc.version)) {
     throw new StampError(
       STAMP_ERROR_CODES.UNSUPPORTED_VERSION,
       `Got version ${JSON.stringify(doc.version)}.`,

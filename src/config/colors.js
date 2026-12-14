@@ -43,6 +43,10 @@ export function syncObjectAutoInk(object, config, {
     object.applyTheme(config)
     return
   }
+  if (objectPolicy.isMatrix(object)) {
+    if (object.mathboardInkMode !== INK_MODE_FIXED) object.applyInk(config.defaultInk)
+    return
+  }
   if (object.mathboardInkMode !== INK_MODE_AUTO) return
   if (objectPolicy.isFormula(object)) {
     formulaRenderer?.syncInk(object, config)

@@ -19,6 +19,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 import { BOARD_OBJECT_TYPES, TRANSFORM_KEYS, TEXT_KEYS, STYLE_KEYS } from '../objects/constants.js'
 import { PLOT_COLORS, PLOT_KEYS } from '../../plots/plotSpec.js'
+import { MATRIX_BORDERS, MATRIX_LIMITS } from '../../matrices/matrixSpec.js'
 import { assertPublicPlotCreates, PUBLIC_PLOT_CREATE_FIELDS } from './plotPublicContract.js'
 import { getScreenshotDescriptor } from '../capture/discovery.js'
 
@@ -62,6 +63,14 @@ const typeFields = {
   path: { path: { type: 'array', description: 'Path-command data; runtime validates.', items: {} } },
   text: { text: string, width: { type: 'number', exclusiveMinimum: 0, description: 'Optional wrapping width; uses Fabric Textbox.' }, ...textProperties },
   formula: { latex },
+  matrix: {
+    rows: { type: 'number', multipleOf: 1, minimum: 1, maximum: MATRIX_LIMITS.maxRows },
+    cols: { type: 'number', multipleOf: 1, minimum: 1, maximum: MATRIX_LIMITS.maxCols },
+    cells: { type: 'array', description: 'One array of cell strings per row; cells may hold LaTeX fragments.',
+      items: { type: 'array', items: { type: 'string', maxLength: MATRIX_LIMITS.maxCellLength } } },
+    border: { enum: [...MATRIX_BORDERS], default: 'brackets' },
+    fontSize: { type: 'number', minimum: MATRIX_LIMITS.minFontSize, maximum: MATRIX_LIMITS.maxFontSize, default: 28 },
+  },
   group: { objects: { type: 'array', items: { $ref: '#/$defs/createSpec' } } },
 }
 const boundedCoordinate = { type: 'number', minimum: -1e12, maximum: 1e12 }
@@ -94,7 +103,7 @@ if (Object.keys(plotPublicProperties).some(key => !PUBLIC_PLOT_CREATE_FIELDS.inc
   throw new Error('Plot public contract is out of sync with the semantic plot keys.')
 }
 const requiredFields = { rect: ['width', 'height'], circle: ['radius'], ellipse: ['rx', 'ry'], polygon: ['points'], arrow: ['x1', 'y1', 'x2', 'y2'], line: ['x1', 'y1', 'x2', 'y2'],
-  path: ['path'], text: ['text'], formula: ['latex'], group: ['objects'] }
+  path: ['path'], text: ['text'], formula: ['latex'], matrix: ['rows', 'cols', 'cells'], group: ['objects'] }
 const createSpec = { oneOf: BOARD_OBJECT_TYPES.map(type => {
   if (type === 'plot') return plotCreate
   if (!typeFields[type]) throw new Error(`Missing local discovery schema for ${type}`)
@@ -117,6 +126,8 @@ const patchSchemas = {
   formula: objectSchema({ ...transformProperties, latex, fill: formulaPaint, stroke: formulaPaint,
     opacity: stylePatchProperties.opacity, mathboardInkMode: stylePatchProperties.mathboardInkMode }),
   group: objectSchema({ ...transformProperties, opacity: stylePatchProperties.opacity }),
+  matrix: objectSchema({ ...transformProperties, ...typeFields.matrix,
+    opacity: stylePatchProperties.opacity }),
   plot: objectSchema({ ...transformProperties, ...plotInput,
     opacity: stylePatchProperties.opacity }),
 }

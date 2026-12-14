@@ -254,6 +254,17 @@ export class BoardController {
       }
       return this._replaceFormula(canvas, object, patch, options)
     }
+    if (this._policy.isMatrix(object)) {
+      const current = this._read(object)
+      const merged = { ...current, ...patch }
+      try { validateCreateSpec(merged) }
+      catch (cause) {
+        if (cause?.code !== C.INVALID_SPEC) throw cause
+        throw new BoardControllerError(C.INVALID_PATCH, 'Invalid matrix update.', { cause })
+      }
+      if (Object.keys(patch).every((key) => JSON.stringify(patch[key]) === JSON.stringify(current[key]))) return current
+      return this._replaceFormula(canvas, object, patch, options)
+    }
     if (this._policy.isFormula(object)) {
       if ('latex' in patch || hasPaint || 'mathboardInkMode' in patch) {
         const current = this._read(object)
@@ -277,9 +288,33 @@ export class BoardController {
     }, () => this._readForResult(object), { kind: 'update' })
   }
 
-  async _replaceFormula(canvas, existing, patch, options) {
+  /**
+   * Replace a top-level matrix with a formula rendered from its LaTeX, in place
+   * and as one history step. The formula keeps the matrix position and scale.
+   */
+  async convertMatrixToFormula(id, latex, options = {}) {
+    const canvas = this._canvas()
+    this._assertCanMutate()
+    const object = this._target(canvas, id)
+    if (!this._policy.isMatrix(object)) throw new BoardControllerError(C.INVALID_SPEC, 'Only matrices can be converted to formulas.')
+    const current = this._read(object)
+    const base = { type: 'formula', latex }
+    if (current.mathboardInkMode !== undefined) base.mathboardInkMode = current.mathboardInkMode
+    try { validateCreateSpec(base) } catch (cause) {
+      throw new BoardControllerError(C.INVALID_SPEC, 'Invalid formula for matrix conversion.', { cause })
+    }
+    return this._replaceFormula(canvas, object, {}, options, base)
+  }
+
+  _replaceEffectKind(existing) {
+    if (this._policy.isPlot(existing)) return 'plot_edit'
+    if (this._policy.isFormula(existing)) return 'formula_edit'
+    return 'update'
+  }
+
+  async _replaceFormula(canvas, existing, patch, options, base = null) {
     const lease = this._lifecycle?.capture()
-    const [next] = await this._materialize([{ ...this._read(existing), ...patch }])
+    const [next] = await this._materialize([{ ...(base || this._read(existing)), ...patch }])
     let committed = false
     try {
       if (this._canvas() !== canvas || (lease && !this._lifecycle.assertCurrent(lease))) {
@@ -316,7 +351,7 @@ export class BoardController {
         () => { if (!canvas.getObjects().includes(existing)) canvas.insertAt(index, existing) },
         () => { if (selected) canvas.setActiveObject(existing) },
       ]), { type: 'replace', index, removed: existing, added: next }, () => this._readForResult(next),
-      { kind: this._policy.isPlot(existing) ? 'plot_edit' : 'formula_edit' }, lease)
+      { kind: this._replaceEffectKind(existing) }, lease)
       committed = true
       return result
     } finally {

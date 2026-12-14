@@ -31,6 +31,15 @@ export const ACTION_DUPLICATE = 'duplicate'
 export const ACTION_DELETE = 'delete'
 export const ACTION_GROUP = 'group'
 export const ACTION_UNGROUP = 'ungroup'
+export const ACTION_MATRIX_BORDER = 'matrix-border'
+export const ACTION_MATRIX_TO_FORMULA = 'matrix-to-formula'
+export const ACTION_MATRIX_ADD_ROW = 'matrix-add-row'
+export const ACTION_MATRIX_REMOVE_ROW = 'matrix-remove-row'
+export const ACTION_MATRIX_ADD_COLUMN = 'matrix-add-column'
+export const ACTION_MATRIX_REMOVE_COLUMN = 'matrix-remove-column'
+
+/** Panels with more actions than this use two columns. */
+export const PANEL_SINGLE_COLUMN_MAX = 5
 
 export const DUPLICATE_OFFSET = 16
 export const PANEL_GAP = 20
@@ -59,6 +68,14 @@ export function selectionKind(object) {
 export function selectionActions(kind) {
   if (!kind) return []
   if (kind === 'formula' || kind === 'plot') return [ACTION_EDIT, ACTION_DUPLICATE, ACTION_DELETE]
+  if (kind === 'matrix') {
+    return [
+      ACTION_MATRIX_BORDER, ACTION_MATRIX_TO_FORMULA,
+      ACTION_MATRIX_ADD_ROW, ACTION_MATRIX_REMOVE_ROW,
+      ACTION_MATRIX_ADD_COLUMN, ACTION_MATRIX_REMOVE_COLUMN,
+      ACTION_DUPLICATE, ACTION_DELETE,
+    ]
+  }
   if (kind === 'activeSelection') return [ACTION_GROUP, ACTION_DUPLICATE, ACTION_DELETE]
   if (kind === 'group') return [ACTION_UNGROUP, ACTION_DUPLICATE, ACTION_DELETE]
   return [ACTION_DUPLICATE, ACTION_DELETE]
@@ -74,20 +91,31 @@ export function selectionMeta(object) {
   const selectionCount = members ? members.length : 1
   if (selectionCount < 1) return { ...EMPTY_SELECTION, actions: [] }
 
-  return {
+  const meta = {
     hasSelection: true,
     selectionCount,
     selectionType,
     actions: selectionActions(selectionType),
   }
+  if (selectionType === 'matrix' && object.matrixSpec) {
+    const { border, rows, cols } = object.matrixSpec
+    meta.matrix = { border, rows, cols }
+  }
+  return meta
+}
+
+export function panelColumns(actionCount) {
+  return actionCount > PANEL_SINGLE_COLUMN_MAX ? 2 : 1
 }
 
 export function panelSize(actionCount) {
   const count = Math.max(0, actionCount | 0)
   if (count === 0) return { width: 0, height: 0 }
+  const columns = panelColumns(count)
+  const rows = Math.ceil(count / columns)
   return {
-    width: PANEL_PAD * 2 + PANEL_BUTTON,
-    height: PANEL_PAD * 2 + count * PANEL_BUTTON + (count - 1) * PANEL_ACTION_GAP,
+    width: PANEL_PAD * 2 + columns * PANEL_BUTTON + (columns - 1) * PANEL_ACTION_GAP,
+    height: PANEL_PAD * 2 + rows * PANEL_BUTTON + (rows - 1) * PANEL_ACTION_GAP,
   }
 }
 
