@@ -521,6 +521,14 @@ export default {
   .left-chrome.tools-dense .tool-button { padding-block: 6px; }
 }
 
+/* Fork build: Texify and Matrix make the rail taller, so the density step must
+   also work on screens taller than 700px before tools are hidden. */
+@media (pointer: fine) {
+  .left-chrome.tools-dense .tools-panel { gap: 0; padding-block: 4px; }
+  .left-chrome.tools-dense .tool-button { min-height: 0; padding-block: 4px; }
+  .left-chrome.tools-dense .tool-button--shortcut { min-height: 0; padding-block: 4px; }
+}
+
 /* Keep the original compact targets when hints would crowd the rail. */
 @media (max-height: 700px), (max-width: 600px), (pointer: coarse) {
   .tool-button--shortcut {
