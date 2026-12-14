@@ -69,7 +69,7 @@ test('selection panel changes rows, columns and border as undoable steps', async
   await waitForState(page, (s) => matrices(s)[0]?.matrixSpec.cols === 3)
   await page.getByRole('button', { name: 'Remove row' }).click()
   await waitForState(page, (s) => matrices(s)[0]?.matrixSpec.rows === 2)
-  await page.getByRole('button', { name: /^Border: Brackets/ }).click()
+  await page.getByRole('button', { name: 'Switch border to bars' }).click()
   let state = await waitForState(page, (s) => matrices(s)[0]?.matrixSpec.border === 'bars')
   expect(matrices(state)[0].matrixSpec.cols).toBe(3)
   expect(state.history.tipType).toBe('replace')
@@ -106,4 +106,39 @@ test('double-click with the Formula tool converts a matrix into a formula', asyn
 
   await clickUndo(page)
   await waitForState(page, (s) => matrices(s).length === 1)
+})
+
+test('remove row and column act on the selected cell', async ({ page }) => {
+  await gotoBoard(page)
+  const cell = await insertMatrix(page)
+  for (const [index, value] of ['a', 'b', 'c', 'd'].entries()) {
+    await cell.fill(value)
+    await page.keyboard.press(index < 3 ? 'Tab' : 'Enter')
+  }
+  let state = await waitForState(page, (s) => matrices(s)[0]?.matrixSpec.cells[1][1] === 'd')
+  let matrix = matrices(state)[0]
+  await expect(page.getByRole('button', { name: 'Switch border to bars' })).toBeVisible()
+
+  // Click the top-left cell, then remove its row while the cell is open.
+  await clickOnCanvas(page, { x: Math.round(matrix.left + matrix.width * 0.3), y: Math.round(matrix.top + matrix.height * 0.25) })
+  await expect(cell).toHaveValue('a')
+  await page.getByRole('button', { name: 'Remove row' }).click()
+  state = await waitForState(page, (s) => matrices(s)[0]?.matrixSpec.rows === 1)
+  expect(matrices(state)[0].matrixSpec.cells).toEqual([['c', 'd']])
+  await expect(cell).toHaveValue('c')
+
+  await page.getByRole('button', { name: 'Remove column' }).click()
+  state = await waitForState(page, (s) => matrices(s)[0]?.matrixSpec.cols === 1)
+  expect(matrices(state)[0].matrixSpec.cells).toEqual([['d']])
+  await page.keyboard.press('Escape')
+
+  // Clicking the empty board forgets the cell; removal falls back to the end.
+  await page.getByRole('button', { name: 'Add column' }).click()
+  await waitForState(page, (s) => matrices(s)[0]?.matrixSpec.cols === 2)
+  matrix = matrices(await getBoardState(page))[0]
+  await clickOnCanvas(page, { x: 900, y: 600 })
+  await clickOnCanvas(page, { x: Math.round(matrix.left + 2), y: Math.round(matrix.top + matrix.height / 2) })
+  await page.getByRole('button', { name: 'Remove column' }).click()
+  state = await waitForState(page, (s) => matrices(s)[0]?.matrixSpec.cols === 1)
+  expect(matrices(state)[0].matrixSpec.cells).toEqual([['d']])
 })

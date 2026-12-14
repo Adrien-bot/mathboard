@@ -38,12 +38,12 @@ env.backends.onnx.wasm.wasmPaths = { wasm: ortWasmUrl, mjs: ortFactoryUrl }
 // Pages without cross-origin isolation cannot share memory between threads.
 env.backends.onnx.wasm.numThreads = globalThis.crossOriginIsolated ? Math.min(4, globalThis.navigator?.hardwareConcurrency || 1) : 1
 
-// Patched model files (see texoModelPatch.js) are served through this cache wrapper.
+// Model files are downloaded (with retries), cached and patched by this wrapper (see texoModelPatch.js).
 env.useBrowserCache = false
 env.useCustomCache = true
 env.customCache = createPatchingCache({
   openCache: () => caches.open('transformers-cache'),
-  onProgress: ({ url, loaded, total }) => postEvent('progress', { file: url.split('/').slice(-2).join('/'), loaded, total }),
+  onProgress: ({ file, loaded, total }) => postEvent('progress', { file, loaded, total }),
 })
 
 /** Where each model file runs. The decoder's many tiny steps stay on the CPU, where they are cheapest. */

@@ -23,20 +23,21 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
  * stays free of Fabric and the DOM.
  */
 
-export const MATRIX_FONT_FAMILY = 'Arial'
-
 /**
  * @param {{ rows: number, cols: number, border: string, fontSize: number }} spec
  * @param {number[][]} textWidths measured width of each cell's text
  */
 export function computeMatrixLayout(spec, textWidths) {
   const f = spec.fontSize
-  const padX = 0.45 * f
-  const rowHeight = 1.5 * f
-  const minContent = 0.9 * f
   const bracketed = ['parens', 'brackets', 'bars'].includes(spec.border)
-  const gutter = bracketed ? 0.5 * f : 0
-  const strokeWidth = Math.max(1, Math.round((f / 16) * 10) / 10)
+  // Proportions follow the MathJax rendering of the converted formula: about
+  // 1em between columns, 1.35em between rows, delimiters close to the entries.
+  const innerPad = 0.5 * f
+  const outerPad = bracketed ? 0.3 * f : innerPad
+  const rowHeight = 1.35 * f
+  const minContent = 0.6 * f
+  const gutter = bracketed ? 0.35 * f : 0
+  const strokeWidth = Math.max(1, Math.round(0.06 * f * 10) / 10)
 
   const columns = []
   let x = gutter
@@ -46,9 +47,10 @@ export function computeMatrixLayout(spec, textWidths) {
       const width = textWidths?.[row]?.[col]
       if (Number.isFinite(width) && width > content) content = width
     }
-    const width = content + 2 * padX
-    columns.push({ x, width })
-    x += width
+    const left = col === 0 ? outerPad : innerPad
+    const right = col === spec.cols - 1 ? outerPad : innerPad
+    columns.push({ x, width: left + content + right, center: x + left + content / 2 })
+    x += left + content + right
   }
   const rows = Array.from({ length: spec.rows }, (_, row) => ({ y: row * rowHeight, height: rowHeight }))
   const width = x + gutter
@@ -64,19 +66,20 @@ function n(value) {
 /** SVG path data for the border, or null when the matrix has none. */
 export function matrixBorderPath(border, { width: w, height: h, gutter: g, strokeWidth: s, columns, rows }) {
   const inset = s / 2
+  const v = Math.max(inset, h * 0.04)
   switch (border) {
     case 'parens':
       return [
-        `M ${n(g * 0.8)} ${n(inset)} Q ${n(g * 0.05)} ${n(h / 2)} ${n(g * 0.8)} ${n(h - inset)}`,
-        `M ${n(w - g * 0.8)} ${n(inset)} Q ${n(w - g * 0.05)} ${n(h / 2)} ${n(w - g * 0.8)} ${n(h - inset)}`,
+        `M ${n(g * 0.95)} ${n(v)} Q ${n(g * 0.05)} ${n(h / 2)} ${n(g * 0.95)} ${n(h - v)}`,
+        `M ${n(w - g * 0.95)} ${n(v)} Q ${n(w - g * 0.05)} ${n(h / 2)} ${n(w - g * 0.95)} ${n(h - v)}`,
       ].join(' ')
     case 'brackets':
       return [
-        `M ${n(g * 0.75)} ${n(inset)} L ${n(g * 0.3)} ${n(inset)} L ${n(g * 0.3)} ${n(h - inset)} L ${n(g * 0.75)} ${n(h - inset)}`,
-        `M ${n(w - g * 0.75)} ${n(inset)} L ${n(w - g * 0.3)} ${n(inset)} L ${n(w - g * 0.3)} ${n(h - inset)} L ${n(w - g * 0.75)} ${n(h - inset)}`,
+        `M ${n(g * 0.95)} ${n(v)} L ${n(g * 0.35)} ${n(v)} L ${n(g * 0.35)} ${n(h - v)} L ${n(g * 0.95)} ${n(h - v)}`,
+        `M ${n(w - g * 0.95)} ${n(v)} L ${n(w - g * 0.35)} ${n(v)} L ${n(w - g * 0.35)} ${n(h - v)} L ${n(w - g * 0.95)} ${n(h - v)}`,
       ].join(' ')
     case 'bars':
-      return `M ${n(g * 0.5)} 0 L ${n(g * 0.5)} ${n(h)} M ${n(w - g * 0.5)} 0 L ${n(w - g * 0.5)} ${n(h)}`
+      return `M ${n(g * 0.6)} ${n(v)} L ${n(g * 0.6)} ${n(h - v)} M ${n(w - g * 0.6)} ${n(v)} L ${n(w - g * 0.6)} ${n(h - v)}`
     case 'box':
     case 'grid': {
       const parts = [`M ${n(inset)} ${n(inset)} L ${n(w - inset)} ${n(inset)} L ${n(w - inset)} ${n(h - inset)} L ${n(inset)} ${n(h - inset)} Z`]

@@ -127,8 +127,9 @@ const readCorrections = (page) => page.evaluate(() => new Promise((resolve, reje
   }
 }))
 
-test('a later edit of a Texify formula keeps only the final LaTeX with the original strokes, on this device', async ({ page }) => {
+test('once opted in, a later edit of a Texify formula keeps only the final LaTeX with the original strokes, on this device', async ({ page }) => {
   await gotoBoard(page)
+  await page.evaluate(() => localStorage.setItem('mathboard.texify', JSON.stringify({ saveCorrections: true })))
   await drawHandwriting(page)
   let dialog = await texifyRegion(page)
   await dialog.getByRole('button', { name: 'Accept' }).click()
@@ -164,9 +165,8 @@ test('a later edit of a Texify formula keeps only the final LaTeX with the origi
   await expect(dialog.getByText('0 corrected formulas saved on this device.')).toBeVisible()
 })
 
-test('no correction is kept when saving is turned off', async ({ page }) => {
+test('no correction is kept by default', async ({ page }) => {
   await gotoBoard(page)
-  await page.evaluate(() => localStorage.setItem('mathboard.texify', JSON.stringify({ saveCorrections: false })))
   await drawHandwriting(page)
   const dialog = await texifyRegion(page)
   await dialog.getByRole('button', { name: 'Edit' }).click()
