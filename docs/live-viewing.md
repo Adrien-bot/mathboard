@@ -1,0 +1,68 @@
+# Live viewing (fork feature)
+
+Students open a link and watch the tutor's board update live. They pan and zoom
+freely, press **Go to tutor** to see exactly what the tutor sees, and keep the
+**Follow** switch on to track the tutor until they move the view themselves.
+The student page is read-only: it has no drawing tools and renders on a Fabric
+`StaticCanvas`, so no shortcut, paste or drag can change the board.
+
+This feature lives only in this fork. Upstream's Share design
+(`docs/cloudflare-board-share.md`, "Scope boundaries") keeps Share links as
+one-off snapshots and lists live collaboration outside that feature's scope.
+
+## How it works
+
+- **Tutor**: Share panel → **Start live session** → **Copy student link**. A red
+  **Live · n** pill in the top bar shows how many students are watching and
+  reopens the controls. **Stop** ends the session for everyone. Reloading the
+  tab resumes the same session.
+- **Updates**: after each finished action (stroke, formula, move, erase, undo)
+  the tutor's browser diffs the board by object id and sends only the changed
+  objects (`src/live/liveDiff.js`), about 1–2 KB per stroke. The tutor's
+  visible area is sent at most 5 times a second while it moves. Strokes appear
+  when the pen lifts, not while they are drawn.
+- **Catch-up**: the tutor uploads a full encrypted snapshot on start, every 50
+  changes, and after a minute of quiet. Late joiners and reconnecting students
+  load it and then apply the newer changes. A missing change makes the student
+  reload the snapshot.
+- **Encryption**: the link is `/#live=<id>,<key>`. The AES-256-GCM key is only
+  in the `#` fragment, which browsers never send. Every frame is
+  `[type][seq][iv][ciphertext]`, gzip before encryption, with the type and
+  sequence authenticated (`src/live/liveCrypto.js`). The relay sees only sizes
+  and timing.
+- **Relay**: one Cloudflare Durable Object per session (`worker/liveRoom.js`),
+  using WebSocket hibernation. Only the tutor's secret token (kept by the
+  tutor's tab, stored as a SHA-256 hash by the relay) can publish or stop.
+  Students' sockets are closed if they send anything. Stop, or 12 hours without
+  a snapshot, deletes everything stored. Up to 60 students per session.
+- **Save a copy**: stores the current board as a new local board in the
+  student's browser and opens it in a new tab.
+
+## Deploying (one time, free plan, no card)
+
+`wrangler.fork.json` deploys the app and the relay as one Worker. It has no R2
+bucket, so the normal **Get shareable link** button reports that sharing is
+unavailable on this deployment; live viewing does not need it.
+
+1. Create a free Cloudflare account at dash.cloudflare.com (no payment method).
+2. **Workers & Pages** → **Create application** → **GitHub** (import a repository) →
+   connect GitHub and allow access to this repository only.
+3. Pick the repository and set:
+   - Project (Worker) name: `mathboard-live` (must equal `name` in `wrangler.fork.json`)
+   - Production branch: the branch that holds this feature
+   - Build command: `npm run build`
+   - Deploy command: `npx wrangler deploy --config wrangler.fork.json`
+   - Root directory: empty
+4. **Save and Deploy**. The app is then at `https://mathboard-live.<your-subdomain>.workers.dev`.
+
+Every push to the production branch redeploys. Free-plan limits reset daily at
+00:00 UTC; going over them makes live sessions fail for the rest of the day, it
+never produces a bill.
+
+## Local testing
+
+- `npm run test:integration:live` runs the real relay in local workerd.
+- `npx playwright test e2e/live-viewing.spec.js` runs tutor and student pages
+  against an in-test relay with the same protocol (`e2e/helpers/liveRelay.js`).
+- `npm run build && npx wrangler dev --config wrangler.fork.json` serves the
+  app and the relay together on `http://localhost:8787`.
