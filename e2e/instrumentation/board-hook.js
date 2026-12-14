@@ -59,7 +59,8 @@ function isComposite(obj) {
     || obj.isType?.('ActiveSelection')
     || obj.isType?.('MathBoardFormula')
     || obj.formulaType
-    || obj.objectKind === 'plot',
+    || obj.objectKind === 'plot'
+    || obj.objectKind === 'matrix',
   )
 }
 
@@ -89,6 +90,7 @@ function snapshotForE2e(obj, { includeChildren = true } = {}) {
     type: objectType(obj),
     objectKind: obj.objectKind || null,
     plotSpec: obj.objectKind === 'plot' ? structuredClone(obj.plotSpec) : null,
+    matrixSpec: obj.objectKind === 'matrix' ? structuredClone(obj.matrixSpec) : null,
     plotBorder: obj.objectKind === 'plot' ? obj.getObjects().some(child => child.isType('Rect') && Boolean(child.stroke)) : null,
     plotAxisNumberCount: obj.objectKind === 'plot' ? obj.getObjects().filter(child => child.isType('Text')).length : null,
     plotBackground: obj.objectKind === 'plot' ? { fill: obj.getObjects()[0].fill, opacity: obj.getObjects()[0].opacity } : null,

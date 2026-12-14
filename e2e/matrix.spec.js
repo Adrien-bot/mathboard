@@ -1,0 +1,109 @@
+/*
+MathBoard
+
+Copyright (C) 2026 Giacomo Bartoloni
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program.  If not, see <https://www.gnu.org/licenses/>.
+*/
+
+import { test, expect } from '@playwright/test'
+import { gotoBoard } from './fixtures.js'
+import { selectTool, clickUndo } from './helpers/board.js'
+import { clickOnCanvas, getBoardState, waitForState } from './helpers/canvas.js'
+
+const matrices = (state) => state.objects.filter((o) => o.objectKind === 'matrix')
+
+async function insertMatrix(page, { x = 360, y = 240 } = {}) {
+  await selectTool(page, 'Matrix')
+  await clickOnCanvas(page, { x, y })
+  await waitForState(page, (s) => matrices(s).length === 1)
+  const cell = page.getByRole('textbox', { name: 'Matrix cell' })
+  await expect(cell).toBeFocused()
+  return cell
+}
+
+test('matrix tool inserts a matrix whose cells are typed in place', async ({ page }) => {
+  await gotoBoard(page)
+  const cell = await insertMatrix(page)
+  await expect(page.getByRole('button', { name: 'Select', exact: true })).toHaveAttribute('aria-pressed', 'true')
+
+  for (const [index, value] of ['1', 'a', 'x^2', '0'].entries()) {
+    await cell.fill(value)
+    await page.keyboard.press(index < 3 ? 'Tab' : 'Enter')
+  }
+  await expect(cell).toBeHidden()
+  const state = await waitForState(page, (s) => matrices(s)[0]?.matrixSpec.cells[1][1] === '0')
+  expect(matrices(state)[0].matrixSpec.cells).toEqual([['1', 'a'], ['x^2', '0']])
+
+  // Escape abandons an edit without touching the board.
+  const matrix = matrices(state)[0]
+  await clickOnCanvas(page, { x: Math.round(matrix.left + matrix.width * 0.3), y: Math.round(matrix.top + matrix.height * 0.25) })
+  await expect(cell).toBeFocused()
+  await expect(cell).toHaveValue('1')
+  await cell.fill('changed')
+  await page.keyboard.press('Escape')
+  await expect(cell).toBeHidden()
+  expect(matrices(await getBoardState(page))[0].matrixSpec.cells[0][0]).toBe('1')
+})
+
+test('selection panel changes rows, columns and border as undoable steps', async ({ page }) => {
+  await gotoBoard(page)
+  const cell = await insertMatrix(page)
+  await page.keyboard.press('Escape')
+  await expect(cell).toBeHidden()
+
+  await page.getByRole('button', { name: 'Add row' }).click()
+  await waitForState(page, (s) => matrices(s)[0]?.matrixSpec.rows === 3)
+  await page.getByRole('button', { name: 'Add column' }).click()
+  await waitForState(page, (s) => matrices(s)[0]?.matrixSpec.cols === 3)
+  await page.getByRole('button', { name: 'Remove row' }).click()
+  await waitForState(page, (s) => matrices(s)[0]?.matrixSpec.rows === 2)
+  await page.getByRole('button', { name: /^Border: Brackets/ }).click()
+  let state = await waitForState(page, (s) => matrices(s)[0]?.matrixSpec.border === 'bars')
+  expect(matrices(state)[0].matrixSpec.cols).toBe(3)
+  expect(state.history.tipType).toBe('replace')
+
+  await clickUndo(page)
+  state = await waitForState(page, (s) => matrices(s)[0]?.matrixSpec.border === 'brackets')
+  expect(matrices(state)[0].matrixSpec.rows).toBe(2)
+  await clickUndo(page)
+  await waitForState(page, (s) => matrices(s)[0]?.matrixSpec.rows === 3)
+})
+
+test('double-click with the Formula tool converts a matrix into a formula', async ({ page }) => {
+  await gotoBoard(page)
+  const cell = await insertMatrix(page)
+  for (const value of ['1', '0', '0']) {
+    await cell.fill(value)
+    await page.keyboard.press('Tab')
+  }
+  await cell.fill('1')
+  await page.keyboard.press('Enter')
+  let state = await waitForState(page, (s) => matrices(s)[0]?.matrixSpec.cells[1][1] === '1')
+  const matrix = matrices(state)[0]
+
+  await selectTool(page, 'Formula')
+  await clickOnCanvas(page, {
+    x: Math.round(matrix.left + matrix.width / 2),
+    y: Math.round(matrix.top + matrix.height / 2),
+    clickCount: 2,
+  })
+  state = await waitForState(page, (s) => s.objects.length === 1 && Boolean(s.objects[0].latex), { timeout: 15000 })
+  expect(state.objects[0].latex).toBe('\\begin{bmatrix} 1 & 0 \\\\ 0 & 1 \\end{bmatrix}')
+  expect(state.objects[0].mathboardId).toBe(matrix.mathboardId)
+  await expect(page.getByLabel('LaTeX Formula:')).toBeHidden()
+
+  await clickUndo(page)
+  await waitForState(page, (s) => matrices(s).length === 1)
+})
