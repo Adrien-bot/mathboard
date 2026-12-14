@@ -49,15 +49,39 @@ unavailable on this deployment; live viewing does not need it.
    connect GitHub and allow access to this repository only.
 3. Pick the repository and set:
    - Project (Worker) name: `mathboard-live` (must equal `name` in `wrangler.fork.json`)
-   - Production branch: the branch that holds this feature
+   - Production branch: `main` (this fork's main holds Texify, Matrix and live viewing)
    - Build command: `npm run build`
    - Deploy command: `npx wrangler deploy --config wrangler.fork.json`
    - Root directory: empty
 4. **Save and Deploy**. The app is then at `https://mathboard-live.<your-subdomain>.workers.dev`.
 
+The deploy command must name `wrangler.fork.json`. Plain `npx wrangler deploy`
+uses upstream's `wrangler.json`, which needs R2 buckets and fails on a free
+account. `wrangler.json` stays identical to upstream so upstream updates merge
+cleanly.
+
 Every push to the production branch redeploys. Free-plan limits reset daily at
 00:00 UTC; going over them makes live sessions fail for the rest of the day, it
 never produces a bill.
+
+## Turning on Share links (optional, needs R2)
+
+R2 needs a payment method on the account, even within its free allowance.
+
+1. In the dashboard, **R2** → create a bucket named `mathboard-board-shares`.
+   Optionally add a lifecycle rule deleting objects under `boards/` after 90 days.
+2. Add these two blocks to `wrangler.fork.json` (next to `durable_objects`) and push:
+
+```json
+  "r2_buckets": [
+    { "binding": "BOARD_SHARES", "bucket_name": "mathboard-board-shares" }
+  ],
+  "ratelimits": [
+    { "name": "SHARE_RATE_LIMITER", "namespace_id": "24016", "simple": { "limit": 10, "period": 60 } }
+  ],
+```
+
+The next build deploys it and **Get shareable link** starts working.
 
 ## Local testing
 
