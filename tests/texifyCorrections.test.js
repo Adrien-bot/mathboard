@@ -85,10 +85,12 @@ test('the store keeps corrections over unedited records when it is full, and cle
   assert.equal(await store.countEdited(), 0)
 })
 
-test('saving corrections is on by default and can be turned off', () => {
+test('saving corrections is off by default, and an opt-in is kept', () => {
   const values = new Map()
   const storage = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) }
   const settings = createTexifySettings(storage)
-  assert.equal(settings.get().saveCorrections, true)
+  assert.equal(settings.get().saveCorrections, false, 'off by default')
+  assert.equal(settings.set({ saveCorrections: true }).saveCorrections, true)
+  assert.equal(settings.set({ engine: 'texo' }).saveCorrections, true, 'an opt-in survives other changes')
   assert.equal(settings.set({ saveCorrections: false }).saveCorrections, false)
 })
