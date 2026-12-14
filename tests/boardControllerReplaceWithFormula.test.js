@@ -79,10 +79,10 @@ test('one undo restores the same stroke instances in their original z-order, red
   assert.deepEqual(canvas.getObjects(), [formula, other])
 })
 
-test('fitBox centres the formula on the box and clamps its scale', async () => {
+test('fit centres the formula on the box and clamps its scale', async () => {
   const { controller, canvas, a } = setup()
   await controller.replaceWithFormula(ids(a), { type: 'formula', latex: 'z' },
-    { fitBox: { left: 100, top: 200, width: 80, height: 1000 }, maxScale: 3 })
+    { fit: { box: { left: 100, top: 200, width: 80, height: 1000 }, maxScale: 3 } })
   const formula = canvas.getObjects()[0]
   assert.equal(formula.scaleX, 3)
   const center = formula.getCenterPoint()

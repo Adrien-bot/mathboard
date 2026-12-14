@@ -23,6 +23,12 @@ const STORAGE_KEY = 'mathboard.texify'
 
 export const TEXIFY_ENGINE_IDS = Object.freeze({ TEXO: 'texo', MYSCRIPT: 'myscript' })
 
+/** Where recognition happens, as the settings show it. */
+export const TEXIFY_ENGINE_LABELS = Object.freeze({
+  [TEXIFY_ENGINE_IDS.TEXO]: 'on this device',
+  [TEXIFY_ENGINE_IDS.MYSCRIPT]: 'MyScript Cloud',
+})
+
 export function createTexifySettings(storage = globalThis.localStorage) {
   const read = () => {
     try { return JSON.parse(storage?.getItem(STORAGE_KEY) || '{}') || {} } catch { return {} }

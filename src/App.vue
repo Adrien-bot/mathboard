@@ -123,7 +123,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @assist-used="onFormulaAssistUsed"
     />
 
-    <TexifyReviewPanel v-if="texifyReview && !texifyReview.editing" :review="texifyReview" :settings="texifySettings" :corrections="texifyCorrectionsStore"
+    <TexifyReviewPanel v-if="texifyReview && !texifyReview.editing" :review="texifyReview" :settings="texifySettings" :corrections="texifyCorrections"
       @accept="acceptTexify" @retry="retryTexify" @edit="onEditTexify" @cancel="cancelTexify" />
 
     <PlotModal v-if="showPlotModal" :board-theme="boardTheme" :initial-spec="editingPlotSpec" :busy="plotBusy" :commit-error="plotError"
@@ -294,7 +294,8 @@ export default {
     } = usePlotEditor({ drawBoardRef, selectedTool, trackEvent })
     const mathBoardServices = inject(MATHBOARD_SERVICES, null)
     const texifyService = mathBoardServices?.texifyService ?? null
-    const texifyCorrections = mathBoardServices?.texifyCorrections ?? null
+    // markRaw: services are handed to components, never made reactive.
+    const texifyCorrections = mathBoardServices?.texifyCorrections ? markRaw(mathBoardServices.texifyCorrections) : null
     const texifySettings = texifyService ? markRaw(texifyService.settings) : null
     const {
       texifyReview, onTexifyRegion, onTexifyEmpty, acceptTexify, acceptLatex, retryTexify,
@@ -888,7 +889,8 @@ export default {
     }
 
     return {
-      texifyReview, texifySettings, texifyCorrectionsStore: texifyCorrections ? markRaw(texifyCorrections) : null, onTexifyRegion, onTexifyEmpty, acceptTexify, retryTexify, cancelTexify, onEditTexify,
+      texifyReview, texifySettings, texifyCorrections,
+      onTexifyRegion, onTexifyEmpty, acceptTexify, retryTexify, cancelTexify, onEditTexify,
       desktopRuntime,
       boardSessionReady,
       selectedTool,

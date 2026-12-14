@@ -32,15 +32,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <p v-if="isNotice" class="texify-review-message" role="status">{{ review.message }}</p>
     <template v-else>
       <div class="texify-review-body" aria-live="polite">
-        <template v-if="review.status === 'loading'">
+        <template v-if="review.status === STATUS.LOADING">
           <p class="texify-review-message">Loading the handwriting recognizer (once, about 80 MB)…</p>
           <progress :value="review.progress ?? undefined" max="1" aria-label="Recognizer download"></progress>
         </template>
-        <p v-else-if="review.status === 'working'" class="texify-review-message">Recognizing…</p>
+        <p v-else-if="review.status === STATUS.WORKING" class="texify-review-message">Recognizing…</p>
         <template v-else>
           <div v-if="previewHtml" class="texify-review-preview" v-html="previewHtml"></div>
           <code v-if="review.latex" class="texify-review-latex">{{ review.latex }}</code>
-          <p v-if="review.message" class="texify-review-message" :role="review.status === 'error' ? 'alert' : 'status'">{{ review.message }}</p>
+          <p v-if="review.message" class="texify-review-message" :role="review.status === STATUS.ERROR ? 'alert' : 'status'">{{ review.message }}</p>
         </template>
       </div>
       <div class="texify-review-actions">
@@ -56,6 +56,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script>
 import TexifySettingsForm from './TexifySettingsForm.vue'
+import { TEXIFY_STATUS } from '../texify/reviewState.js'
 
 const PANEL_WIDTH = 320
 const GAP = 10
@@ -70,7 +71,7 @@ export default {
   },
   emits: ['accept', 'retry', 'edit', 'cancel'],
   setup() {
-    return { PANEL_WIDTH }
+    return { PANEL_WIDTH, STATUS: TEXIFY_STATUS }
   },
   data() {
     return {
@@ -78,9 +79,9 @@ export default {
     }
   },
   computed: {
-    isNotice() { return this.review?.status === 'empty-region' },
-    busy() { return ['loading', 'working'].includes(this.review?.status) },
-    canAccept() { return this.review?.status === 'ready' && Boolean(this.review.latex) },
+    isNotice() { return this.review?.status === TEXIFY_STATUS.EMPTY_REGION },
+    busy() { return [TEXIFY_STATUS.LOADING, TEXIFY_STATUS.WORKING].includes(this.review?.status) },
+    canAccept() { return this.review?.status === TEXIFY_STATUS.READY && Boolean(this.review.latex) },
     retryLabel() { return this.review?.attempt > 1 ? `Retry (${this.review.attempt})` : 'Retry' },
     panelStyle() {
       const anchor = this.review?.anchor
@@ -97,7 +98,7 @@ export default {
   watch: {
     'review.latex': { immediate: true, handler() { this.renderPreview() } },
     'review.status'(status) {
-      if (status === 'ready') this.$nextTick(() => this.$refs.accept?.focus({ preventScroll: true }))
+      if (status === TEXIFY_STATUS.READY) this.$nextTick(() => this.$refs.accept?.focus({ preventScroll: true }))
     },
   },
   methods: {

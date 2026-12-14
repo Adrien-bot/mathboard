@@ -57,6 +57,12 @@ export class TexifyGesture {
     return opt.scenePoint || this.canvas.getScenePoint(opt.e)
   }
 
+  /** Screen position of a mouse, pen or touch event (touch events carry it in touches). */
+  _screen(event) {
+    const pointer = event?.touches?.[0] || event?.changedTouches?.[0] || event
+    return { x: pointer?.clientX ?? 0, y: pointer?.clientY ?? 0 }
+  }
+
   _box(point) {
     return {
       left: Math.min(this.origin.x, point.x),
@@ -71,7 +77,7 @@ export class TexifyGesture {
     if (!this.active || (opt.e?.button !== undefined && opt.e.button !== 0)) return
     const point = this._scene(opt)
     this.origin = { x: point.x, y: point.y }
-    this.originScreen = { x: opt.e?.clientX ?? 0, y: opt.e?.clientY ?? 0 }
+    this.originScreen = this._screen(opt.e)
     this.onChange(this._box(point))
   }
 
@@ -83,7 +89,8 @@ export class TexifyGesture {
   finish(opt) {
     if (!this.origin) return false
     const box = this._box(this._scene(opt))
-    const dragged = Math.hypot((opt.e?.clientX ?? 0) - this.originScreen.x, (opt.e?.clientY ?? 0) - this.originScreen.y)
+    const end = this._screen(opt.e)
+    const dragged = Math.hypot(end.x - this.originScreen.x, end.y - this.originScreen.y)
     this.origin = null
     this.originScreen = null
     this.onChange(null)

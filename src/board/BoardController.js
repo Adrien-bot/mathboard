@@ -33,7 +33,7 @@ import { BoardControllerError, BOARD_CONTROLLER_ERROR_CODES as C } from './Board
 
 export { BoardControllerError, BOARD_CONTROLLER_ERROR_CODES } from './BoardControllerError.js'
 
-function fitObjectToBox(object, box, { minScale = 0.5, maxScale = 3 } = {}) {
+function fitObjectToBox(object, { box, minScale = 0.5, maxScale = 3 }) {
   const height = object.height || 1
   const scale = Math.min(maxScale, Math.max(minScale, box.height / height))
   object.set({ scaleX: scale, scaleY: scale, originX: 'center', originY: 'center',
@@ -392,8 +392,8 @@ export class BoardController {
 
   /**
    * Replaces top-level objects with one new Formula in a single history command.
-   * `fitBox` (scene coordinates) centres the formula on the box and scales it to
-   * the box height within `minScale`..`maxScale`. Nothing changes if rendering fails.
+   * `options.fit = { box, minScale, maxScale }` (scene coordinates) centres the
+   * formula on the box and scales it to the box height within the scale bounds. Nothing changes if rendering fails.
    */
   async replaceWithFormula(ids, spec, options = {}) {
     const canvas = this._canvas()
@@ -422,7 +422,7 @@ export class BoardController {
       this._assertCanMutate()
       regenerateMathBoardObjectIds([next], { boardObjectPolicy: this._policy })
       this._prepareCreatedObject(next, materializedSpec)
-      if (options.fitBox) fitObjectToBox(next, options.fitBox, options)
+      if (options.fit?.box) fitObjectToBox(next, options.fit)
       next.setCoords()
       const removed = canvas.getObjects().flatMap((object, index) => targets.has(object) ? [{ object, index }] : [])
       const index = removed[0].index

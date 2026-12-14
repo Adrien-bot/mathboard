@@ -27,7 +27,11 @@ import { TEXO_INPUT_SIZE } from '../src/texify/texoPreprocess.js'
 function connectedWorker(handlers) {
   const page = { terminated: false, terminate() { this.terminated = true } }
   const scope = { postMessage: (data) => queueMicrotask(() => page.onmessage?.({ data })) }
-  page.postMessage = (data) => queueMicrotask(() => scope.onmessage({ data }))
+  // structuredClone with a transfer list detaches transferred buffers, as a real worker does.
+  page.postMessage = (data, transfer = []) => {
+    const copy = structuredClone(data, { transfer })
+    queueMicrotask(() => scope.onmessage({ data: copy }))
+  }
   const postEvent = serveWorkerRequests(scope, handlers)
   return { page, postEvent }
 }
@@ -64,6 +68,25 @@ test('events without an id reach onEvent; a crash rejects pending requests and r
   assert.equal(created, 2)
 })
 
+test('an uncloneable payload rejects without leaving a pending request', async () => {
+  const { page } = connectedWorker({})
+  const client = new WorkerClient(() => page)
+  await assert.rejects(client.request('send', { fn: () => {} }))
+  assert.equal(client._pending.size, 0)
+})
+
+test('Texo forgets it was ready when its worker is restarted after a crash', async () => {
+  const pairs = []
+  const engine = new TexoEngine({ createWorker: () => { const pair = connectedWorker({ load: () => null }); pairs.push(pair); return pair.page } })
+  await engine.preload()
+  assert.equal(engine.ready, true)
+  pairs[0].page.onerror({ message: 'crash' })
+  const reload = engine.preload()
+  assert.equal(engine.ready, false)
+  await reload
+  assert.equal(engine.ready, true)
+})
+
 test('Texo renders each ink once, sends a fresh copy per attempt and samples on Retry', async () => {
   let drawn = 0
   const createCanvas = (width, height) => ({
@@ -80,6 +103,7 @@ test('Texo renders each ink once, sends a fresh copy per attempt and samples on 
   assert.equal(await engine.recognize(input, { attempt: 1 }), 'x')
   assert.equal(drawn, 1)
   assert.equal(engine.ready, true)
+  assert.equal(engine.pixelsFor(input).length, TEXO_INPUT_SIZE * TEXO_INPUT_SIZE, 'cached pixels survive the transfer')
   assert.deepEqual(received, [
     { length: TEXO_INPUT_SIZE * TEXO_INPUT_SIZE, sample: false },
     { length: TEXO_INPUT_SIZE * TEXO_INPUT_SIZE, sample: true },

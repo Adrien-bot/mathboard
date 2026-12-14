@@ -29,11 +29,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 export class WorkerClient {
   /**
    * @param {() => Worker} createWorker Called lazily on the first request and after a crash.
-   * @param {{ onEvent?: (message: object) => void }} [options]
+   * @param {{ onEvent?: (message: object) => void, onStart?: () => void }} [options]
+   *   onStart runs whenever a worker is (re)created, e.g. to forget state lost in a crash.
    */
-  constructor(createWorker, { onEvent = () => {} } = {}) {
+  constructor(createWorker, { onEvent = () => {}, onStart = () => {} } = {}) {
     this._createWorker = createWorker
     this._onEvent = onEvent
+    this._onStart = onStart
     this._worker = null
     this._pending = new Map()
     this._nextId = 1
@@ -44,6 +46,7 @@ export class WorkerClient {
   _ensureWorker() {
     if (this._worker) return this._worker
     const worker = this._createWorker()
+    this._onStart()
     worker.onmessage = ({ data }) => {
       if (data?.id === undefined) {
         this._onEvent(data)
@@ -73,7 +76,13 @@ export class WorkerClient {
     const id = this._nextId++
     return new Promise((resolve, reject) => {
       this._pending.set(id, { resolve, reject })
-      worker.postMessage({ ...payload, id, type }, transfer)
+      try {
+        worker.postMessage({ ...payload, id, type }, transfer)
+      } catch (error) {
+        // An uncloneable payload never reaches the worker.
+        this._pending.delete(id)
+        reject(error)
+      }
     })
   }
 

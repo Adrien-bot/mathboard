@@ -20,6 +20,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { prepareTexoInput } from '../texoPreprocess.js'
 import { createRasterCanvas, rasterizeStrokes } from '../rasterizeStrokes.js'
 import { WorkerClient } from '../workerProtocol.js'
+import { TEXIFY_ENGINE_IDS, TEXIFY_ENGINE_LABELS } from '../texifySettings.js'
 
 /**
  * Model files come from Hugging Face at a pinned revision by default (AGPL-3.0,
@@ -42,8 +43,8 @@ function defaultCreateWorker() {
 /** In-browser recognizer: free, offline after the first download, nothing leaves the device. */
 export class TexoEngine {
   constructor({ createWorker = defaultCreateWorker, config = TEXO_MODEL_CONFIG, createCanvas = createRasterCanvas } = {}) {
-    this.id = 'texo'
-    this.label = 'On-device (Texo)'
+    this.id = TEXIFY_ENGINE_IDS.TEXO
+    this.label = TEXIFY_ENGINE_LABELS[this.id]
     this._config = config
     this._createCanvas = createCanvas
     this._ready = false
@@ -51,6 +52,8 @@ export class TexoEngine {
     // Retries reuse the pixels of the same ink.
     this._pixels = new WeakMap()
     this._worker = new WorkerClient(createWorker, {
+      // A new worker (first use or after a crash) has no model until it loads one.
+      onStart: () => { this._ready = false },
       onEvent: (message) => {
         if (message.event === 'progress') this._progress.forEach((listener) => listener(message))
       },

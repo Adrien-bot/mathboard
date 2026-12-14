@@ -107,7 +107,7 @@ test('settings survive bad storage and keep keys trimmed', () => {
 })
 
 test('download progress sums all model files and waits for their sizes', async () => {
-  const { downloadFraction } = await import('../src/composables/useTexify.js')
+  const { downloadFraction } = await import('../src/texify/reviewState.js')
   assert.equal(downloadFraction({}), null)
   assert.equal(downloadFraction({ a: { loaded: 10 } }), null)
   assert.equal(downloadFraction({ a: { loaded: 10, total: 40 }, b: { loaded: 30, total: 60 } }), 0.4)

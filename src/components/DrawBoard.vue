@@ -44,8 +44,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script>
 import { workspaceSafeArea } from "../board/layout/workspaceSafeArea.js";
-import { TexifyGesture } from "../board/interactions/TexifyGesture.js";
-import { captureInk, collectInkStrokes, padBox, sameBox } from "../texify/inkStrokes.js";
+import { TexifyRegionController } from "../board/interactions/TexifyRegionController.js";
 import { markRaw, toRaw } from "vue";
 import { plotSemanticProps } from '../plots/plotSpec.js';
 import { Canvas, PencilBrush, Shadow, InteractiveFabricObject, ActiveSelection, Group } from "fabric";
@@ -211,8 +210,7 @@ export default {
     this._selectionGesture = false;
     this._geometryEditing = null;
     this._shapeGesture = null;
-    this._texifyGesture = null;
-    this._texifySceneBox = null;
+    this._texifyRegion = null;
     this._panGesture = null;
     this._textInsertion = null;
     this._wasSidebarPinned = false;
@@ -1141,50 +1139,13 @@ export default {
       this.canvas.selection = false;
       this.canvas.discardActiveObject();
       this.setObjectsSelectable(false);
-      this._texifyGesture.activate();
       this.canvas.requestRenderAll();
-      // A selection made before choosing Texify is converted right away.
-      const paths = selected.filter((object) => this._boardObjectPolicy.kindOf(object) === 'path'
-        && this.canvas.getObjects().includes(object));
-      if (paths.length) this._emitTexifyStrokes(paths);
+      this._texifyRegion.activate(selected);
     },
     disableTexify() {
-      this._texifyGesture?.deactivate();
+      this._texifyRegion?.deactivate();
       this.canvas.selection = true;
       this.setObjectsSelectable(true);
-    },
-    _setTexifyOverlay(sceneBox, busy) {
-      this._texifySceneBox = sceneBox;
-      if (!sceneBox || !this.canvas) {
-        this.texifyOverlay = null;
-        return;
-      }
-      const box = sceneBoxToViewport(sceneBox, this.canvas.viewportTransform);
-      this.texifyOverlay = box ? { ...box, busy } : null;
-    },
-    _refreshTexifyOverlay() {
-      if (!this._texifySceneBox || !this.texifyOverlay) return;
-      const box = sceneBoxToViewport(this._texifySceneBox, this.canvas.viewportTransform);
-      if (!box || sameBox(box, this.texifyOverlay)) return;
-      this.texifyOverlay = { ...box, busy: this.texifyOverlay.busy };
-    },
-    _emitTexifyRegion(region) {
-      const paths = collectInkStrokes(this.canvas.getObjects(), region, this._boardObjectPolicy);
-      if (!paths.length) {
-        this.$emit('texify-empty');
-        return;
-      }
-      this._emitTexifyStrokes(paths);
-    },
-    _emitTexifyStrokes(paths) {
-      const ink = captureInk(paths);
-      if (!ink) {
-        this.$emit('texify-empty');
-        return;
-      }
-      // Outline the ink itself (6 screen pixels around it), not the dragged box.
-      this._setTexifyOverlay(padBox(ink.bounds, 6 / (this.canvas.getZoom() || 1)), true);
-      this.$emit('texify-region', { ids: paths.map((path) => ensureMathBoardObjectId(path)), ...ink });
     },
     /** Client-space rectangle of the region under review, for anchoring the review panel. */
     texifyClientRect() {
@@ -1194,19 +1155,17 @@ export default {
       return { left: root.left + left, top: root.top + top, width, height };
     },
     setTexifyBusy(busy) {
-      if (this.texifyOverlay) this.texifyOverlay = { ...this.texifyOverlay, busy };
+      this._texifyRegion?.setBusy(busy);
     },
     clearTexifyRegion() {
-      this._setTexifyOverlay(null, false);
+      this._texifyRegion?.clear();
     },
     /** Returns the new Formula's board id, or null when nothing changed. */
     async acceptTexify({ ids, latex, bounds }) {
       let result;
       try {
         result = await this._ensureBoardController('ui').replaceWithFormula(ids, { type: 'formula', latex }, {
-          fitBox: bounds,
-          minScale: 0.5,
-          maxScale: 3,
+          fit: { box: bounds, minScale: 0.5, maxScale: 3 },
         });
       } catch (error) {
         if (error.code === BOARD_CONTROLLER_ERROR_CODES.FORMULA_RENDER_FAILED) {
@@ -1553,13 +1512,13 @@ export default {
         },
         onComplete: () => this.$emit('shape-drawing-completed'),
       });
-      this._texifyGesture = new TexifyGesture({
+      this._texifyRegion = new TexifyRegionController({
         canvas: this.canvas,
-        onChange: (box) => this._setTexifyOverlay(box, false),
-        onComplete: (box) => this._emitTexifyRegion(box),
+        policy: this._boardObjectPolicy,
+        onOverlay: (overlay) => { this.texifyOverlay = overlay; },
+        onRegion: (region) => this.$emit('texify-region', region),
+        onEmpty: () => this.$emit('texify-empty'),
       });
-      // Keep the Texify outline on its strokes while the board pans or zooms.
-      this.canvas.on('after:render', () => this._refreshTexifyOverlay());
       this._panGesture = new PanGesture({
         canvas: this.canvas,
         canStartMiddle: () => this.sessionReady,
@@ -1648,7 +1607,7 @@ export default {
     this.disablePlotInsertion();
     this._clearGeometryEditing();
     this._shapeGesture?.dispose();
-    this._texifyGesture?.dispose();
+    this._texifyRegion?.dispose();
     this._textInsertion?.dispose();
     this._panGesture?.dispose();
     this.$refs.boardRoot.removeEventListener('wheel', this.onWheelZoom);

@@ -64,6 +64,12 @@ export class TexifyService {
 
   engine(id) { return this._engines.get(id) ?? null }
 
+  /** Model download progress from any engine: `{ file, loaded, total }`. Returns an unsubscribe function. */
+  onProgress(listener) {
+    const unsubscribers = [...this._engines.values()].map((engine) => engine.onProgress?.(listener))
+    return () => unsubscribers.forEach((unsubscribe) => unsubscribe?.())
+  }
+
   plan() {
     const texo = this.engine(TEXIFY_ENGINE_IDS.TEXO)
     const myscript = this.engine(TEXIFY_ENGINE_IDS.MYSCRIPT)
@@ -101,7 +107,7 @@ export class TexifyService {
           try {
             if (!engine.ready && typeof engine.preload === 'function') {
               onLoading?.(engine)
-              await withDeadline(engine.preload(), TEXIFY_PRELOAD_DEADLINE_MS, signal)
+              await withDeadline(engine.preload(), TEXIFY_PRELOAD_DEADLINE_MS, signal, 'Loading the recognizer took too long.')
             }
             const raw = await withDeadline(engine.recognize(input, { attempt, signal }), this._deadlineMs, signal)
             const latex = normalizeRecognizedLatex(raw)

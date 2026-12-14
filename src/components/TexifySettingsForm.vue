@@ -21,10 +21,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <summary>Recognizer: {{ engineLabel }}</summary>
     <fieldset>
       <legend class="texify-visually-hidden">Recognizer</legend>
-      <label><input v-model="draft.engine" type="radio" value="texo"> On this device (free, private)</label>
-      <label><input v-model="draft.engine" type="radio" value="myscript"> MyScript Cloud (your free key; strokes are sent to MyScript)</label>
+      <label><input v-model="draft.engine" type="radio" :value="ENGINES.TEXO"> On this device (free, private)</label>
+      <label><input v-model="draft.engine" type="radio" :value="ENGINES.MYSCRIPT"> MyScript Cloud (your free key; strokes are sent to MyScript)</label>
     </fieldset>
-    <template v-if="draft.engine === 'myscript'">
+    <template v-if="draft.engine === ENGINES.MYSCRIPT">
       <label class="texify-settings-key">Application key
         <input v-model="draft.myscriptApplicationKey" type="password" autocomplete="off" spellcheck="false">
       </label>
@@ -50,6 +50,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script>
 import { downloadTextFile } from '../platform/downloadFile.js'
+import { TEXIFY_ENGINE_IDS, TEXIFY_ENGINE_LABELS } from '../texify/texifySettings.js'
 
 /** Texify recognizer choice, MyScript keys and the locally saved corrections. */
 export default {
@@ -58,16 +59,20 @@ export default {
     settings: { type: Object, required: true },
     corrections: { type: Object, default: null },
   },
-  emits: ['saved'],
+  setup() {
+    return { ENGINES: TEXIFY_ENGINE_IDS }
+  },
   data() {
     return {
+      saved: { ...this.settings.get() },
       draft: { ...this.settings.get() },
       correctionCount: 0,
       confirmClear: false,
     }
   },
   computed: {
-    engineLabel() { return this.draft.engine === 'myscript' ? 'MyScript Cloud' : 'on this device' },
+    // The summary names the engine in use, not an unsaved choice.
+    engineLabel() { return TEXIFY_ENGINE_LABELS[this.saved.engine] },
     correctionsLabel() {
       const n = this.correctionCount
       return n === 1 ? '1 corrected formula saved on this device.' : `${n} corrected formulas saved on this device.`
@@ -77,24 +82,28 @@ export default {
     onToggle(event) {
       this.confirmClear = false
       if (event.target.open) this.refreshCorrections()
+      else this.draft = { ...this.saved }
     },
     save() {
-      this.draft = { ...this.settings.set(this.draft) }
+      this.saved = this.settings.set(this.draft)
       this.$el.open = false
-      this.$emit('saved')
     },
     async refreshCorrections() {
       try { this.correctionCount = this.corrections ? await this.corrections.countEdited() : 0 } catch { this.correctionCount = 0 }
     },
     async exportCorrections() {
-      const data = await this.corrections.exportEdited()
-      downloadTextFile(JSON.stringify(data), `mathboard-texify-corrections-${data.exportedAt.slice(0, 10)}.json`)
+      try {
+        const data = await this.corrections.exportEdited()
+        downloadTextFile(JSON.stringify(data), `mathboard-texify-corrections-${data.exportedAt.slice(0, 10)}.json`)
+      } catch (error) {
+        console.error('Texify corrections export failed', error)
+      }
     },
     async clearCorrections() {
       // Two clicks: deleting saved corrections cannot be undone.
       if (!this.confirmClear) { this.confirmClear = true; return }
       this.confirmClear = false
-      await this.corrections.clear()
+      try { await this.corrections.clear() } catch (error) { console.error('Texify corrections clear failed', error) }
       await this.refreshCorrections()
     },
   },

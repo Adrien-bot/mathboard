@@ -19,31 +19,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { ref, watch } from 'vue'
 import { ANALYTICS_EVENTS, ANALYTICS_TEXIFY_ENGINES } from '../analytics/events.js'
-import { isTexifyCancellation, TEXIFY_ERROR_CODES } from '../texify/errors.js'
+import { isTexifyCancellation } from '../texify/errors.js'
+import { downloadFraction, TEXIFY_STATUS } from '../texify/reviewState.js'
 
-export const TEXIFY_STATUS = Object.freeze({
-  LOADING: 'loading',
-  WORKING: 'working',
-  READY: 'ready',
-  EXHAUSTED: 'exhausted',
-  ERROR: 'error',
-  EMPTY_REGION: 'empty-region',
-})
+export { TEXIFY_STATUS }
 
 const engineMetadata = (engineId) => (
   Object.values(ANALYTICS_TEXIFY_ENGINES).includes(engineId) ? { engine: engineId } : {}
 )
-
-/** Overall share downloaded across model files, or null while sizes are unknown. */
-export function downloadFraction(progressByFile) {
-  let loaded = 0
-  let total = 0
-  for (const part of Object.values(progressByFile)) {
-    loaded += part.loaded || 0
-    total += part.total || 0
-  }
-  return total ? Math.min(1, loaded / total) : null
-}
 
 /**
  * Owns one Texify review at a time: region → suggestion → Accept / Retry / Edit / Cancel.
@@ -56,8 +39,7 @@ export function useTexify({ drawBoardRef, selectedTool, trackEvent, texifyServic
   let noticeTimer = null
   let preloaded = false
 
-  const engine = texifyService?.engine('texo')
-  engine?.onProgress?.(({ file, loaded, total }) => {
+  texifyService?.onProgress(({ file, loaded, total }) => {
     if (!request || !texifyReview.value || texifyReview.value.status !== TEXIFY_STATUS.LOADING) return
     request.progress[file] = { loaded, total }
     texifyReview.value = { ...texifyReview.value, progress: downloadFraction(request.progress) }
@@ -130,7 +112,7 @@ export function useTexify({ drawBoardRef, selectedTool, trackEvent, texifyServic
         ...texifyReview.value,
         status: TEXIFY_STATUS.ERROR,
         canRetry: current.session.remaining > 0,
-        message: error?.code === TEXIFY_ERROR_CODES.TIMEOUT ? 'Recognition took too long.' : (error?.message || 'Recognition failed.'),
+        message: error?.message || 'Recognition failed.',
         anchor: anchor(),
       }
     } finally {

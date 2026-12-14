@@ -17,6 +17,8 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+import { TEXIFY_ENGINE_IDS, TEXIFY_ENGINE_LABELS } from '../texifySettings.js'
+
 /**
  * MyScript Cloud math recognizer, using the person's own free developer keys.
  * Keys stay in this browser's localStorage; they never enter board files or links.
@@ -69,8 +71,8 @@ export function buildMyScriptRequest(strokes, bounds) {
 
 export class MyScriptEngine {
   constructor({ getKeys, fetchImpl = (...args) => globalThis.fetch(...args), subtle } = {}) {
-    this.id = 'myscript'
-    this.label = 'MyScript Cloud'
+    this.id = TEXIFY_ENGINE_IDS.MYSCRIPT
+    this.label = TEXIFY_ENGINE_LABELS[this.id]
     this._getKeys = getKeys
     this._fetch = fetchImpl
     this._subtle = subtle

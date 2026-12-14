@@ -14,6 +14,7 @@ export function downloadTextFile(text, fileName, type = 'application/json') {
   try { anchor.click() }
   finally {
     anchor.remove()
-    setTimeout(() => URL.revokeObjectURL(url), 0)
+    // Some WebKit builds cancel a download whose blob URL is revoked right away.
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 }
