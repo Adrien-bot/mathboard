@@ -19,6 +19,12 @@ Texify turns freehand pen strokes into a board Formula. Select the tool (wand ic
 
 `texifyService` is part of `createMathBoardServices()`. E2E builds replace it with a deterministic fake (`e2e/instrumentation/texify-fake.js`), so Playwright never downloads the model.
 
+## Corrections kept on this device
+
+When a Texify result is changed, either with **Edit** before Accept or later by editing the Formula on the board, MathBoard keeps a training sample in its own IndexedDB database (`mathboard-texify`, store `corrections`, `src/texify/texifyCorrections.js`). A sample holds the original strokes (board units, rounded to 0.1), the recognizer's LaTeX, the final LaTeX, the engine name and two timestamps. Records are keyed by the Formula's board id, so repeated edits overwrite each other and only the final version stays. Accepted formulas are remembered without being exported, so that a later edit can find their ink; at most 1,000 records are kept, unedited ones dropped first.
+
+Nothing is uploaded. The recognizer settings in the review panel show how many corrections exist, and offer **Export** (a JSON file with the edited samples only), **Clear** (two clicks) and a switch to stop saving. Undoing an edit does not roll the stored sample back, and edits made by the programmable board API are not recorded.
+
 ## Model hosting
 
 The worker loads `alephpi/FormulaNet` at a pinned revision from `https://huggingface.co/` (fp32 encoder 54 MB + merged decoder 26 MB). Set `VITE_TEXIFY_MODEL_HOST` at build time to serve the same `{model}/resolve/{revision}/` layout from another host. The ONNX Runtime wasm is bundled with the app.
@@ -35,7 +41,7 @@ MathWriting uses a different LaTeX style from CROHME, so its exact-match numbers
 
 ## Privacy
 
-Texo runs on the device; ink never leaves it. With MyScript selected, the strokes of the region are sent to MyScript (`cloud.myscript.com`) under the user's own account. Suggested privacy-policy sentence for section 7: "If you enable the optional MyScript handwriting engine with your own MyScript keys, the pen strokes you select for Texify are sent directly from your browser to MyScript SAS for recognition under your MyScript account."
+Texo runs on the device; ink never leaves it. Saved corrections also stay on the device until the user exports them. With MyScript selected, the strokes of the region are sent to MyScript (`cloud.myscript.com`) under the user's own account. Suggested privacy-policy sentence for section 7: "If you enable the optional MyScript handwriting engine with your own MyScript keys, the pen strokes you select for Texify are sent directly from your browser to MyScript SAS for recognition under your MyScript account."
 
 ## Limits
 

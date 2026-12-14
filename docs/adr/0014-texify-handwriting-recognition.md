@@ -14,7 +14,8 @@ Users write mathematics with a pen and later want a clean, editable Formula. Hos
 3. **MyScript Cloud** is an opt-in second engine. The user stores their own application and HMAC keys in `localStorage` (`mathboard.texify`); requests are signed in the browser and sent with `credentials: 'omit'`. No MathBoard server is involved.
 4. Each candidate is normalized (`normalizeRecognizedLatex`) and must compile in KaTeX before it is shown. **Retry** asks for a different candidate (Texo sampling, then MyScript if configured). Every attempt shares a 10 s deadline.
 5. **Accept** replaces the recognized strokes with one Formula through `BoardController.replaceWithFormula`, recorded as a single `replace-many` history command (ADR 0001). The Formula is centred on and scaled to the stroke bounds (0.5–3×). **Edit** opens the Formula editor with the candidate; **Cancel** and Escape change nothing.
-6. Analytics record only tool selection, accept/retry/cancel/fail counts and the engine name, never ink or LaTeX.
+6. Corrections (the original strokes plus the final edited LaTeX of a Texify formula) are kept only in a local IndexedDB database, one record per formula so the last edit wins, with Export, Clear and an opt-out switch. Nothing is uploaded.
+7. Analytics record only tool selection, accept/retry/cancel/fail counts and the engine name, never ink or LaTeX.
 
 ## Consequences
 

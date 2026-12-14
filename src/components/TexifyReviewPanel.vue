@@ -49,7 +49,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <button type="button" :disabled="!review.latex || busy" @click="$emit('edit')">Edit</button>
         <button type="button" @click="$emit('cancel')">Cancel</button>
       </div>
-      <details class="texify-review-settings" @toggle="settingsOpen = $event.target.open">
+      <details class="texify-review-settings" @toggle="onSettingsToggle">
         <summary>Recognizer: {{ engineLabel }}</summary>
         <fieldset>
           <legend class="texify-visually-hidden">Recognizer</legend>
@@ -65,7 +65,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </label>
           <small>Keys stay in this browser. Get free keys at developer.myscript.com.</small>
         </template>
+        <label v-if="corrections" class="texify-review-check">
+          <input v-model="draft.saveCorrections" type="checkbox">
+          Keep my corrected formulas on this device to improve recognition
+        </label>
         <button type="button" @click="saveSettings">Save</button>
+        <div v-if="corrections" class="texify-review-corrections">
+          <small>{{ correctionsLabel }}</small>
+          <div class="texify-review-corrections-actions">
+            <button type="button" :disabled="!correctionCount" @click="exportCorrections">Export</button>
+            <button type="button" :disabled="!correctionCount" @click="clearCorrections">{{ confirmClear ? 'Confirm delete' : 'Clear' }}</button>
+          </div>
+        </div>
       </details>
     </template>
   </section>
@@ -80,6 +91,7 @@ export default {
   props: {
     review: { type: Object, default: null },
     settings: { type: Object, default: null },
+    corrections: { type: Object, default: null },
   },
   emits: ['accept', 'retry', 'edit', 'cancel', 'settings-saved'],
   setup() {
@@ -89,7 +101,9 @@ export default {
     return {
       previewHtml: '',
       settingsOpen: false,
-      draft: { engine: 'texo', myscriptApplicationKey: '', myscriptHmacKey: '' },
+      draft: { engine: 'texo', myscriptApplicationKey: '', myscriptHmacKey: '', saveCorrections: true },
+      correctionCount: 0,
+      confirmClear: false,
     }
   },
   computed: {
@@ -97,6 +111,10 @@ export default {
     busy() { return ['loading', 'working'].includes(this.review?.status) },
     canAccept() { return this.review?.status === 'ready' && Boolean(this.review.latex) },
     retryLabel() { return this.review?.attempt > 1 ? `Retry (${this.review.attempt})` : 'Retry' },
+    correctionsLabel() {
+      const n = this.correctionCount
+      return n === 1 ? '1 corrected formula saved on this device.' : `${n} corrected formulas saved on this device.`
+    },
     engineLabel() { return this.draft.engine === 'myscript' ? 'MyScript Cloud' : 'on this device' },
     panelStyle() {
       const anchor = this.review?.anchor
@@ -120,6 +138,11 @@ export default {
     if (this.settings) this.draft = { ...this.settings.get() }
   },
   methods: {
+    onSettingsToggle(event) {
+      this.settingsOpen = event.target.open
+      this.confirmClear = false
+      if (this.settingsOpen) this.refreshCorrections()
+    },
     async renderPreview() {
       const latex = this.review?.latex
       if (!latex) { this.previewHtml = ''; return }
@@ -137,6 +160,25 @@ export default {
       this.draft = { ...this.settings.set(this.draft) }
       event.target.closest('details').open = false
       this.$emit('settings-saved')
+    },
+    async refreshCorrections() {
+      try { this.correctionCount = this.corrections ? await this.corrections.countEdited() : 0 } catch { this.correctionCount = 0 }
+    },
+    async exportCorrections() {
+      const data = await this.corrections.exportEdited()
+      const url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }))
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `mathboard-texify-corrections-${data.exportedAt.slice(0, 10)}.json`
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+    },
+    async clearCorrections() {
+      // Two clicks: deleting saved corrections cannot be undone.
+      if (!this.confirmClear) { this.confirmClear = true; return }
+      this.confirmClear = false
+      await this.corrections.clear()
+      await this.refreshCorrections()
     },
     onKeydown(event) {
       if (event.key === 'Escape') { event.preventDefault(); this.$emit('cancel') }
@@ -170,5 +212,8 @@ export default {
   background: var(--surface-tertiary); color: var(--text-primary); }
 .texify-review-settings small { display: block; margin: 4px 0; color: var(--text-muted); }
 .texify-review-settings button { margin-top: 4px; width: 100%; }
+.texify-review-check { display: flex; gap: 6px; align-items: flex-start; margin: 6px 0; }
+.texify-review-corrections { margin-top: 8px; border-top: 1px solid var(--border-color); padding-top: 6px; }
+.texify-review-corrections-actions { display: flex; gap: 6px; }
 .texify-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 </style>

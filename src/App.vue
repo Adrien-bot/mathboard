@@ -123,7 +123,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @assist-used="onFormulaAssistUsed"
     />
 
-    <TexifyReviewPanel v-if="texifyReview && !texifyReview.editing" :review="texifyReview" :settings="texifySettings"
+    <TexifyReviewPanel v-if="texifyReview && !texifyReview.editing" :review="texifyReview" :settings="texifySettings" :corrections="texifyCorrectionsStore"
       @accept="acceptTexify" @retry="retryTexify" @edit="onEditTexify" @cancel="cancelTexify" />
 
     <PlotModal v-if="showPlotModal" :board-theme="boardTheme" :initial-spec="editingPlotSpec" :busy="plotBusy" :commit-error="plotError"
@@ -213,6 +213,7 @@ import { useBoardLinkBootstrap } from './composables/useBoardLinkBootstrap.js'
 import { useBoardSharePanel } from './composables/useBoardSharePanel.js'
 import { usePlotEditor } from './composables/usePlotEditor.js'
 import { useTexify } from './composables/useTexify.js'
+import { getMathBoardObjectId } from './board/ids.js'
 import { MATHBOARD_SERVICES } from './core/serviceKeys.js'
 import { useLibrarySidebar } from './composables/useLibrarySidebar.js'
 import {
@@ -291,12 +292,14 @@ export default {
       showPlotModal, editingPlotSpec, plotBusy, plotError,
       onOpenPlot, onEditPlot, onSubmitPlot, closePlotModal,
     } = usePlotEditor({ drawBoardRef, selectedTool, trackEvent })
-    const texifyService = inject(MATHBOARD_SERVICES, null)?.texifyService ?? null
+    const mathBoardServices = inject(MATHBOARD_SERVICES, null)
+    const texifyService = mathBoardServices?.texifyService ?? null
+    const texifyCorrections = mathBoardServices?.texifyCorrections ?? null
     const texifySettings = texifyService ? markRaw(texifyService.settings) : null
     const {
       texifyReview, onTexifyRegion, onTexifyEmpty, acceptTexify, acceptLatex, retryTexify,
-      cancelTexify, editTexify, isEditingTexify, resumeTexifyReview, handleTexifyKeyDown,
-    } = useTexify({ drawBoardRef, selectedTool, trackEvent, texifyService })
+      cancelTexify, editTexify, isEditingTexify, resumeTexifyReview, handleTexifyKeyDown, noteFormulaEdited,
+    } = useTexify({ drawBoardRef, selectedTool, trackEvent, texifyService, texifyCorrections })
     const showFormulaModal = ref(false)
     const formulaModalMode = ref(ANALYTICS_FORMULA_MODES.CREATE)
     const {
@@ -866,7 +869,9 @@ export default {
       if (editingElement.value) {
         // One gesture: replace the formula on the command log; do not remove first.
         // Removing here would drop the existing formula if the new render failed.
+        const formulaId = getMathBoardObjectId(editingElement.value)
         drawBoardRef.value?.replaceFormula(editingElement.value, formulaData)
+          .then((replaced) => { if (replaced && formulaId) noteFormulaEdited(formulaId, formulaData.latex) })
         editingElement.value = null
       } else if (drawBoardRef.value && drawBoardRef.value.addFormulaToCanvas) {
         // Add new formula
@@ -883,7 +888,7 @@ export default {
     }
 
     return {
-      texifyReview, texifySettings, onTexifyRegion, onTexifyEmpty, acceptTexify, retryTexify, cancelTexify, onEditTexify,
+      texifyReview, texifySettings, texifyCorrectionsStore: texifyCorrections ? markRaw(texifyCorrections) : null, onTexifyRegion, onTexifyEmpty, acceptTexify, retryTexify, cancelTexify, onEditTexify,
       desktopRuntime,
       boardSessionReady,
       selectedTool,

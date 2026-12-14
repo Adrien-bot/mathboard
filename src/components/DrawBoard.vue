@@ -1215,9 +1215,11 @@ export default {
     clearTexifyRegion() {
       this._setTexifyOverlay(null, false);
     },
+    /** Returns the new Formula's board id, or null when nothing changed. */
     async acceptTexify({ ids, latex, bounds }) {
+      let result;
       try {
-        await this._ensureBoardController('ui').replaceWithFormula(ids, { type: 'formula', latex }, {
+        result = await this._ensureBoardController('ui').replaceWithFormula(ids, { type: 'formula', latex }, {
           fitBox: bounds,
           minScale: 0.5,
           maxScale: 3,
@@ -1226,11 +1228,11 @@ export default {
         if (error.code === BOARD_CONTROLLER_ERROR_CODES.FORMULA_RENDER_FAILED) {
           trackEvent(ANALYTICS_EVENTS.FORMULA_RENDER_FAILED, { mode: ANALYTICS_FORMULA_MODES.CREATE });
         }
-        return false;
+        return null;
       } finally {
         this.clearTexifyRegion();
       }
-      return true;
+      return result?.id ?? null;
     },
     enableShapeDrawing() {
       this.canvas.isDrawingMode = false;

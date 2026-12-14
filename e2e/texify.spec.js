@@ -20,7 +20,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { test, expect } from '@playwright/test'
 import { gotoBoard } from './fixtures.js'
 import { selectTool, clickUndo, clickRedo } from './helpers/board.js'
-import { canvasBox, dragOnCanvas, getBoardState, waitForState } from './helpers/canvas.js'
+import { canvasBox, clickOnCanvas, dragOnCanvas, getBoardState, waitForState } from './helpers/canvas.js'
 
 const paths = (state) => state.objects.filter((o) => o.type === 'Path')
 const formulas = (state) => state.objects.filter((o) => o.formulaType === 'katex-formula')
@@ -115,6 +115,66 @@ test('Edit opens the formula editor and inserts the corrected formula in place o
   const state = await waitForState(page, (s) => formulas(s).length === 1, { timeout: 15000 })
   expect(paths(state)).toHaveLength(0)
   expect(formulas(state)[0].latex).toBe('x^{2}+2')
+})
+
+const readCorrections = (page) => page.evaluate(() => new Promise((resolve, reject) => {
+  const open = indexedDB.open('mathboard-texify')
+  open.onerror = () => reject(open.error)
+  open.onsuccess = () => {
+    const request = open.result.transaction('corrections').objectStore('corrections').getAll()
+    request.onsuccess = () => { open.result.close(); resolve(request.result) }
+    request.onerror = () => reject(request.error)
+  }
+}))
+
+test('a later edit of a Texify formula keeps only the final LaTeX with the original strokes, on this device', async ({ page }) => {
+  await gotoBoard(page)
+  await drawHandwriting(page)
+  let dialog = await texifyRegion(page)
+  await dialog.getByRole('button', { name: 'Accept' }).click()
+  let state = await waitForState(page, (s) => formulas(s).length === 1, { timeout: 15000 })
+  await expect.poll(async () => (await readCorrections(page)).length).toBe(1)
+
+  const latexInput = page.getByLabel('LaTeX Formula:')
+  await selectTool(page, 'Select')
+  for (const latex of ['x^{3}+1', 'x^{3}+2']) {
+    const formula = formulas(state)[0]
+    await clickOnCanvas(page, { x: Math.round(formula.left + formula.width / 2), y: Math.round(formula.top + formula.height / 2), clickCount: 2 })
+    await latexInput.fill(latex)
+    await page.getByRole('button', { name: 'Update', exact: true }).click()
+    state = await waitForState(page, (s) => formulas(s)[0]?.latex === latex, { timeout: 15000 })
+  }
+  await expect.poll(async () => (await readCorrections(page))[0]?.latex).toBe('x^{3}+2')
+  const [record] = await readCorrections(page)
+  expect(record.recognizedLatex).toBe('x^{2}+1')
+  expect(record.edited).toBe(true)
+  expect(record.strokes.length).toBeGreaterThanOrEqual(2)
+
+  // The count shows in the recognizer settings; Export downloads only the edited samples.
+  await drawHandwriting(page)
+  dialog = await texifyRegion(page)
+  await dialog.getByText(/^Recognizer:/).click()
+  await expect(dialog.getByText('1 corrected formula saved on this device.')).toBeVisible()
+  const [download] = await Promise.all([page.waitForEvent('download'), dialog.getByRole('button', { name: 'Export' }).click()])
+  const exported = JSON.parse(await (await download.createReadStream()).toArray().then((parts) => Buffer.concat(parts).toString('utf8')))
+  expect(exported.samples).toHaveLength(1)
+  expect(exported.samples[0].latex).toBe('x^{3}+2')
+  await dialog.getByRole('button', { name: 'Clear' }).click()
+  await dialog.getByRole('button', { name: 'Confirm delete' }).click()
+  await expect(dialog.getByText('0 corrected formulas saved on this device.')).toBeVisible()
+})
+
+test('no correction is kept when saving is turned off', async ({ page }) => {
+  await gotoBoard(page)
+  await page.evaluate(() => localStorage.setItem('mathboard.texify', JSON.stringify({ saveCorrections: false })))
+  await drawHandwriting(page)
+  const dialog = await texifyRegion(page)
+  await dialog.getByRole('button', { name: 'Edit' }).click()
+  await page.getByLabel('LaTeX Formula:').fill('x^{2}+2')
+  await page.getByRole('button', { name: 'Insert', exact: true }).click()
+  await waitForState(page, (s) => formulas(s).length === 1, { timeout: 15000 })
+  await page.waitForTimeout(300)
+  expect(await page.evaluate(() => indexedDB.databases().then((list) => list.some((db) => db.name === 'mathboard-texify')))).toBe(false)
 })
 
 test('a region without handwriting says so and changes nothing', async ({ page }) => {

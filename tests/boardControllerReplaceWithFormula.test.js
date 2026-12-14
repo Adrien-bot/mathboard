@@ -66,6 +66,7 @@ test('replaceWithFormula swaps strokes for one formula at the lowest stroke inde
   assert.equal(objects.length, 2)
   assert.equal(objects[1], other)
   assert.equal(objects[0].latex, 'x^2')
+  assert.equal(node.id, getMathBoardObjectId(objects[0]))
 })
 
 test('one undo restores the same stroke instances in their original z-order, redo replaces again', async () => {

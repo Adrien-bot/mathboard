@@ -25,6 +25,7 @@ import { TexifyService } from '../texify/TexifyService.js'
 import { TexoEngine } from '../texify/engines/TexoEngine.js'
 import { MyScriptEngine } from '../texify/engines/MyScriptEngine.js'
 import { createTexifySettings } from '../texify/texifySettings.js'
+import { createTexifyCorrectionStore } from '../texify/texifyCorrections.js'
 
 // KaTeX loads on first use, like the Formula editor, to keep it out of first paint.
 async function katexAccepts(latex) {
@@ -57,11 +58,13 @@ export function createMathBoardServices() {
   const formulaRenderer = new MathJaxSvgFormulaRenderer(mathJaxRuntime)
   const plotRenderCoordinator = createPlotRenderCoordinator()
   const texifyService = createTexifyService()
+  const texifyCorrections = createTexifyCorrectionStore()
 
   return {
     boardObjectPolicy,
     formulaRenderer,
     plotRenderCoordinator,
     texifyService,
+    texifyCorrections,
   }
 }

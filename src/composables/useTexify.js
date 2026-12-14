@@ -37,7 +37,7 @@ const engineMetadata = (engineId) => (
  * Owns one Texify review at a time: region → suggestion → Accept / Retry / Edit / Cancel.
  * Board mutations stay in DrawBoard (one history command per Accept).
  */
-export function useTexify({ drawBoardRef, selectedTool, trackEvent, texifyService }) {
+export function useTexify({ drawBoardRef, selectedTool, trackEvent, texifyService, texifyCorrections = null }) {
   const texifyReview = ref(null)
   let request = null
   let abort = null
@@ -55,6 +55,10 @@ export function useTexify({ drawBoardRef, selectedTool, trackEvent, texifyServic
   })
 
   const anchor = () => drawBoardRef.value?.texifyClientRect?.() ?? null
+
+  const savesCorrections = () => Boolean(texifyCorrections && texifyService?.settings?.get().saveCorrections)
+  // Corrections are a local convenience: a storage failure must never disturb the board.
+  const remember = (work) => { if (savesCorrections()) work().catch(() => {}) }
 
   const stop = () => {
     abort?.abort()
@@ -131,7 +135,7 @@ export function useTexify({ drawBoardRef, selectedTool, trackEvent, texifyServic
     stop()
     clearTimeout(noticeTimer)
     request = {
-      ids, bounds, attempts: 0, candidate: null, progress: {},
+      ids, bounds, strokes, attempts: 0, candidate: null, progress: {},
       session: texifyService.createSession({ strokes, bounds, image }),
     }
     texifyReview.value = { status: TEXIFY_STATUS.WORKING, anchor: anchor() }
@@ -150,10 +154,14 @@ export function useTexify({ drawBoardRef, selectedTool, trackEvent, texifyServic
     const current = request
     if (!current || !latex) return false
     const engineId = current.candidate?.engineId
-    const accepted = await drawBoardRef.value?.acceptTexify({ ids: current.ids, latex, bounds: current.bounds })
+    const formulaId = await drawBoardRef.value?.acceptTexify({ ids: current.ids, latex, bounds: current.bounds })
     if (request === current) close()
-    if (accepted) trackEvent(ANALYTICS_EVENTS.TEXIFY_ACCEPTED, engineMetadata(engineId))
-    return Boolean(accepted)
+    if (!formulaId) return false
+    trackEvent(ANALYTICS_EVENTS.TEXIFY_ACCEPTED, engineMetadata(engineId))
+    remember(() => texifyCorrections.recordAccepted({
+      formulaId, strokes: current.strokes, recognizedLatex: current.candidate?.latex, latex, engineId,
+    }))
+    return true
   }
 
   const acceptTexify = () => acceptLatex(texifyReview.value?.latex)
@@ -177,6 +185,11 @@ export function useTexify({ drawBoardRef, selectedTool, trackEvent, texifyServic
     const latex = texifyReview.value?.latex ?? ''
     texifyReview.value = { ...texifyReview.value, editing: true }
     return latex
+  }
+
+  /** A later edit of a Texify formula replaces its stored LaTeX, so only the final version is kept. */
+  const noteFormulaEdited = (formulaId, latex) => {
+    remember(() => texifyCorrections.recordEdit(formulaId, latex))
   }
 
   const isEditingTexify = () => Boolean(request && texifyReview.value?.editing)
@@ -219,6 +232,7 @@ export function useTexify({ drawBoardRef, selectedTool, trackEvent, texifyServic
     onTexifyEmpty,
     acceptTexify,
     acceptLatex,
+    noteFormulaEdited,
     retryTexify,
     cancelTexify,
     editTexify,

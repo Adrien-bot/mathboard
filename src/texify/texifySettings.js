@@ -37,6 +37,8 @@ export function createTexifySettings(storage = globalThis.localStorage) {
         engine: value.engine === TEXIFY_ENGINE_IDS.MYSCRIPT ? TEXIFY_ENGINE_IDS.MYSCRIPT : TEXIFY_ENGINE_IDS.TEXO,
         myscriptApplicationKey: typeof value.myscriptApplicationKey === 'string' ? value.myscriptApplicationKey : '',
         myscriptHmacKey: typeof value.myscriptHmacKey === 'string' ? value.myscriptHmacKey : '',
+        // On by default: corrections never leave this browser unless the user exports them.
+        saveCorrections: value.saveCorrections !== false,
       }
     },
     set(patch) {
