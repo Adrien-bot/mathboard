@@ -92,6 +92,19 @@ R2 needs a payment method on the account, even within its free allowance.
 
 The next build deploys it and **Get shareable link** starts working.
 
+## MyScript keys kept on the site (optional, fork-only)
+
+Texify's MyScript engine can use keys stored as Worker secrets instead of keys typed into each browser. The relay (`worker/myscriptRelay.js`, `POST /api/myscript/batch`) signs same-origin math requests with those keys, and only when the request carries the site passphrase, so visitors cannot spend your MyScript quota.
+
+1. Cloudflare dashboard: **Workers & Pages**, select `mathboard-live`, **Settings**, **Variables and Secrets**, **Add**. Add three entries of type **Secret**:
+   - `MYSCRIPT_APP_KEY`: your MyScript application key
+   - `MYSCRIPT_HMAC_KEY`: your MyScript HMAC key
+   - `MYSCRIPT_RELAY_PASSPHRASE`: a passphrase of at least 16 characters (for example five random words)
+2. Select **Deploy**. Secrets stay across later deploys from `main`; never add a plain variable with one of these names, which would replace the secret.
+3. On the site, open the Texify recognizer settings, choose **MyScript Cloud**, then **Keys stored on this site (passphrase)**, type the passphrase and **Save**. Each browser needs the passphrase once.
+
+Without the three secrets the relay answers `not_configured` and Texify says so. A wrong passphrase gets `wrong_passphrase`; keys refused by MyScript get `keys_rejected`. The relay logs no strokes, keys or passphrases. Strokes sent through it pass through your Worker on their way to MyScript.
+
 ## Local testing
 
 - `npm run test:integration:live` runs the real relay in local workerd.

@@ -11,7 +11,7 @@ Texify turns freehand pen strokes into a board Formula. Select the tool (wand ic
 | Rasterize strokes (120 px ink height, 3 px lines) | `src/texify/rasterizeStrokes.js` |
 | Texo preprocessing (crop, 384×384, normalize) | `src/texify/texoPreprocess.js` |
 | Texo inference in a Web Worker | `src/texify/texo.worker.js`, `src/texify/engines/TexoEngine.js` |
-| Optional MyScript Cloud (user keys, HMAC-SHA512) | `src/texify/engines/MyScriptEngine.js` |
+| Optional MyScript Cloud (user keys, HMAC-SHA512; or the fork's passphrase-locked relay with keys in Worker secrets, see `docs/live-viewing.md`) | `src/texify/engines/MyScriptEngine.js`, `worker/myscriptRelay.js` |
 | Candidate order, dedupe, KaTeX check, 10 s deadline | `src/texify/TexifyService.js` |
 | Clean-up of recognizer LaTeX | `src/texify/normalizeRecognizedLatex.js` |
 | Review panel and state | `src/components/TexifyReviewPanel.vue`, `src/composables/useTexify.js` |
