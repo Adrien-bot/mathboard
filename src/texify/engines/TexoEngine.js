@@ -20,7 +20,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { prepareTexoInput } from '../texoPreprocess.js'
 import { createRasterCanvas, rasterizeStrokes } from '../rasterizeStrokes.js'
 import { WorkerClient } from '../workerProtocol.js'
-import { TEXIFY_ENGINE_IDS, TEXIFY_ENGINE_LABELS } from '../texifySettings.js'
+import { TEXIFY_ENGINE_IDS, TEXIFY_ENGINE_LABELS, TEXO_DEVICES } from '../texifySettings.js'
 
 /**
  * Model files come from Hugging Face at a pinned revision by default (AGPL-3.0,
@@ -49,6 +49,7 @@ export class TexoEngine {
     config = TEXO_MODEL_CONFIG,
     createCanvas = createRasterCanvas,
     idleUnloadMs = TEXO_IDLE_UNLOAD_MS,
+    devicePreference = { get: () => TEXO_DEVICES.WASM, set: () => {} },
   } = {}) {
     this.id = TEXIFY_ENGINE_IDS.TEXO
     this.label = TEXIFY_ENGINE_LABELS[this.id]
@@ -57,6 +58,8 @@ export class TexoEngine {
     this._ready = false
     this._progress = new Set()
     this._idleUnloadMs = idleUnloadMs
+    this._devicePreference = devicePreference
+    this._device = null
     this._idleTimer = null
     this._active = 0
     // Retries reuse the pixels of the same ink; the worker also keys its encoder cache on inkId.
@@ -69,11 +72,27 @@ export class TexoEngine {
       onStart: () => { this._ready = false },
       onEvent: (message) => {
         if (message.event === 'progress') this._progress.forEach((listener) => listener(message))
+        // WebGPU failed during use: the worker now runs on the CPU, and so will later sessions.
+        if (message.event === 'device') this._chooseDevice(message.device)
       },
     })
   }
 
   get ready() { return this._ready }
+
+  /** 'wasm' or 'webgpu' once the model is loaded, otherwise null. */
+  get device() { return this._ready ? this._device : null }
+
+  _chooseDevice(device) {
+    this._device = device
+    this._devicePreference.set(device)
+  }
+
+  /** Forgets the remembered device: the next use times both again. */
+  recheckDevice() {
+    this._devicePreference.set(TEXO_DEVICES.AUTO)
+    this.dispose()
+  }
 
   onProgress(listener) {
     this._progress.add(listener)
@@ -84,7 +103,8 @@ export class TexoEngine {
     clearTimeout(this._idleTimer)
     this._active += 1
     try {
-      const value = await this._worker.request(type, { ...payload, config: { ...this._config } }, transfer)
+      const device = this._devicePreference.get()
+      const value = await this._worker.request(type, { ...payload, device, config: { ...this._config } }, transfer)
       this._ready = true
       return value
     } finally {
@@ -115,7 +135,8 @@ export class TexoEngine {
 
   /** Starts the one-off model download without recognizing anything. */
   async preload() {
-    await this._request('load')
+    const result = await this._request('load')
+    if (result?.device) this._chooseDevice(result.device)
   }
 
   /** Model input for some ink: rendered at the benchmarked scale, then Texo-normalized. */
@@ -148,6 +169,7 @@ export class TexoEngine {
 
   dispose() {
     clearTimeout(this._idleTimer)
+    this._ready = false
     this._worker.dispose('Recognizer stopped.')
   }
 }

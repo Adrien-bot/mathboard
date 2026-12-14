@@ -81,6 +81,11 @@ export class TexifyService {
       : [...texoSteps, ...myscriptSteps]
   }
 
+  /** Times the on-device recognizer on CPU and GPU again at its next use. */
+  recheckDevice() {
+    this.engine(TEXIFY_ENGINE_IDS.TEXO)?.recheckDevice?.()
+  }
+
   /** Warms the on-device model in the background (first Texify use). */
   preload() {
     const texo = this.engine(TEXIFY_ENGINE_IDS.TEXO)

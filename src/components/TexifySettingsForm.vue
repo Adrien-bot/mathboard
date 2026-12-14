@@ -33,6 +33,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </label>
       <small>Keys stay in this browser. Get free keys at developer.myscript.com.</small>
     </template>
+    <p v-if="saved.engine === ENGINES.TEXO" class="texify-settings-device">
+      <small>{{ deviceLabel }}</small>
+      <button type="button" class="texify-settings-link" @click="recheckDevice">Check again</button>
+    </p>
     <label v-if="corrections" class="texify-settings-check">
       <input v-model="draft.saveCorrections" type="checkbox">
       Keep my corrected formulas on this device to improve recognition
@@ -50,7 +54,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script>
 import { downloadTextFile } from '../platform/downloadFile.js'
-import { TEXIFY_ENGINE_IDS, TEXIFY_ENGINE_LABELS } from '../texify/texifySettings.js'
+import { TEXIFY_ENGINE_IDS, TEXIFY_ENGINE_LABELS, TEXO_DEVICES } from '../texify/texifySettings.js'
+
+const DEVICE_LABELS = Object.freeze({
+  [TEXO_DEVICES.AUTO]: 'Runs on the processor or graphics card, whichever is faster here.',
+  [TEXO_DEVICES.WASM]: 'Runs on the processor.',
+  [TEXO_DEVICES.WEBGPU]: 'Runs on the graphics card (WebGPU).',
+})
 
 /** Texify recognizer choice, MyScript keys and the locally saved corrections. */
 export default {
@@ -59,6 +69,7 @@ export default {
     settings: { type: Object, required: true },
     corrections: { type: Object, default: null },
   },
+  emits: ['recheck-device'],
   setup() {
     return { ENGINES: TEXIFY_ENGINE_IDS }
   },
@@ -71,6 +82,7 @@ export default {
     }
   },
   computed: {
+    deviceLabel() { return DEVICE_LABELS[this.saved.texoDevice] },
     // The summary names the engine in use, not an unsaved choice.
     engineLabel() { return TEXIFY_ENGINE_LABELS[this.saved.engine] },
     correctionsLabel() {
@@ -87,6 +99,10 @@ export default {
     save() {
       this.saved = this.settings.set(this.draft)
       this.$el.open = false
+    },
+    recheckDevice() {
+      this.$emit('recheck-device')
+      this.saved = { ...this.settings.get() }
     },
     async refreshCorrections() {
       try { this.correctionCount = this.corrections ? await this.corrections.countEdited() : 0 } catch { this.correctionCount = 0 }
@@ -121,6 +137,9 @@ export default {
 .texify-settings-key { display: grid; gap: 2px; margin: 4px 0; }
 .texify-settings-key input { border: 1px solid var(--border-color); border-radius: 6px; padding: 4px 6px;
   background: var(--surface-tertiary); color: var(--text-primary); }
+.texify-settings-device { display: flex; gap: 6px; align-items: baseline; margin: 6px 0; }
+.texify-settings .texify-settings-link { flex: none; width: auto; min-height: 0; margin: 0; padding: 0; border: 0;
+  background: none; color: var(--selected-bg); text-decoration: underline; }
 .texify-settings-check { display: flex; gap: 6px; align-items: flex-start; margin: 6px 0; }
 .texify-settings-corrections { margin-top: 8px; border-top: 1px solid var(--border-color); padding-top: 6px; }
 .texify-settings-row { display: flex; gap: 6px; }

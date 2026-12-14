@@ -49,7 +49,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <button type="button" :disabled="!review.latex || busy" @click="$emit('edit')">Edit</button>
         <button type="button" @click="$emit('cancel')">Cancel</button>
       </div>
-      <TexifySettingsForm v-if="settings" :settings="settings" :corrections="corrections" />
+      <TexifySettingsForm v-if="settings" :settings="settings" :corrections="corrections" @recheck-device="$emit('recheck-device')" />
     </template>
   </section>
 </template>
@@ -69,7 +69,7 @@ export default {
     settings: { type: Object, default: null },
     corrections: { type: Object, default: null },
   },
-  emits: ['accept', 'retry', 'edit', 'cancel'],
+  emits: ['accept', 'retry', 'edit', 'cancel', 'recheck-device'],
   setup() {
     return { PANEL_WIDTH, STATUS: TEXIFY_STATUS }
   },

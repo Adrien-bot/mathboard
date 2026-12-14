@@ -163,3 +163,28 @@ test('the worker is released after the idle delay and restarts on the next use',
   assert.equal(created, 2)
   engine.dispose()
 })
+
+test('Texo remembers the device the worker settled on, follows a fallback, and can re-check', async () => {
+  let preference = 'auto'
+  const seen = []
+  let pair
+  const engine = new TexoEngine({
+    createWorker: () => {
+      pair = connectedWorker({ load: ({ device }) => { seen.push(device); return { device: 'webgpu', probed: true } } })
+      return pair.page
+    },
+    idleUnloadMs: 0,
+    devicePreference: { get: () => preference, set: (device) => { preference = device } },
+  })
+  await engine.preload()
+  assert.deepEqual(seen, ['auto'])
+  assert.equal(preference, 'webgpu')
+  assert.equal(engine.device, 'webgpu')
+  pair.postEvent('device', { device: 'wasm', fallback: 'lost' })
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(preference, 'wasm')
+  engine.recheckDevice()
+  assert.equal(preference, 'auto')
+  assert.equal(engine.ready, false)
+  assert.equal(pair.page.terminated, true)
+})

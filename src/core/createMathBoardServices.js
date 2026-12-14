@@ -42,7 +42,15 @@ async function katexAccepts(latex) {
 export function createTexifyService() {
   const settings = createTexifySettings()
   return new TexifyService({
-    engines: [new TexoEngine(), new MyScriptEngine({ getKeys: () => settings.myscriptKeys() })],
+    engines: [
+      new TexoEngine({
+        devicePreference: {
+          get: () => settings.get().texoDevice,
+          set: (texoDevice) => settings.set({ texoDevice }),
+        },
+      }),
+      new MyScriptEngine({ getKeys: () => settings.myscriptKeys() }),
+    ],
     settings,
     validateLatex: katexAccepts,
   })

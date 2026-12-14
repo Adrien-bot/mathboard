@@ -23,6 +23,9 @@ const STORAGE_KEY = 'mathboard.texify'
 
 export const TEXIFY_ENGINE_IDS = Object.freeze({ TEXO: 'texo', MYSCRIPT: 'myscript' })
 
+/** Where the on-device recognizer computes: 'auto' times both once and remembers the faster. */
+export const TEXO_DEVICES = Object.freeze({ AUTO: 'auto', WASM: 'wasm', WEBGPU: 'webgpu' })
+
 /** Where recognition happens, as the settings show it. */
 export const TEXIFY_ENGINE_LABELS = Object.freeze({
   [TEXIFY_ENGINE_IDS.TEXO]: 'on this device',
@@ -45,6 +48,7 @@ export function createTexifySettings(storage = globalThis.localStorage) {
         myscriptHmacKey: typeof value.myscriptHmacKey === 'string' ? value.myscriptHmacKey : '',
         // On by default: corrections never leave this browser unless the user exports them.
         saveCorrections: value.saveCorrections !== false,
+        texoDevice: Object.values(TEXO_DEVICES).includes(value.texoDevice) ? value.texoDevice : TEXO_DEVICES.AUTO,
       }
     },
     set(patch) {
