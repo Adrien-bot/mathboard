@@ -27,7 +27,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :data-selection-type="selectionType"
     :style="metricsStyle"
     @pointerdown.stop
-    @mousedown.stop
+    @mousedown="onMouseDown"
     @click.stop
   >
     <button
@@ -96,10 +96,10 @@ const ACTION_CATALOG = {
     title: 'Convert to formula (or double-click with the Formula tool)',
     icon: ['fas', 'square-root-alt'],
   },
-  'matrix-add-row': { label: 'Add row', title: 'Add row', svg: 'M4 5h16v6H4zM12 15v6M9 18h6' },
-  'matrix-remove-row': { label: 'Remove row', title: 'Remove last row', svg: 'M4 5h16v6H4zM9 18h6' },
-  'matrix-add-column': { label: 'Add column', title: 'Add column', svg: 'M4 4h6v16H4zM17 9v6M14 12h6' },
-  'matrix-remove-column': { label: 'Remove column', title: 'Remove last column', svg: 'M4 4h6v16H4zM14 12h6' },
+  'matrix-add-row': { label: 'Add row', title: 'Add row below the selected cell (or at the end)', svg: 'M4 5h16v6H4zM12 15v6M9 18h6' },
+  'matrix-remove-row': { label: 'Remove row', title: 'Remove the selected cell\'s row (or the last row)', svg: 'M4 5h16v6H4zM9 18h6' },
+  'matrix-add-column': { label: 'Add column', title: 'Add column right of the selected cell (or at the end)', svg: 'M4 4h6v16H4zM17 9v6M14 12h6' },
+  'matrix-remove-column': { label: 'Remove column', title: 'Remove the selected cell\'s column (or the last column)', svg: 'M4 4h6v16H4zM14 12h6' },
 }
 
 export default {
@@ -142,14 +142,19 @@ export default {
     },
   },
   methods: {
+    onMouseDown(event) {
+      event.stopPropagation()
+      // Keep focus in an open matrix cell so row/column actions know the cell.
+      if (this.matrix) event.preventDefault()
+    },
     matrixOverrides(id) {
       const matrix = this.matrix
       if (!matrix) return {}
       if (id === 'matrix-border') {
-        const current = MATRIX_BORDER_LABELS[matrix.border] || matrix.border
-        const next = MATRIX_BORDER_LABELS[nextMatrixBorder(matrix.border)]
-        const text = `Border: ${current} (click for ${next.toLowerCase()})`
-        return { label: text, title: text, svg: MATRIX_BORDER_ICONS[matrix.border] || MATRIX_BORDER_ICONS.brackets }
+        // The icon previews the style a click switches to.
+        const next = nextMatrixBorder(matrix.border)
+        const text = `Switch border to ${MATRIX_BORDER_LABELS[next].toLowerCase()}`
+        return { label: text, title: text, svg: MATRIX_BORDER_ICONS[next] }
       }
       if (id === 'matrix-add-row') return { disabled: matrix.rows >= MATRIX_LIMITS.maxRows }
       if (id === 'matrix-remove-row') return { disabled: matrix.rows <= 1 }

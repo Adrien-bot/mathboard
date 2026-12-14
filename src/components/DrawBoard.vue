@@ -59,15 +59,13 @@ import { plotSemanticProps } from '../plots/plotSpec.js';
 import {
   MATRIX_LIMITS,
   createMatrixSpec,
-  insertMatrixColumn,
-  insertMatrixRow,
+  applyMatrixStructureEdit,
   matrixToLatex,
   nextMatrixBorder,
   nextMatrixCell,
-  removeMatrixColumn,
-  removeMatrixRow,
   setMatrixCell,
 } from '../matrices/matrixSpec.js';
+import { installMatrixFonts } from '../matrices/matrixFonts.js';
 import { Canvas, PencilBrush, Shadow, InteractiveFabricObject, ActiveSelection, Group } from "fabric";
 import { wheelZoomLevel } from "../board/viewport/wheelZoom.js";
 import * as fabric from "fabric";
@@ -248,6 +246,8 @@ export default {
     this._matrixEdit = null;
     this._matrixPending = null;
     this._matrixClick = null;
+    this._matrixCell = null;
+    installMatrixFonts();
     this._pencilGesture = false;
     this._selectionGesture = false;
     this._geometryEditing = null;
@@ -1187,6 +1187,10 @@ export default {
     onMatrixPointerDownBefore(opt) {
       const target = opt.target;
       this._matrixClick = null;
+      // Clicking anything other than the matrix forgets its selected cell.
+      if (this._matrixCell && (!target || getMathBoardObjectId(target) !== this._matrixCell.id)) {
+        this._matrixCell = null;
+      }
       if (this.selectedTool !== 'select' || !this._boardObjectPolicy.isMatrix(target)) return;
       if (this.canvas.getActiveObject() !== target || opt.e?.button) return;
       this._matrixClick = { target, x: opt.e?.clientX ?? 0, y: opt.e?.clientY ?? 0 };
@@ -1220,6 +1224,7 @@ export default {
       const box = this._matrixCellViewportBox(object, row, col);
       if (!box) return false;
       this._matrixEdit = { id, row, col };
+      this._matrixCell = { id, row, col };
       const scale = Math.abs(object.scaleY ?? 1) * this.canvas.getZoom();
       this.matrixCellEditor = {
         visible: true,
@@ -1309,34 +1314,47 @@ export default {
     isMatrixCellEditing() {
       return Boolean(this._matrixEdit);
     },
+    /** Cell the panel's row/column actions apply to: the one being edited or last edited. */
+    _selectedMatrixCell(object) {
+      const cell = this._matrixCell;
+      if (!cell || !object || cell.id !== getMathBoardObjectId(object)) return null;
+      return { row: cell.row, col: cell.col };
+    },
     async _updateActiveMatrix(change) {
       const active = this.canvas?.getActiveObject();
       if (!this._boardObjectPolicy.isMatrix(active)) return false;
+      const id = ensureMathBoardObjectId(active);
+      const wasEditing = Boolean(this._matrixEdit);
       await this.commitMatrixCell(null);
-      const object = this._findTopLevelObject(getMathBoardObjectId(active));
+      const object = this._findTopLevelObject(id);
       if (!object || !this._boardObjectPolicy.isMatrix(object)) return false;
-      const props = change(object.matrixSpec);
-      if (!props) return false;
+      const result = change(object.matrixSpec, this._selectedMatrixCell(object));
+      if (!result) return false;
+      const { props, cell } = result.props ? result : { props: result, cell: this._selectedMatrixCell(object) };
       try {
-        await this._ensureBoardController('ui').update(ensureMathBoardObjectId(object), props, { select: true });
-        return true;
+        await this._ensureBoardController('ui').update(id, props, { select: true });
       } catch (error) {
         console.error('Matrix update failed.', error);
         return false;
       }
+      this._matrixCell = cell ? { id, ...cell } : null;
+      const updated = this._findTopLevelObject(id);
+      if (wasEditing && cell && updated) this.openMatrixCellEditor(updated, cell.row, cell.col);
+      return true;
     },
     _onMatrixAction(actionId) {
+      const structure = {
+        [ACTION_MATRIX_ADD_ROW]: 'add-row',
+        [ACTION_MATRIX_REMOVE_ROW]: 'remove-row',
+        [ACTION_MATRIX_ADD_COLUMN]: 'add-column',
+        [ACTION_MATRIX_REMOVE_COLUMN]: 'remove-column',
+      }[actionId];
+      if (structure) {
+        return this._updateActiveMatrix((spec, cell) => applyMatrixStructureEdit(spec, structure, cell));
+      }
       switch (actionId) {
         case ACTION_MATRIX_BORDER:
           return this._updateActiveMatrix((spec) => ({ border: nextMatrixBorder(spec.border) }));
-        case ACTION_MATRIX_ADD_ROW:
-          return this._updateActiveMatrix((spec) => insertMatrixRow(spec));
-        case ACTION_MATRIX_REMOVE_ROW:
-          return this._updateActiveMatrix((spec) => removeMatrixRow(spec));
-        case ACTION_MATRIX_ADD_COLUMN:
-          return this._updateActiveMatrix((spec) => insertMatrixColumn(spec));
-        case ACTION_MATRIX_REMOVE_COLUMN:
-          return this._updateActiveMatrix((spec) => removeMatrixColumn(spec));
         case ACTION_MATRIX_TO_FORMULA: {
           const active = this.canvas?.getActiveObject();
           return this._boardObjectPolicy.isMatrix(active) ? this.convertMatrixToFormula(active) : false;
@@ -2008,7 +2026,7 @@ div#boardcontainer:focus {
   padding: 0 4px;
   border: 1px solid var(--text-primary, #333333);
   border-radius: 3px;
-  font-family: Arial, sans-serif;
+  font-family: "MathBoard Matrix Main", "Latin Modern Roman", "Times New Roman", serif;
   text-align: center;
   outline: none;
   pointer-events: auto;

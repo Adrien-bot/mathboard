@@ -26,6 +26,7 @@ import { normalizeExplicitPaint, normalizeUpdatePaint } from './objects/normaliz
 import { readSemanticBoardObject, toBoardDocumentNode } from './objects/serialize.js'
 import { validateCreateSpec, validateObjectPatch } from './objects/validateCreateSpec.js'
 import { TRANSFORM_KEYS } from './objects/constants.js'
+import { FORMULA_EM_PX } from '../matrices/matrixSpec.js'
 import { snapshotObject, snapshotsEqual, applySnapshot } from '../history/commandLog.js'
 import { serializeBoardState } from './observe/serializeBoardState.js'
 import { withPlotStatus } from './observe/publicPlotStatus.js'
@@ -303,7 +304,10 @@ export class BoardController {
     try { validateCreateSpec(base) } catch (cause) {
       throw new BoardControllerError(C.INVALID_SPEC, 'Invalid formula for matrix conversion.', { cause })
     }
-    return this._replaceFormula(canvas, object, {}, options, base)
+    // Formulas render at FORMULA_EM_PX per em; scale so the text keeps the matrix size.
+    const ratio = (current.fontSize || FORMULA_EM_PX) / FORMULA_EM_PX
+    const size = { scaleX: (current.scaleX ?? 1) * ratio, scaleY: (current.scaleY ?? 1) * ratio }
+    return this._replaceFormula(canvas, object, size, options, base)
   }
 
   _replaceEffectKind(existing) {

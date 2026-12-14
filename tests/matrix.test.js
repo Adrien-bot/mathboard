@@ -24,6 +24,7 @@ import { installFabricDomStub } from './helpers/fabric-dom-stub.js'
 import { makeControllerCanvas } from './helpers/controller-canvas.js'
 import {
   DEFAULT_MATRIX,
+  applyMatrixStructureEdit,
   createMatrixSpec,
   insertMatrixColumn,
   insertMatrixRow,
@@ -37,7 +38,7 @@ import {
   validateMatrixSpec,
 } from '../src/matrices/matrixSpec.js'
 import { computeMatrixLayout, matrixCellAtLocalPoint } from '../src/matrices/matrixLayout.js'
-import { MatrixObject, buildMatrixObject } from '../src/matrices/MatrixObject.js'
+import { MatrixObject, buildMatrixObject, mathItalicStyles } from '../src/matrices/MatrixObject.js'
 import { BoardObjectPolicy } from '../src/board/BoardObjectPolicy.js'
 import { readSemanticBoardObject } from '../src/board/objects/serialize.js'
 import { materializeBoardObject } from '../src/board/objects/materialize.js'
@@ -82,6 +83,33 @@ test('row and column edits return detached specs and respect limits', () => {
   for (const next of [withRow, withCol]) assert.doesNotThrow(() => validateMatrixSpec(next))
 })
 
+test('row and column edits follow the selected cell, or the end without one', () => {
+  const base = { rows: 3, cols: 3, cells: [['a', 'b', 'c'], ['d', 'e', 'f'], ['g', 'h', 'i']], border: 'brackets', fontSize: 24 }
+  let result = applyMatrixStructureEdit(base, 'remove-row', { row: 0, col: 1 })
+  assert.deepEqual(result.props.cells, [['d', 'e', 'f'], ['g', 'h', 'i']])
+  assert.deepEqual(result.cell, { row: 0, col: 1 })
+  result = applyMatrixStructureEdit(base, 'remove-column', { row: 2, col: 2 })
+  assert.deepEqual(result.props.cells, [['a', 'b'], ['d', 'e'], ['g', 'h']])
+  assert.deepEqual(result.cell, { row: 2, col: 1 })
+  result = applyMatrixStructureEdit(base, 'remove-row', null)
+  assert.deepEqual(result.props.cells, [['a', 'b', 'c'], ['d', 'e', 'f']])
+  assert.equal(result.cell, null)
+  result = applyMatrixStructureEdit(base, 'add-row', { row: 0, col: 2 })
+  assert.deepEqual(result.props.cells[1], ['', '', ''])
+  assert.deepEqual(result.cell, { row: 1, col: 2 })
+  result = applyMatrixStructureEdit(base, 'add-column', { row: 1, col: 0 })
+  assert.deepEqual(result.props.cells[1], ['d', '', 'e', 'f'])
+  assert.deepEqual(applyMatrixStructureEdit(base, 'add-column').props.cells[0], ['a', 'b', 'c', ''])
+  // A stale cell outside the matrix falls back to the end.
+  assert.deepEqual(applyMatrixStructureEdit(base, 'remove-row', { row: 5, col: 0 }).props.cells.at(-1), ['d', 'e', 'f'])
+  assert.equal(applyMatrixStructureEdit({ ...base, rows: 1, cells: [['a', 'b', 'c']] }, 'remove-row', { row: 0, col: 0 }), null)
+})
+
+test('letters are set in math italic, digits upright', () => {
+  assert.deepEqual(Object.keys(mathItalicStyles('2x+y')[0]), ['1', '3'])
+  assert.equal(mathItalicStyles('42').hasOwnProperty(0), false)
+})
+
 test('borders cycle through every style', () => {
   const seen = new Set()
   let border = 'parens'
@@ -115,11 +143,12 @@ test('LaTeX conversion uses matrix environments or bordered arrays', () => {
 
 test('layout sizes columns to the widest cell and maps points to cells', () => {
   const layout = computeMatrixLayout({ rows: 2, cols: 2, border: 'brackets', fontSize: 20 }, [[100, 0], [0, 5]])
-  assert.equal(layout.gutter, 10)
-  assert.equal(layout.columns[0].width, 100 + 18)
-  assert.equal(layout.columns[1].width, 18 + 18)
-  assert.equal(layout.width, 10 + 118 + 36 + 10)
-  assert.equal(layout.height, 60)
+  assert.equal(layout.gutter, 7)
+  assert.equal(layout.columns[0].width, 6 + 100 + 10)
+  assert.equal(layout.columns[0].center, 7 + 6 + 50)
+  assert.equal(layout.columns[1].width, 10 + 12 + 6)
+  assert.equal(layout.width, 7 + 116 + 28 + 7)
+  assert.equal(layout.height, 54)
   assert.deepEqual(matrixCellAtLocalPoint(layout, { x: 140, y: 45 }), { row: 1, col: 1 })
   assert.equal(matrixCellAtLocalPoint(layout, { x: 3, y: 10 }), null)
   assert.ok(layout.border.startsWith('M'))
@@ -234,6 +263,7 @@ test('controller converts a matrix into a formula in place', async () => {
   assert.equal(formula.latex, '\\begin{bmatrix} 1 & 0 \\\\ 0 & 1 \\end{bmatrix}')
   assert.equal(formula.id, created.id)
   assert.equal(formula.left, 30)
+  assert.equal(formula.scaleX, 24 / 22.5)
   assert.equal(canvas.getObjects().length, 1)
   assert.equal(canvas.getActiveObject(), canvas.getObjects()[0])
   assert.equal(history.at(-1).type, 'replace')

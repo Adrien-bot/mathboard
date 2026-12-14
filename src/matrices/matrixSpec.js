@@ -44,7 +44,13 @@ export const MATRIX_LIMITS = Object.freeze({
   maxFontSize: 160,
 })
 
-export const DEFAULT_MATRIX_FONT_SIZE = 28
+/**
+ * Matrix font size that matches a formula at scale 1. Formulas render at
+ * 20px per em, but the MathJax NewCM glyphs come out about 12% larger than
+ * the KaTeX faces matrices use, so the conversion divides by 22.5.
+ */
+export const FORMULA_EM_PX = 22.5
+export const DEFAULT_MATRIX_FONT_SIZE = 24
 
 export const DEFAULT_MATRIX = Object.freeze({
   type: 'matrix',
@@ -218,4 +224,36 @@ export function nextMatrixCell(spec, row, col, direction) {
   }
   if (target < 0 || target >= total) return null
   return { row: Math.floor(target / spec.cols), col: target % spec.cols }
+}
+
+/**
+ * Row/column edit relative to the selected cell. Without a cell, rows and
+ * columns are added or removed at the end. Returns the new spec and the cell
+ * that should stay selected, or null when the edit is not possible.
+ */
+export function applyMatrixStructureEdit(spec, action, cell = null) {
+  const at = cell && cell.row < spec.rows && cell.col < spec.cols ? cell : null
+  let props
+  let next = null
+  switch (action) {
+    case 'add-row':
+      props = insertMatrixRow(spec, at ? at.row + 1 : spec.rows)
+      if (at) next = { row: at.row + 1, col: at.col }
+      break
+    case 'remove-row':
+      props = removeMatrixRow(spec, at ? at.row : spec.rows - 1)
+      if (at) next = { row: Math.min(at.row, spec.rows - 2), col: at.col }
+      break
+    case 'add-column':
+      props = insertMatrixColumn(spec, at ? at.col + 1 : spec.cols)
+      if (at) next = { row: at.row, col: at.col + 1 }
+      break
+    case 'remove-column':
+      props = removeMatrixColumn(spec, at ? at.col : spec.cols - 1)
+      if (at) next = { row: at.row, col: Math.min(at.col, spec.cols - 2) }
+      break
+    default:
+      return null
+  }
+  return props ? { props, cell: next } : null
 }

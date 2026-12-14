@@ -21,8 +21,8 @@ import { Group, Path, Point, Rect, Text, classRegistry, util } from 'fabric'
 import { INK_MODE_AUTO } from '../config/themes.js'
 import { TRANSFORM_KEYS } from '../board/objects/constants.js'
 import { matrixSemanticProps, validateMatrixSpec } from './matrixSpec.js'
+import { MATRIX_MAIN_FAMILY, MATRIX_MATH_FAMILY } from './matrixFontRegistry.js'
 import {
-  MATRIX_FONT_FAMILY,
   computeMatrixLayout,
   matrixCellAtLocalPoint,
   matrixCellRect,
@@ -99,6 +99,20 @@ export class MatrixObject extends Group {
 MatrixObject.type = 'MathBoardMatrix'
 classRegistry.setClass(MatrixObject, MatrixObject.type)
 
+/** TeX typesets a hyphen in math mode as a minus sign. */
+export function displayMatrixText(text) {
+  return String(text).replace(/-/g, '\u2212')
+}
+
+/** Latin letters are math italic, as TeX sets them; digits and symbols stay upright. */
+export function mathItalicStyles(text) {
+  const line = {}
+  Array.from(text).forEach((char, index) => {
+    if (/[A-Za-z]/.test(char)) line[index] = { fontFamily: MATRIX_MATH_FAMILY, fontStyle: 'italic' }
+  })
+  return Object.keys(line).length ? { 0: line } : {}
+}
+
 /**
  * Build a MatrixObject from a semantic node (spec keys plus optional transform).
  * @param {object} node
@@ -110,9 +124,10 @@ export function buildMatrixObject(node, options = {}) {
   const ink = options.ink || node.matrixBoardInk || DEFAULT_INK
   const fontSize = spec.fontSize
 
-  const texts = spec.cells.map(row => row.map(text => new Text(text, {
+  const texts = spec.cells.map(row => row.map(text => new Text(displayMatrixText(text), {
     fontSize,
-    fontFamily: MATRIX_FONT_FAMILY,
+    fontFamily: MATRIX_MAIN_FAMILY,
+    styles: mathItalicStyles(text),
     fill: ink,
     originX: 'center',
     originY: 'center',
@@ -142,13 +157,13 @@ export function buildMatrixObject(node, options = {}) {
   texts.forEach((row, r) => row.forEach((text, c) => {
     const rect = matrixCellRect(layout, r, c)
     if (text.text) {
-      text.set({ left: rect.left + rect.width / 2, top: rect.top + rect.height / 2 })
+      text.set({ left: layout.columns[c].center, top: rect.top + rect.height / 2 })
       objects.push(text)
       return
     }
     // Empty cells keep a faint slot so they stay discoverable and clickable.
     const slot = new Rect({
-      left: rect.left + rect.width / 2,
+      left: layout.columns[c].center,
       top: rect.top + rect.height / 2,
       originX: 'center',
       originY: 'center',

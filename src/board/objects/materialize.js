@@ -173,7 +173,11 @@ export async function materializeBoardObject(node, options = {}) {
       break
     }
     case 'matrix': {
-      const { buildMatrixObject } = await import('../../matrices/MatrixObject.js')
+      const [{ buildMatrixObject }, { whenMatrixFontsReady }] = await Promise.all([
+        import('../../matrices/MatrixObject.js'),
+        import('../../matrices/matrixFontRegistry.js'),
+      ])
+      await whenMatrixFontsReady()
       object = buildMatrixObject(node)
       break
     }
