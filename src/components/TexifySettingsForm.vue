@@ -94,7 +94,7 @@ export default {
     async exportCorrections() {
       try {
         const data = await this.corrections.exportEdited()
-        downloadTextFile(JSON.stringify(data), `mathboard-texify-corrections-${data.exportedAt.slice(0, 10)}.json`)
+        downloadTextFile(JSON.stringify(data), `mathboard-texify-corrections-${data.exportedAt.slice(0, 10)}.json`, { revokeAfterMs: 1000 })
       } catch (error) {
         console.error('Texify corrections export failed', error)
       }
