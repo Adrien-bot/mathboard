@@ -37,6 +37,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <path d="m8.7 13.5 6.6 4m0-11-6.6 4"/>
         </svg>
       </button>
+      <button v-if="liveActive" class="board-live-pill" type="button" :disabled="!boardSessionReady || isLibrarySidebarOpen"
+        :aria-label="`Live session: ${liveState.viewers} viewers. Open live controls`" @click="openBoardSharePanel">
+        {{ liveState.status === 'live' ? `Live · ${liveState.viewers}` : 'Live…' }}
+      </button>
       <button ref="boardLibraryTriggerRef" class="board-library-trigger" type="button" :disabled="!boardSessionReady"
         aria-label="Open Board library" title="Open Board library"
         :aria-expanded="isLibrarySidebarOpen" aria-haspopup="dialog" :inert="librarySidebarMode === 'overlay' || showPlotModal" @click="openBoardLibrary">
@@ -73,7 +77,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @zoom-changed="updateZoomLevel"
         @selection-color="onSelectionColor"
         @persistence-status="onPersistenceStatus"
-        @active-board-changed="onActiveBoardChanged"
+        @active-board-changed="onActiveBoardChangedLive"
+        @document-changed="notifyLiveDocumentChanged"
       />
       <ToolsPanel
         :selectedTool="selectedTool"
@@ -125,7 +130,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @close="closePlotModal" @submit-plot="onSubmitPlot" />
     <ShareBoardPanel v-if="showBoardSharePanel" :busy="boardShareBusy" :url="boardShareUrl"
       :error="boardShareError" @close="closeBoardSharePanel" @request-link="requestBoardShareLink"
-      @copied="onBoardShareCopied" @copy-failed="onBoardShareCopyFailed" />
+      @copied="onBoardShareCopied" @copy-failed="onBoardShareCopyFailed">
+      <LiveSessionControls v-if="liveAvailable" :state="liveState" @start="startLive" @stop="stopLive" />
+    </ShareBoardPanel>
     <ShareStampModal
       v-if="showShareStampModal"
       :isVisible="showShareStampModal"
@@ -167,6 +174,7 @@ const FormulaModal = defineAsyncComponent(() => import('./components/FormulaModa
 const PlotModal = defineAsyncComponent(() => import('./components/PlotModal.vue'))
 const ShareStampModal = defineAsyncComponent(() => import('./components/ShareStampModal.vue'))
 const ShareBoardPanel = defineAsyncComponent(() => import('./components/ShareBoardPanel.vue'))
+const LiveSessionControls = defineAsyncComponent(() => import('./live/LiveSessionControls.vue'))
 import SupportPanel from './components/SupportPanel.vue'
 import ZoomPanel from './components/ZoomPanel.vue'
 import {
@@ -205,6 +213,7 @@ import { initializeAnalytics, trackEvent } from './analytics'
 import { useBoardLibrary } from './composables/useBoardLibrary.js'
 import { useBoardLinkBootstrap } from './composables/useBoardLinkBootstrap.js'
 import { useBoardSharePanel } from './composables/useBoardSharePanel.js'
+import { useLiveSession } from './live/useLiveSession.js'
 import { usePlotEditor } from './composables/usePlotEditor.js'
 import { useLibrarySidebar } from './composables/useLibrarySidebar.js'
 import {
@@ -236,6 +245,7 @@ export default {
     PlotModal,
     ShareStampModal,
     ShareBoardPanel,
+    LiveSessionControls,
     SupportPanel,
     ZoomPanel,
   },
@@ -289,6 +299,9 @@ export default {
       openBoardSharePanel, closeBoardSharePanel, requestBoardShareLink,
       onBoardShareCopied, onBoardShareCopyFailed,
     } = useBoardSharePanel({ boardSessionReady, drawBoardRef, desktopRuntime, trackEvent })
+    const { liveState, liveAvailable, startLive, stopLive, resumeLive, notifyLiveDocumentChanged } =
+      useLiveSession({ drawBoardRef, desktopRuntime })
+    const liveActive = computed(() => ['connecting', 'live', 'reconnecting'].includes(liveState.value.status))
     const showShareStampModal = ref(false)
     const shareStampUrl = ref('')
     const formulaPosition = ref({ x: 0, y: 0 })
@@ -475,6 +488,7 @@ export default {
       } finally {
         boardSessionReady.value = true
       }
+      resumeLive()
       if (desktopRuntime && !componentUnmounted) {
         await nextTick()
         try {
@@ -845,7 +859,13 @@ export default {
       selectedTool.value = 'select'
     }
 
+    const onActiveBoardChangedLive = (board) => {
+      onActiveBoardChanged(board)
+      notifyLiveDocumentChanged()
+    }
+
     return {
+      liveState, liveAvailable, liveActive, startLive, stopLive, notifyLiveDocumentChanged, onActiveBoardChangedLive,
       desktopRuntime,
       boardSessionReady,
       selectedTool,
@@ -985,6 +1005,20 @@ body {
   cursor: pointer;
 }
 .board-share-trigger:disabled { opacity: .6; cursor: default; }
+.board-live-pill {
+  flex: 0 0 auto;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: #c62828;
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: var(--panel-shadow);
+  cursor: pointer;
+}
 .board-share-trigger:focus-visible { outline: 2px solid var(--selected-bg); outline-offset: 2px; }
 
 .board-library-trigger {

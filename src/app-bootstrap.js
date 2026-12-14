@@ -23,6 +23,7 @@ import './styles/chromeTokens.css'
 import { initializeAnalytics } from './analytics/index.js'
 import { createMathBoardServices } from './core/createMathBoardServices.js'
 import { MATHBOARD_SERVICES } from './core/serviceKeys.js'
+import { readLiveLinkFromLocation } from './live/liveCrypto.js'
 
 import { library } from '@fortawesome/fontawesome-svg-core'
 import { faMousePointer } from '@fortawesome/free-solid-svg-icons'
@@ -109,6 +110,16 @@ library.add(faGithub)
  * @param {{ services?: ReturnType<typeof createMathBoardServices> }} [options]
  */
 export function mountMathBoard(options = {}) {
+  // Live viewing (fork feature): a #live= link opens the read-only viewer, not the editor.
+  const liveLink = readLiveLinkFromLocation(window.location)
+  if (liveLink) {
+    return import('./live/mountLiveViewer.js').then(({ mountLiveViewer }) => mountLiveViewer({
+      link: liveLink,
+      services: options.services ?? createMathBoardServices(),
+      FontAwesomeIcon,
+    }))
+  }
+
   // Never expose a share decryption key to the third-party pageview script.
   // Shared links initialize analytics only after their URL fragment is removed.
   const incomingShare = new URLSearchParams(window.location.hash.slice(1)).has('b')
