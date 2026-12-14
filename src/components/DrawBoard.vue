@@ -45,7 +45,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script>
 import { workspaceSafeArea } from "../board/layout/workspaceSafeArea.js";
 import { TexifyGesture } from "../board/interactions/TexifyGesture.js";
-import { collectInkStrokes, pathToSceneStrokes, strokesBounds } from "../texify/inkStrokes.js";
+import { captureInk, collectInkStrokes, padBox, sameBox } from "../texify/inkStrokes.js";
 import { markRaw, toRaw } from "vue";
 import { plotSemanticProps } from '../plots/plotSpec.js';
 import { Canvas, PencilBrush, Shadow, InteractiveFabricObject, ActiveSelection, Group } from "fabric";
@@ -1165,10 +1165,8 @@ export default {
     _refreshTexifyOverlay() {
       if (!this._texifySceneBox || !this.texifyOverlay) return;
       const box = sceneBoxToViewport(this._texifySceneBox, this.canvas.viewportTransform);
-      const current = this.texifyOverlay;
-      if (!box || (box.left === current.left && box.top === current.top
-        && box.width === current.width && box.height === current.height)) return;
-      this.texifyOverlay = { ...box, busy: current.busy };
+      if (!box || sameBox(box, this.texifyOverlay)) return;
+      this.texifyOverlay = { ...box, busy: this.texifyOverlay.busy };
     },
     _emitTexifyRegion(region) {
       const paths = collectInkStrokes(this.canvas.getObjects(), region, this._boardObjectPolicy);
@@ -1179,20 +1177,14 @@ export default {
       this._emitTexifyStrokes(paths);
     },
     _emitTexifyStrokes(paths) {
-      const strokes = paths.flatMap((path) => pathToSceneStrokes(path));
-      const bounds = strokesBounds(strokes);
-      if (!bounds) {
+      const ink = captureInk(paths);
+      if (!ink) {
         this.$emit('texify-empty');
         return;
       }
-      const pad = 6 / (this.canvas.getZoom() || 1);
-      this._setTexifyOverlay({ left: bounds.left - pad, top: bounds.top - pad,
-        width: bounds.width + pad * 2, height: bounds.height + pad * 2 }, true);
-      this.$emit('texify-region', {
-        ids: paths.map((path) => ensureMathBoardObjectId(path)),
-        strokes,
-        bounds,
-      });
+      // Outline the ink itself (6 screen pixels around it), not the dragged box.
+      this._setTexifyOverlay(padBox(ink.bounds, 6 / (this.canvas.getZoom() || 1)), true);
+      this.$emit('texify-region', { ids: paths.map((path) => ensureMathBoardObjectId(path)), ...ink });
     },
     /** Client-space rectangle of the region under review, for anchoring the review panel. */
     texifyClientRect() {

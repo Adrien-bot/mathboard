@@ -23,7 +23,7 @@ import { createHmac } from 'node:crypto'
 import { Path, Rect, Group, IText } from 'fabric'
 import { installFabricDomStub } from './helpers/fabric-dom-stub.js'
 import { BoardObjectPolicy } from '../src/board/BoardObjectPolicy.js'
-import { samplePathCommands, pathToSceneStrokes, collectInkStrokes, strokesBounds } from '../src/texify/inkStrokes.js'
+import { samplePathCommands, pathToSceneStrokes, collectInkStrokes, strokesBounds, captureInk, padBox, sameBox } from '../src/texify/inkStrokes.js'
 import { planRaster } from '../src/texify/rasterizeStrokes.js'
 import { prepareTexoInput, cropToInk, TEXO_INPUT_SIZE } from '../src/texify/texoPreprocess.js'
 import { buildMyScriptRequest, signMyScriptBody, MyScriptEngine } from '../src/texify/engines/MyScriptEngine.js'
@@ -57,6 +57,19 @@ test('only top-level pen paths mostly inside the region are collected', () => {
   assert.deepEqual(collectInkStrokes([inside, half, outside, rect, text, group], region, policy), [inside, half])
   assert.deepEqual(collectInkStrokes([half], region, policy, { minOverlap: 0.6 }), [])
   assert.deepEqual(collectInkStrokes([inside], { left: 0, top: 0, width: 0, height: 10 }, policy), [])
+})
+
+test('captured ink keeps drawing order and its bounds; empty paths capture nothing', () => {
+  const first = new Path('M 0 0 L 10 0', { left: 0, top: 0, originX: 'left', originY: 'top', strokeWidth: 0 })
+  const second = new Path('M 0 0 L 0 10', { left: 20, top: 5, originX: 'left', originY: 'top', strokeWidth: 0 })
+  const ink = captureInk([first, second])
+  assert.equal(ink.strokes.length, 2)
+  assert.ok(close(ink.strokes[1][0].x, 20))
+  assert.ok(close(ink.bounds.width, 20) && close(ink.bounds.height, 15))
+  assert.equal(captureInk([]), null)
+  assert.deepEqual(padBox({ left: 1, top: 2, width: 3, height: 4 }, 1), { left: 0, top: 1, width: 5, height: 6 })
+  assert.equal(sameBox({ left: 0, top: 1, width: 5, height: 6 }, padBox({ left: 1, top: 2, width: 3, height: 4 }, 1)), true)
+  assert.equal(sameBox(null, { left: 0, top: 0, width: 0, height: 0 }), false)
 })
 
 test('bounds and raster plan scale ink to about 120 px with a margin', () => {

@@ -137,3 +137,21 @@ export function strokesBounds(strokes) {
   if (!Number.isFinite(left)) return null
   return { left, top, width: right - left, height: bottom - top }
 }
+
+/**
+ * Texify input for some pen paths: their strokes in drawing order and the
+ * box around them, or null when the paths hold no ink.
+ * @returns {import('./TexifyService.js').TexifyInput|null}
+ */
+export function captureInk(paths) {
+  const strokes = paths.flatMap((path) => pathToSceneStrokes(path))
+  const bounds = strokesBounds(strokes)
+  return bounds ? { strokes, bounds } : null
+}
+
+export function padBox({ left, top, width, height }, pad) {
+  return { left: left - pad, top: top - pad, width: width + pad * 2, height: height + pad * 2 }
+}
+
+export const sameBox = (a, b) => Boolean(a && b)
+  && a.left === b.left && a.top === b.top && a.width === b.width && a.height === b.height

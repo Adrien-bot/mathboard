@@ -34,6 +34,17 @@ const engineMetadata = (engineId) => (
   Object.values(ANALYTICS_TEXIFY_ENGINES).includes(engineId) ? { engine: engineId } : {}
 )
 
+/** Overall share downloaded across model files, or null while sizes are unknown. */
+export function downloadFraction(progressByFile) {
+  let loaded = 0
+  let total = 0
+  for (const part of Object.values(progressByFile)) {
+    loaded += part.loaded || 0
+    total += part.total || 0
+  }
+  return total ? Math.min(1, loaded / total) : null
+}
+
 /**
  * Owns one Texify review at a time: region → suggestion → Accept / Retry / Edit / Cancel.
  * Board mutations stay in DrawBoard (one history command per Accept).
@@ -49,10 +60,7 @@ export function useTexify({ drawBoardRef, selectedTool, trackEvent, texifyServic
   engine?.onProgress?.(({ file, loaded, total }) => {
     if (!request || !texifyReview.value || texifyReview.value.status !== TEXIFY_STATUS.LOADING) return
     request.progress[file] = { loaded, total }
-    const parts = Object.values(request.progress)
-    const sum = (key) => parts.reduce((value, part) => value + (part[key] || 0), 0)
-    const totalBytes = sum('total')
-    texifyReview.value = { ...texifyReview.value, progress: totalBytes ? Math.min(1, sum('loaded') / totalBytes) : null }
+    texifyReview.value = { ...texifyReview.value, progress: downloadFraction(request.progress) }
   })
 
   const anchor = () => drawBoardRef.value?.texifyClientRect?.() ?? null
