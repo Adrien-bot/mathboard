@@ -23,7 +23,7 @@ Texify turns freehand pen strokes into a board Formula. Select the tool (wand ic
 
 When a Texify result is changed, either with **Edit** before Accept or later by editing the Formula on the board, MathBoard keeps a training sample in its own IndexedDB database (`mathboard-texify`, store `corrections`, `src/texify/texifyCorrections.js`). A sample holds the original strokes (board units, rounded to 0.1), the recognizer's LaTeX, the final LaTeX, the engine name and two timestamps. Records are keyed by the Formula's board id, so repeated edits overwrite each other and only the final version stays. Accepted formulas are remembered without being exported, so that a later edit can find their ink; at most 1,000 records are kept, unedited ones dropped first.
 
-Nothing is uploaded. The recognizer settings in the review panel show how many corrections exist, and offer **Export** (a JSON file with the edited samples only), **Clear** (two clicks) and a switch to stop saving. Undoing an edit does not roll the stored sample back, and edits made by the programmable board API are not recorded.
+Nothing is uploaded. The recognizer settings in the review panel show how many corrections exist, and offer **Export** (a JSON file with the edited samples only), **Clear** (two clicks) and the switch that turns saving on. Saving is off by default and is remembered per browser once turned on. Undoing an edit does not roll the stored sample back, and edits made by the programmable board API are not recorded.
 
 ## CPU, GPU and network use
 
