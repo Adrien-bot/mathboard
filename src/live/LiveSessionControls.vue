@@ -14,6 +14,11 @@ SPDX-License-Identifier: AGPL-3.0-or-later
     </template>
     <template v-else>
       <p class="live-controls__status" role="status" aria-live="polite">{{ statusText }}</p>
+      <label class="live-controls__toggle">
+        <input type="checkbox" role="switch" :checked="state.allowDrawing" @change="$emit('allow-drawing', $event.target.checked)">
+        Let students draw (pen only)
+      </label>
+      <p v-if="state.allowDrawing" class="live-controls__hint">Their strokes appear on your board. Select and delete any you don't want. They are not added to your Undo.</p>
       <label for="live-controls-url">Student link</label>
       <textarea id="live-controls-url" :value="state.url" rows="3" readonly @focus="$event.target.select()"></textarea>
       <div class="live-controls__row">
@@ -32,7 +37,7 @@ export default {
   props: {
     state: { type: Object, required: true },
   },
-  emits: ['start', 'stop'],
+  emits: ['start', 'stop', 'allow-drawing'],
   data() { return { copied: false } },
   computed: {
     active() { return ['connecting', 'live', 'reconnecting'].includes(this.state.status) },
@@ -70,5 +75,7 @@ export default {
 .live-controls__stop { padding: 0 16px; border: 1px solid var(--danger); background: transparent; color: var(--danger); }
 .live-controls .live-controls__status { color: var(--text-primary); font-weight: 600; }
 .live-controls .live-controls__error { color: var(--danger); }
+.live-controls .live-controls__toggle { display: flex; align-items: center; gap: 8px; margin: 10px 0; font-size: 14px; cursor: pointer; }
+.live-controls .live-controls__hint { font-size: 12px; margin-top: -4px; }
 .live-controls small { display: block; font-size: 12px; color: var(--text-muted); }
 </style>

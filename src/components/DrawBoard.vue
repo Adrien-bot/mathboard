@@ -127,6 +127,9 @@ import {
   gestureObjects,
 } from "../history/commandLog";
 import { BoardHistory } from "../history/BoardHistory.js";
+import { materializeBoardObject, disposeMaterializedObject } from "../board/objects/materialize.js";
+import { validateCreateSpec } from "../board/objects/validateCreateSpec.js";
+import { normalizeCreateOrigins } from "../board/objects/normalizeCreateOrigins.js";
 import { SelectionMutations } from "../board/interactions/SelectionMutations.js";
 import { ShapeGesture } from "../board/interactions/ShapeGesture.js";
 import { TextInsertionSession } from "../board/interactions/TextInsertionSession.js";
@@ -299,6 +302,34 @@ export default {
     _notifyDocumentChanged() {
       this._persistence?.notifyDocumentChanged();
       this.$emit('document-changed');
+    },
+    /**
+     * Live viewing (fork): add a student's pen stroke as a normal board object
+     * that the tutor can select and delete, but outside the tutor's undo history.
+     */
+    async addLiveStudentStroke(spec) {
+      if (!this.canvas || !this.sessionReady || !this._isBoardInteractionStable()) {
+        throw Object.assign(new Error('Board is busy.'), { code: 'board_busy' });
+      }
+      validateCreateSpec(spec);
+      const canvas = this.canvas;
+      const object = await materializeBoardObject(normalizeCreateOrigins(spec), {
+        buildFormula: () => { throw new Error('Student strokes cannot contain formulas.'); },
+      });
+      if (this.canvas !== canvas || !this._isBoardInteractionStable()) {
+        disposeMaterializedObject(object);
+        throw Object.assign(new Error('Board is busy.'), { code: 'board_busy' });
+      }
+      regenerateMathBoardObjectIds([object], { boardObjectPolicy: this._boardObjectPolicy });
+      this._applyBoardDefaultInkToObjectTree(object);
+      applySelectionObjectChrome(object, selectionObjectChromeForBoard(this.boardTheme));
+      // Follow the active tool: other objects already carry its selectable flag.
+      const peer = canvas.getObjects().find(other => !this._boardObjectPolicy.isActiveSelection(other));
+      if (peer) object.selectable = peer.selectable;
+      this._boardHistory.runSuspended(() => canvas.add(object));
+      canvas.requestRenderAll();
+      this._notifyDocumentChanged();
+      return getMathBoardObjectId(object);
     },
     _ensureObjectId(object) {
       if (!object) return null;

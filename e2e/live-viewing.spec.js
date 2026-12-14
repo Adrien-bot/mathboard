@@ -99,6 +99,59 @@ test('student view is read-only, navigates freely, and can jump back to the tuto
   await tutor.getByRole('button', { name: 'Stop' }).click()
 })
 
+test('students draw with the pen when allowed; the tutor can delete it and Undo ignores it', async ({ page: tutor, context }) => {
+  const relay = await installFakeLiveRelay(context)
+  await gotoBoard(tutor)
+  await selectTool(tutor, 'Pen')
+  await dragOnCanvas(tutor, { x1: 300, y1: 200, x2: 420, y2: 260 })
+  const before = await waitForState(tutor, s => s.objects.length === 1)
+  const url = await startLiveSession(tutor)
+  const student = await openStudent(context, url)
+  await expect(objectCount(student)).toHaveText('1 objects on the board.')
+
+  // Drawing is off by default: no pen for the student.
+  await expect(student.getByRole('button', { name: 'Pen', exact: true })).toHaveCount(0)
+  await tutor.getByRole('switch', { name: 'Let students draw (pen only)' }).check()
+  const pen = student.getByRole('button', { name: 'Pen', exact: true })
+  await expect(pen).toBeVisible()
+  await student.getByRole('radio', { name: 'Red' }).click()
+  await expect(pen).toHaveAttribute('aria-pressed', 'true')
+
+  const board = student.getByRole('region', { name: 'Live board' })
+  const box = await board.boundingBox()
+  await student.mouse.move(box.x + 300, box.y + 400)
+  await student.mouse.down()
+  await student.mouse.move(box.x + 500, box.y + 450, { steps: 10 })
+  await student.mouse.up()
+
+  // The stroke lands on the tutor's board in red, outside the tutor's Undo history.
+  const after = await waitForState(tutor, s => s.objects.length === 2)
+  expect(after.objects[1].type).toBe('Path')
+  expect(after.objects[1].stroke).toBe('#d32f2f')
+  expect(after.history).toEqual(before.history)
+  await expect(objectCount(student)).toHaveText('2 objects on the board.')
+  expect(relay.frames.filter(frame => frame.type === 4)).toHaveLength(1)
+
+  // Undo removes the tutor's own stroke, not the student's.
+  await tutor.getByRole('button', { name: 'Close share panel' }).click()
+  await clickUndo(tutor)
+  let state = await waitForState(tutor, s => s.objects.length === 1)
+  expect(state.objects[0].stroke).toBe('#d32f2f')
+
+  // The tutor selects the student's stroke and deletes it.
+  await selectTool(tutor, 'Select')
+  await tutor.keyboard.press('Control+a')
+  await tutor.keyboard.press('Delete')
+  state = await waitForState(tutor, s => s.objects.length === 0)
+  await expect(objectCount(student)).toHaveText('0 objects on the board.')
+
+  // Switching drawing off removes the student's pen again.
+  await tutor.getByRole('button', { name: /Live session/ }).click()
+  await tutor.getByRole('switch', { name: 'Let students draw (pen only)' }).uncheck()
+  await expect(pen).toHaveCount(0)
+  await tutor.getByRole('button', { name: 'Stop' }).click()
+})
+
 test('an incomplete live link explains itself', async ({ page }) => {
   await seedBoardStorage(page)
   await page.goto('/#live=abc,def')

@@ -91,7 +91,7 @@ test('relay stores the encrypted snapshot, forwards patches and views, and count
 
   const viewer = openSocket(`/api/live/${room.id}/ws`)
   const hello = await viewer.nextJson('hello')
-  assert.deepEqual(hello, { type: 'hello', snapshotSeq: 1, tutor: true })
+  assert.deepEqual(hello, { type: 'hello', snapshotSeq: 1, tutor: true, draw: false })
   assert.equal((await tutor.nextJson('viewers')).count, 1)
 
   const stored = await api(`/api/live/${room.id}/snapshot`)
@@ -167,4 +167,43 @@ test('rejects other origins and malformed ids', async () => {
   const response = await fetch(origin + '/api/live', { method: 'POST', headers: { Origin: 'https://evil.example' } })
   assert.equal(response.status, 403)
   assert.equal((await api('/api/live/short/snapshot')).status, 400)
+})
+
+test('student strokes reach the tutor only while drawing is allowed, rate-limited', async () => {
+  const room = await createRoom()
+  const key = generateLiveKey()
+  const { tutor } = await openTutor(room)
+  const viewer = openSocket(`/api/live/${room.id}/ws`)
+  assert.equal((await viewer.nextJson('hello')).draw, false)
+  await tutor.nextJson('viewers')
+  const stroke = seq => encryptLiveFrame({ id: 'abcdefgh' + seq, path: [['M', 0, 0], ['L', 1, 1]], color: null },
+    key, { type: LIVE_FRAME_TYPES.STROKE, seq })
+
+  // Dropped (not closed) while drawing is off.
+  viewer.ws.send(await stroke(1))
+  tutor.ws.send(JSON.stringify({ type: 'allow-draw', allowed: true }))
+  assert.equal((await viewer.nextJson('draw')).allowed, true)
+  viewer.ws.send(await stroke(2))
+  const forwarded = await tutor.nextBinary()
+  assert.equal((await decryptLiveFrame(forwarded, key)).seq, 2)
+
+  const late = openSocket(`/api/live/${room.id}/ws`)
+  assert.equal((await late.nextJson('hello')).draw, true)
+
+  for (let seq = 3; seq < 40; seq += 1) viewer.ws.send(await stroke(seq))
+  viewer.ws.send('ping')
+  await new Promise(resolve => setTimeout(resolve, 300))
+  let received = 1
+  for (;;) {
+    const next = await Promise.race([tutor.next(), new Promise(resolve => setTimeout(() => resolve(null), 200))])
+    if (!next) break
+    if (next instanceof Uint8Array) received += 1
+  }
+  assert.equal(received, 20)
+
+  // A viewer that sends anything other than a stroke is still closed.
+  viewer.ws.send(await encryptLiveFrame({}, key, { type: LIVE_FRAME_TYPES.PATCH, seq: 1 }))
+  assert.equal(await viewer.closed, 4003)
+  late.ws.close()
+  tutor.ws.close()
 })

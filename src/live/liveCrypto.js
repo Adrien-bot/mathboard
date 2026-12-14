@@ -11,7 +11,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { SHARE_KEY_PATTERN, boundedBytes } from '../share/boardShareCrypto.js'
 
-export const LIVE_FRAME_TYPES = Object.freeze({ PATCH: 1, VIEW: 2, SNAPSHOT: 3 })
+export const LIVE_FRAME_TYPES = Object.freeze({ PATCH: 1, VIEW: 2, SNAPSHOT: 3, STROKE: 4 })
 export const LIVE_FRAME_HEADER_BYTES = 5
 export const LIVE_KEY_PATTERN = SHARE_KEY_PATTERN
 export const LIVE_ID_PATTERN = /^[A-Za-z0-9_-]{22}$/

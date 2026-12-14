@@ -137,7 +137,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <ShareBoardPanel v-if="showBoardSharePanel" :busy="boardShareBusy" :url="boardShareUrl"
       :error="boardShareError" @close="closeBoardSharePanel" @request-link="requestBoardShareLink"
       @copied="onBoardShareCopied" @copy-failed="onBoardShareCopyFailed">
-      <LiveSessionControls v-if="liveAvailable" :state="liveState" @start="startLive" @stop="stopLive" />
+      <LiveSessionControls v-if="liveAvailable" :state="liveState" @start="startLive" @stop="stopLive"
+        @allow-drawing="setLiveAllowDrawing" />
     </ShareBoardPanel>
     <ShareStampModal
       v-if="showShareStampModal"
@@ -319,7 +320,7 @@ export default {
       openBoardSharePanel, closeBoardSharePanel, requestBoardShareLink,
       onBoardShareCopied, onBoardShareCopyFailed,
     } = useBoardSharePanel({ boardSessionReady, drawBoardRef, desktopRuntime, trackEvent })
-    const { liveState, liveAvailable, startLive, stopLive, resumeLive, notifyLiveDocumentChanged } =
+    const { liveState, liveAvailable, startLive, stopLive, resumeLive, notifyLiveDocumentChanged, setLiveAllowDrawing } =
       useLiveSession({ drawBoardRef, desktopRuntime })
     const liveActive = computed(() => ['connecting', 'live', 'reconnecting'].includes(liveState.value.status))
     const showShareStampModal = ref(false)
@@ -909,7 +910,7 @@ export default {
     }
 
     return {
-      liveState, liveAvailable, liveActive, startLive, stopLive, notifyLiveDocumentChanged, onActiveBoardChangedLive,
+      liveState, liveAvailable, liveActive, startLive, stopLive, notifyLiveDocumentChanged, onActiveBoardChangedLive, setLiveAllowDrawing,
       texifyReview, texifySettings, texifyCorrections,
       onRecheckTexifyDevice: () => texifyService?.recheckDevice(),
       onTexifyRegion, onTexifyEmpty, acceptTexify, retryTexify, cancelTexify, onEditTexify,

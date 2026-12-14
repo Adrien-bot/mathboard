@@ -35,6 +35,15 @@ one-off snapshots and lists live collaboration outside that feature's scope.
   tutor's tab, stored as a SHA-256 hash by the relay) can publish or stop.
   Students' sockets are closed if they send anything. Stop, or 12 hours without
   a snapshot, deletes everything stored. Up to 60 students per session.
+- **Student drawing** (off by default): the tutor switches on **Let students
+  draw (pen only)**. Students then get a **Pen** button and the palette colours.
+  A finished stroke is encrypted and sent to the tutor (relay frame type 4,
+  forwarded only while drawing is on, at most 20 strokes per 10 s per student,
+  64 KB each). The tutor's browser accepts only a plain pen path in a palette
+  colour (`src/live/liveStroke.js`) and adds it to the board outside the
+  tutor's Undo history; the tutor can select and delete it like any object.
+  The student sees the stroke at once and it is swapped for the tutor's copy
+  when the next board update confirms it.
 - **Save a copy**: stores the current board as a new local board in the
   student's browser and opens it in a new tab.
 

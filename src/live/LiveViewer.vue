@@ -5,13 +5,15 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <template>
   <main class="live" :data-theme="chromeTheme">
-    <section ref="viewport" class="live__viewport" :class="{ 'live__viewport--panning': pan }"
+    <section ref="viewport" class="live__viewport" :class="{ 'live__viewport--panning': pan, 'live__viewport--pen': penActive }"
       aria-label="Live board" aria-describedby="live-board-summary"
       @pointerdown="onPointerDown" @pointermove="onPointerMove" @pointerup="onPointerUp"
       @pointercancel="onPointerUp" @wheel.prevent="onWheel">
       <canvas ref="boardCanvas" role="img" :aria-label="`${title || 'Live board'} (read-only)`"></canvas>
+      <canvas ref="inkCanvas" class="live__ink" aria-hidden="true"></canvas>
       <p id="live-board-summary" class="live__sr-only">{{ objectCount }} objects on the board.</p>
       <div v-if="tutorFrame" class="live__tutor-frame" aria-hidden="true" :style="tutorFrame"></div>
+      <div v-if="notice" class="live__notice" role="status">{{ notice }}</div>
       <div v-if="message" class="live__message" :role="messageIsError ? 'alert' : 'status'">{{ message }}</div>
     </section>
 
@@ -21,6 +23,16 @@ SPDX-License-Identifier: AGPL-3.0-or-later
         <h1 class="live__title">{{ title || 'Live board' }}</h1>
       </div>
       <div class="live__actions" role="group" aria-label="Live board actions">
+        <div v-if="canDraw" class="live__pen" role="group" aria-label="Student pen">
+          <button type="button" class="live__pen-toggle" :aria-pressed="penActive ? 'true' : 'false'"
+            @click="setPen(!penActive)">Pen</button>
+          <div class="live__swatches" role="radiogroup" aria-label="Pen colour">
+            <button v-for="preset in colorPresets" :key="preset.id" type="button" role="radio" class="live__swatch"
+              :aria-checked="penColor === preset.value ? 'true' : 'false'" :aria-label="preset.label"
+              :title="preset.label" :style="{ background: preset.value || mainInk }"
+              @click="choosePenColor(preset.value)"></button>
+          </div>
+        </div>
         <button type="button" class="live__primary" :disabled="!tutorView" @click="goToTutor">Go to tutor</button>
         <label class="live__follow">
           <input type="checkbox" role="switch" :checked="follow" :disabled="!tutorView" @change="setFollow($event.target.checked)">
@@ -52,6 +64,10 @@ import { buildFormulaFromSemanticSpec } from '../formulas/buildFormulaFromSemant
 import { MIN_BOARD_ZOOM, MAX_BOARD_ZOOM, wheelZoomLevel } from '../board/viewport/wheelZoom.js'
 import { applyBoardPatch } from './liveDiff.js'
 import { LiveViewerSession } from './LiveViewerSession.js'
+import { Path } from 'fabric'
+import { STUDENT_COLOR_PRESETS, STUDENT_STROKE_WIDTH, buildStudentStroke, newStrokeId } from './liveStroke.js'
+
+const PENDING_STROKE_TIMEOUT_MS = 8000
 import { saveLiveBoardCopy } from './saveLiveBoardCopy.js'
 
 const clampZoom = value => Math.max(MIN_BOARD_ZOOM, Math.min(MAX_BOARD_ZOOM, value))
@@ -81,6 +97,10 @@ export default {
       fullscreen: false,
       fullscreenSupported: typeof document !== 'undefined' && Boolean(document.fullscreenEnabled),
       fitted: false,
+      penActive: false,
+      penColor: null,
+      notice: '',
+      colorPresets: STUDENT_COLOR_PRESETS,
     }
   },
   computed: {
@@ -105,6 +125,8 @@ export default {
       return ''
     },
     messageIsError() { return this.status.connection === 'error' },
+    canDraw() { return Boolean(this.status.draw) && this.ready && this.status.connection === 'live' },
+    mainInk() { return BOARD_THEMES[this.themeName].defaultInk },
     saveLabel() {
       if (this.saving) return 'Saving…'
       return this.saved ? 'Saved again' : 'Save a copy'
@@ -127,6 +149,13 @@ export default {
     this.nodes = new Map()
     this.pointers = new Map()
     this.renderGeneration = 0
+    this.pending = new Map()
+    this.stroke = null
+  },
+  watch: {
+    canDraw(value) {
+      if (!value) this.setPen(false)
+    },
   },
   mounted() {
     this.canvas = markRaw(new StaticCanvas(this.$refs.boardCanvas, {
@@ -160,6 +189,8 @@ export default {
     document.removeEventListener('fullscreenchange', this.onFullscreenChange)
     window.removeEventListener('keydown', this.onKeydown)
     this.objects.forEach(object => disposeMaterializedObject(object))
+    this.pending.forEach(entry => clearTimeout(entry.timer))
+    clearTimeout(this.noticeTimer)
     this.canvas?.dispose()
   },
   methods: {
@@ -194,6 +225,7 @@ export default {
       this.ids = document.objects.map(node => node.id)
       this.nodes = new Map(document.objects.map(node => [node.id, node]))
       this.canvas.add(...built.map(([, object]) => object))
+      this.clearPending()
       this.title = document.title
       this.objectCount = this.ids.length
       this.ready = true
@@ -232,6 +264,7 @@ export default {
       })
       this.ids = next.ids
       this.nodes = next.nodes
+      if (Array.isArray(patch.acks)) patch.acks.forEach(id => this.removePending(id))
       if (patch.title !== undefined) this.title = patch.title
       this.objectCount = this.ids.length
       this.canvas.requestRenderAll()
@@ -276,6 +309,14 @@ export default {
       const bounds = this.$refs.viewport.getBoundingClientRect()
       const width = Math.max(1, Math.floor(bounds.width))
       const height = Math.max(1, Math.floor(bounds.height))
+      const ink = this.$refs.inkCanvas
+      const ratio = window.devicePixelRatio || 1
+      if (ink && (ink.width !== Math.round(width * ratio) || ink.height !== Math.round(height * ratio))) {
+        ink.width = Math.round(width * ratio)
+        ink.height = Math.round(height * ratio)
+        ink.style.width = `${width}px`
+        ink.style.height = `${height}px`
+      }
       if (width === this.canvas.getWidth() && height === this.canvas.getHeight()) return
       this.canvas.setDimensions({ width, height })
       if (this.follow && this.tutorView) this.goToTutor({ keepFollow: true })
@@ -358,6 +399,12 @@ export default {
       if (!this.ready || (event.pointerType === 'mouse' && event.button !== 0 && event.button !== 1)) return
       this.$refs.viewport.setPointerCapture?.(event.pointerId)
       this.pointers.set(event.pointerId, this.localPoint(event))
+      // Pen tool: the first finger, mouse button or stylus draws; middle button and a second finger navigate.
+      if (this.penActive && this.canDraw && this.pointers.size === 1 && event.button !== 1) {
+        this.beginStroke(this.localPoint(event))
+        return
+      }
+      this.cancelStroke()
       this.startGesture()
     },
     startGesture() {
@@ -371,6 +418,11 @@ export default {
       }
     },
     onPointerMove(event) {
+      if (this.stroke && this.pointers.has(event.pointerId)) {
+        const points = event.getCoalescedEvents?.().length ? event.getCoalescedEvents() : [event]
+        points.forEach(point => this.extendStroke(this.localPoint(point)))
+        return
+      }
       if (!this.pan || !this.pointers.has(event.pointerId)) return
       this.pointers.set(event.pointerId, this.localPoint(event))
       const points = [...this.pointers.values()]
@@ -394,6 +446,11 @@ export default {
     },
     onPointerUp(event) {
       this.pointers.delete(event.pointerId)
+      if (this.stroke) {
+        if (event.type === 'pointercancel') this.cancelStroke()
+        else this.finishStroke()
+        return
+      }
       if (this.pointers.size) this.startGesture()
       else this.pan = null
     },
@@ -416,6 +473,101 @@ export default {
         this.goToTutor()
       }
     },
+    setPen(active) {
+      this.penActive = Boolean(active) && this.canDraw
+      if (!this.penActive) this.cancelStroke()
+    },
+    choosePenColor(value) {
+      this.penColor = value
+      this.setPen(true)
+    },
+    toScene({ x, y }) {
+      return { x: (x - this.tx) / this.zoom, y: (y - this.ty) / this.zoom }
+    },
+    inkContext() {
+      const ink = this.$refs.inkCanvas
+      const context = ink?.getContext('2d')
+      if (!context) return null
+      const ratio = window.devicePixelRatio || 1
+      context.setTransform(ratio, 0, 0, ratio, 0, 0)
+      return context
+    },
+    beginStroke(point) {
+      this.navigated()
+      this.stroke = { screen: [point] }
+      this.extendStroke(point)
+    },
+    extendStroke(point) {
+      const stroke = this.stroke
+      const last = stroke.screen[stroke.screen.length - 1]
+      if (stroke.screen.length > 1 && Math.hypot(point.x - last.x, point.y - last.y) < 1) return
+      if (stroke.screen.length > 1 || point !== last) stroke.screen.push(point)
+      const context = this.inkContext()
+      if (!context) return
+      context.strokeStyle = this.penColor || this.mainInk
+      context.lineWidth = STUDENT_STROKE_WIDTH * this.zoom
+      context.lineCap = 'round'
+      context.lineJoin = 'round'
+      context.beginPath()
+      context.moveTo(last.x, last.y)
+      context.lineTo(point.x, point.y)
+      context.stroke()
+    },
+    clearInk() {
+      const ink = this.$refs.inkCanvas
+      ink?.getContext('2d')?.clearRect(0, 0, ink.width, ink.height)
+    },
+    cancelStroke() {
+      if (!this.stroke) return
+      this.stroke = null
+      this.clearInk()
+    },
+    async finishStroke() {
+      const stroke = this.stroke
+      this.stroke = null
+      this.clearInk()
+      const payload = buildStudentStroke({
+        id: newStrokeId(), points: stroke.screen.map(point => this.toScene(point)), color: this.penColor,
+      })
+      if (!payload) return
+      this.addPending(payload)
+      const sent = await this.session?.sendStroke(payload).catch(() => false)
+      if (!sent) {
+        this.removePending(payload.id)
+        this.showNotice('Your stroke could not be sent. Check your connection.')
+      }
+    },
+    addPending(payload) {
+      // Shown at once; replaced by the tutor's copy when the board update confirms it.
+      const object = markRaw(new Path(payload.path, {
+        fill: null, stroke: payload.color || this.mainInk, strokeWidth: STUDENT_STROKE_WIDTH,
+        strokeLineCap: 'round', strokeLineJoin: 'round', selectable: false, evented: false,
+      }))
+      this.canvas.add(object)
+      this.canvas.requestRenderAll()
+      const timer = setTimeout(() => {
+        if (!this.pending.has(payload.id)) return
+        this.removePending(payload.id)
+        this.showNotice('Your tutor did not receive a stroke. Drawing may be switched off.')
+      }, PENDING_STROKE_TIMEOUT_MS)
+      this.pending.set(payload.id, { object, timer })
+    },
+    removePending(id) {
+      const entry = this.pending.get(id)
+      if (!entry) return
+      clearTimeout(entry.timer)
+      this.pending.delete(id)
+      this.canvas.remove(entry.object)
+      this.canvas.requestRenderAll()
+    },
+    clearPending() {
+      [...this.pending.keys()].forEach(id => this.removePending(id))
+    },
+    showNotice(text) {
+      this.notice = text
+      clearTimeout(this.noticeTimer)
+      this.noticeTimer = setTimeout(() => { this.notice = '' }, 4000)
+    },
     async toggleFullscreen() {
       try {
         if (document.fullscreenElement) await document.exitFullscreen()
@@ -435,6 +587,7 @@ body { margin: 0; overflow: hidden; }
 .live { position: fixed; inset: 0; overflow: hidden; color: var(--text-primary); background: var(--surface-secondary); }
 .live__viewport { position: absolute; inset: 0; overflow: hidden; cursor: grab; touch-action: none; }
 .live__viewport--panning { cursor: grabbing; }
+.live__viewport--pen { cursor: crosshair; }
 .live__viewport .canvas-container { position: absolute !important; inset: 0; }
 .live__viewport canvas { display: block; }
 .live__tutor-frame { position: absolute; border: 2px dashed var(--selected-bg); border-radius: 4px; pointer-events: none; }
@@ -457,6 +610,16 @@ body { margin: 0; overflow: hidden; }
 .live__actions button:disabled { opacity: .55; cursor: not-allowed; }
 .live__actions .live__primary { border-color: var(--selected-bg); background: var(--selected-bg); color: var(--selected-text); font-weight: 650; }
 .live__follow input { margin: 0; }
+.live__ink { position: absolute; inset: 0; pointer-events: none; }
+.live__pen { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid var(--border-color);
+  border-radius: 8px; background: var(--surface-secondary); box-shadow: var(--panel-shadow); }
+.live__actions .live__pen-toggle { min-height: 32px; box-shadow: none; }
+.live__actions .live__pen-toggle[aria-pressed="true"] { border-color: var(--selected-bg); background: var(--selected-bg); color: var(--selected-text); font-weight: 650; }
+.live__swatches { display: inline-flex; gap: 4px; }
+.live__actions .live__swatch { width: 24px; min-height: 24px; height: 24px; padding: 0; border-radius: 50%; border: 1px solid var(--border-color); box-shadow: none; }
+.live__actions .live__swatch[aria-checked="true"] { outline: 2px solid var(--text-primary); outline-offset: 2px; }
+.live__notice { position: absolute; left: 50%; bottom: 80px; transform: translateX(-50%); padding: 8px 12px; border-radius: 8px;
+  border: 1px solid var(--border-color); background: var(--surface-secondary); color: var(--text-secondary); font-size: 14px; pointer-events: none; }
 .live__sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
 .live .zoom-panel { width: max-content; }
 @media (max-width: 640px) {

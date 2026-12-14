@@ -5,7 +5,9 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 */
 
 import { LIVE_FRAME_TYPES, buildLiveViewerUrl, encryptLiveFrame, generateLiveKey } from './liveCrypto.js'
+import { decryptLiveFrame } from './liveCrypto.js'
 import { diffBoardDocuments, indexBoardDocument } from './liveDiff.js'
+import { studentStrokeToSpec } from './liveStroke.js'
 
 export const LIVE_SESSION_STORAGE_KEY = 'mathboard.liveSession'
 export const LIVE_CLOSE_CODES = Object.freeze({ ENDED: 4001, REPLACED: 4002, REJECTED: 4003 })
@@ -39,6 +41,7 @@ export class LiveTutorSession {
   constructor({
     getDocument,
     getViewRect = () => null,
+    onStudentStroke = async () => {},
     onState = () => {},
     origin = globalThis.location?.origin,
     pathname = '/',
@@ -49,9 +52,11 @@ export class LiveTutorSession {
     clearTimer = id => clearTimeout(id),
     now = () => Date.now(),
   }) {
-    Object.assign(this, { getDocument, getViewRect, onState, origin, pathname, fetchImpl, WebSocketImpl,
+    Object.assign(this, { getDocument, getViewRect, onStudentStroke, onState, origin, pathname, fetchImpl, WebSocketImpl,
       storage, setTimer, clearTimer, now })
-    this.state = { status: 'idle', viewers: 0, url: '', error: '' }
+    this.state = { status: 'idle', viewers: 0, url: '', error: '', allowDrawing: false }
+    this.acks = []
+    this.strokeQueue = Promise.resolve()
     this.session = null
     this.seq = 0
     this.viewSeq = 0
@@ -153,13 +158,17 @@ export class LiveTutorSession {
     this.ws = ws
     ws.onopen = () => ws.send(JSON.stringify({ type: 'auth', token: this.session.token }))
     ws.onmessage = event => {
-      if (typeof event.data !== 'string') return
+      if (typeof event.data !== 'string') {
+        this._receiveStroke(new Uint8Array(event.data))
+        return
+      }
       let message
       try { message = JSON.parse(event.data) } catch { return }
       if (message.type === 'ready') {
         this.reconnectDelay = 1000
         if (Number.isInteger(message.snapshotSeq)) this.seq = Math.max(this.seq, message.snapshotSeq)
         this._setState({ status: 'live', viewers: message.viewers || 0, error: '' })
+        ws.send(JSON.stringify({ type: 'allow-draw', allowed: this.state.allowDrawing }))
         // A fresh snapshot after every (re)connection covers anything missed offline.
         this.documentChanged({ reset: true })
         this.lastView = null
@@ -223,12 +232,15 @@ export class LiveTutorSession {
       const { index, patch } = diffBoardDocuments(this.index, document)
       if (!index) return this._snapshot({ reset: true, document })
       if (!patch) return
+      // Tell students which of their strokes are now on the board.
+      if (this.acks.length) patch.acks = this.acks.slice(0, 200)
       const frame = await encryptLiveFrame(patch, this.session.key, { type: LIVE_FRAME_TYPES.PATCH, seq: this.seq + 1 })
       if (frame.byteLength > MAX_PATCH_FRAME_BYTES || !this._open()) {
         return this._snapshot({ reset: true, document })
       }
       this.seq += 1
       this.ws.send(frame)
+      this.acks = []
       this.index = index
       this.patchesSinceSnapshot += 1
       if (this.patchesSinceSnapshot >= COMPACT_AFTER_PATCHES) await this._snapshot({ reset: false, document })
@@ -275,6 +287,37 @@ export class LiveTutorSession {
     if (this.state.error) this._setState({ error: '' })
   }
 
+  /** Let students draw with the pen (or stop them). Takes effect at once. */
+  setAllowDrawing(allowed) {
+    this._setState({ allowDrawing: Boolean(allowed) })
+    if (this.ws?.readyState === 1 && this.state.status === 'live') {
+      this.ws.send(JSON.stringify({ type: 'allow-draw', allowed: Boolean(allowed) }))
+    }
+  }
+
+  _receiveStroke(frame) {
+    if (!this.state.allowDrawing || !this.session) return
+    const key = this.session.key
+    this.strokeQueue = this.strokeQueue.then(async () => {
+      let decoded
+      try { decoded = await decryptLiveFrame(frame, key) } catch { return }
+      if (decoded.type !== LIVE_FRAME_TYPES.STROKE || !this.state.allowDrawing) return
+      const stroke = studentStrokeToSpec(decoded.value)
+      if (!stroke) return
+      // The tutor may be mid-gesture; retry briefly before giving up.
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        try {
+          await this.onStudentStroke(stroke.spec)
+          this.acks.push(stroke.id)
+          return
+        } catch (error) {
+          if (error?.code !== 'board_busy') return
+          await new Promise(resolve => this.setTimer(resolve, 250))
+        }
+      }
+    }).catch(() => {})
+  }
+
   /** Call whenever the tutor's viewport may have moved (pan, zoom, resize). */
   viewChanged() {
     if (!this._open()) return
@@ -314,7 +357,7 @@ export class LiveTutorSession {
     const session = this.session
     this.stopped = true
     this._teardown()
-    this._setState({ status: 'idle', viewers: 0, url: '', error: '' })
+    this._setState({ status: 'idle', viewers: 0, url: '', error: '', allowDrawing: false })
     if (!session) return
     await this.fetchImpl(`${this.origin}${API_PATH}/${session.id}`, {
       method: 'DELETE', headers: { Authorization: `Bearer ${session.token}` },

@@ -30,7 +30,7 @@ export async function installFakeLiveRelay(context) {
       counter += 1
       const id = String(counter).padStart(22, 'L')
       const token = String(counter).padStart(43, 'T')
-      rooms.set(id, { token, snapshot: null, patches: [], tutor: null, viewers: new Set(), view: null })
+      rooms.set(id, { token, snapshot: null, patches: [], tutor: null, viewers: new Set(), view: null, draw: false })
       return json(route, 201, { id, token })
     }
     const room = rooms.get(parts[2])
@@ -73,11 +73,19 @@ export async function installFakeLiveRelay(context) {
           if (parsed?.type !== 'auth' || parsed.token !== room.token) return ws.close({ code: 4003, reason: 'unauthorized' })
           authed = true
           room.tutor = ws
+          room.draw = false
           ws.send(JSON.stringify({ type: 'ready', snapshotSeq: room.snapshot?.seq ?? null, viewers: room.viewers.size }))
           broadcast(room, JSON.stringify({ type: 'tutor', connected: true }))
           return
         }
-        if (typeof message === 'string') return
+        if (typeof message === 'string') {
+          const control = JSON.parse(message)
+          if (control.type === 'allow-draw') {
+            room.draw = control.allowed === true
+            broadcast(room, JSON.stringify({ type: 'draw', allowed: room.draw }))
+          }
+          return
+        }
         const type = message[0]
         const seq = message.readUInt32BE(1)
         relay.frames.push({ type, seq, bytes: message.byteLength })
@@ -93,13 +101,16 @@ export async function installFakeLiveRelay(context) {
     }
     room.viewers.add(ws)
     ws.onMessage(message => {
-      if (message !== 'ping') ws.close({ code: 4003, reason: 'read_only' })
+      if (message === 'ping') return
+      if (typeof message === 'string' || message[0] !== 4) return ws.close({ code: 4003, reason: 'read_only' })
+      relay.frames.push({ type: 4, seq: message.readUInt32BE(1), bytes: message.byteLength })
+      if (room.draw && room.tutor) room.tutor.send(message)
     })
     ws.onClose(() => {
       room.viewers.delete(ws)
       announce(room)
     })
-    ws.send(JSON.stringify({ type: 'hello', snapshotSeq: room.snapshot?.seq ?? null, tutor: Boolean(room.tutor) }))
+    ws.send(JSON.stringify({ type: 'hello', snapshotSeq: room.snapshot?.seq ?? null, tutor: Boolean(room.tutor), draw: room.draw }))
     room.patches.forEach(patch => ws.send(patch.bytes))
     if (room.view) ws.send(room.view)
     announce(room)

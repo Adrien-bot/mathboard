@@ -4,7 +4,7 @@ Copyright (C) 2026 Giacomo Bartoloni
 SPDX-License-Identifier: AGPL-3.0-or-later
 */
 
-import { LIVE_FRAME_TYPES, decryptLiveFrame, readLiveFrameHeader } from './liveCrypto.js'
+import { LIVE_FRAME_TYPES, decryptLiveFrame, encryptLiveFrame, readLiveFrameHeader } from './liveCrypto.js'
 import { LIVE_CLOSE_CODES } from './LiveTutorSession.js'
 
 const API_PATH = '/api/live'
@@ -34,7 +34,8 @@ export class LiveViewerSession {
     this.buffer = []
     this.queue = Promise.resolve()
     this.ws = null
-    this.status = { connection: 'connecting', tutor: false, error: '' }
+    this.status = { connection: 'connecting', tutor: false, error: '', draw: false }
+    this.strokeSeq = 0
     this.reconnectDelay = 1000
     this.viewSeq = 0
     this.closed = false
@@ -78,7 +79,7 @@ export class LiveViewerSession {
       this.clearTimer(this.timers.ping)
       if (this.closed) return
       if (event.code === LIVE_CLOSE_CODES.ENDED) return this._ended()
-      this._setStatus({ connection: 'reconnecting' })
+      this._setStatus({ connection: 'reconnecting', draw: false })
       this.timers.reconnect = this.setTimer(() => this._probeThenConnect(), this.reconnectDelay)
       this.reconnectDelay = Math.min(this.reconnectDelay * 2, 15000)
     }
@@ -102,10 +103,12 @@ export class LiveViewerSession {
       let message
       try { message = JSON.parse(data) } catch { return }
       if (message.type === 'hello') {
-        this._setStatus({ tutor: Boolean(message.tutor) })
+        this._setStatus({ tutor: Boolean(message.tutor), draw: Boolean(message.draw) })
         this._enqueue(() => this._loadSnapshot())
       } else if (message.type === 'tutor') {
-        this._setStatus({ tutor: Boolean(message.connected) })
+        this._setStatus({ tutor: Boolean(message.connected), ...(message.connected ? {} : { draw: false }) })
+      } else if (message.type === 'draw') {
+        this._setStatus({ draw: Boolean(message.allowed) })
       } else if (message.type === 'snapshot') {
         if (!this.syncing && (this.applied === null || message.seq > this.applied)) this._resync()
       }
@@ -194,6 +197,17 @@ export class LiveViewerSession {
     this.syncing = false
     this._setStatus({ connection: 'live', error: '' })
     for (const entry of buffered) await this._applyPatchFrame(entry.seq, entry.frame)
+  }
+
+  /** Send one finished pen stroke to the tutor. Returns false if it could not be sent. */
+  async sendStroke(stroke) {
+    const ws = this.ws
+    if (!ws || ws.readyState !== 1 || !this.status.draw) return false
+    this.strokeSeq += 1
+    const frame = await encryptLiveFrame(stroke, this.link.key, { type: LIVE_FRAME_TYPES.STROKE, seq: this.strokeSeq })
+    if (this.ws !== ws || ws.readyState !== 1) return false
+    ws.send(frame)
+    return true
   }
 
   close() {

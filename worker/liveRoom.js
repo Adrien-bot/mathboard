@@ -12,12 +12,15 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 export const LIVE_ID_PATTERN = /^[A-Za-z0-9_-]{22}$/
 export const LIVE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/
 export const LIVE_FRAME_HEADER_BYTES = 5
-export const LIVE_FRAME_TYPES = Object.freeze({ PATCH: 1, VIEW: 2, SNAPSHOT: 3 })
+export const LIVE_FRAME_TYPES = Object.freeze({ PATCH: 1, VIEW: 2, SNAPSHOT: 3, STROKE: 4 })
 export const LIVE_MAX_FRAME_BYTES = 1024 * 1024
 export const LIVE_MAX_SNAPSHOT_BYTES = 3 * 1024 * 1024
 export const LIVE_MAX_PENDING_PATCHES = 400
 export const LIVE_MAX_VIEW_BYTES = 1024
 export const LIVE_MAX_VIEWERS = 60
+// Student pen strokes: only while the tutor allows drawing, size- and rate-limited per student.
+export const LIVE_MAX_STROKE_BYTES = 64 * 1024
+export const LIVE_STROKE_RATE = Object.freeze({ count: 20, windowMs: 10 * 1000 })
 export const LIVE_IDLE_TTL_MS = 12 * 60 * 60 * 1000
 export const LIVE_CLOSE_CODES = Object.freeze({ ENDED: 4001, REPLACED: 4002, REJECTED: 4003 })
 
@@ -146,7 +149,9 @@ export class LiveRoom {
     this.ctx.acceptWebSocket(server)
     server.serializeAttachment({ role })
     if (role === 'viewer') {
-      this._send(server, JSON.stringify({ type: 'hello', snapshotSeq: meta.snapshotSeq, tutor: Boolean(this._tutor()) }))
+      const tutor = this._tutor()
+      this._send(server, JSON.stringify({ type: 'hello', snapshotSeq: meta.snapshotSeq, tutor: Boolean(tutor),
+        draw: Boolean(tutor?.deserializeAttachment()?.draw) }))
       const pending = await this.ctx.storage.list({ prefix: 'p:' })
       for (const bytes of pending.values()) this._send(server, bytes)
       const view = this._tutor()?.deserializeAttachment()?.view
@@ -169,7 +174,7 @@ export class LiveRoom {
         return
       }
       for (const other of this._sockets('tutor')) other.close(LIVE_CLOSE_CODES.REPLACED, 'replaced')
-      ws.serializeAttachment({ role: 'tutor' })
+      ws.serializeAttachment({ role: 'tutor', draw: false })
       const meta = await this._meta()
       this._send(ws, JSON.stringify({ type: 'ready', snapshotSeq: meta?.snapshotSeq ?? null,
         viewers: this._sockets('viewer').length }))
@@ -177,11 +182,20 @@ export class LiveRoom {
       return
     }
     if (attachment.role !== 'tutor') {
-      // Viewers are read-only. Anything they send other than a ping is a protocol error.
-      if (message !== 'ping') ws.close(LIVE_CLOSE_CODES.REJECTED, 'read_only')
+      if (message === 'ping') return
+      this._studentStroke(ws, attachment, message)
       return
     }
-    if (typeof message === 'string') return
+    if (typeof message === 'string') {
+      let control
+      try { control = JSON.parse(message) } catch { return }
+      if (control?.type === 'allow-draw') {
+        const draw = control.allowed === true
+        ws.serializeAttachment({ ...attachment, draw })
+        this._broadcastViewers(JSON.stringify({ type: 'draw', allowed: draw }))
+      }
+      return
+    }
     const bytes = asBytes(message)
     const header = readFrameHeader(bytes)
     if (!header || bytes.byteLength > LIVE_MAX_FRAME_BYTES) {
@@ -191,7 +205,7 @@ export class LiveRoom {
     if (header.type === LIVE_FRAME_TYPES.VIEW) {
       if (bytes.byteLength > LIVE_MAX_VIEW_BYTES) return
       // Kept on the socket, not in storage: views change often and need no durability.
-      ws.serializeAttachment({ role: 'tutor', view: toBase64url(bytes) })
+      ws.serializeAttachment({ ...attachment, view: toBase64url(bytes) })
       this._broadcastViewers(bytes)
       return
     }
@@ -206,6 +220,26 @@ export class LiveRoom {
     }
     await this.ctx.storage.put(patchKey(header.seq), bytes)
     this._broadcastViewers(bytes)
+  }
+
+  /** Forward one student stroke to the tutor, or close a socket that breaks the protocol. */
+  _studentStroke(ws, attachment, message) {
+    const bytes = asBytes(message)
+    const header = readFrameHeader(bytes)
+    if (!header || header.type !== LIVE_FRAME_TYPES.STROKE || bytes.byteLength > LIVE_MAX_STROKE_BYTES) {
+      ws.close(LIVE_CLOSE_CODES.REJECTED, 'read_only')
+      return
+    }
+    const tutor = this._tutor()
+    // Drawing may have just been switched off: drop quietly instead of closing.
+    if (!tutor || !tutor.deserializeAttachment()?.draw) return
+    const now = Date.now()
+    const windowStart = attachment.windowStart && now - attachment.windowStart < LIVE_STROKE_RATE.windowMs
+      ? attachment.windowStart : now
+    const count = windowStart === attachment.windowStart ? (attachment.count || 0) + 1 : 1
+    ws.serializeAttachment({ ...attachment, windowStart, count })
+    if (count > LIVE_STROKE_RATE.count) return
+    this._send(tutor, bytes)
   }
 
   async webSocketClose(ws) {

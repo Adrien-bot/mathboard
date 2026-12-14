@@ -205,3 +205,73 @@ test('tutor session publishes a snapshot on connect, then small patches', async 
   assert.equal(store.has(LIVE_SESSION_STORAGE_KEY), false)
   assert.equal(tutor.state.status, 'idle')
 })
+
+import { buildStudentStroke, pointsToPath, studentStrokeToSpec } from '../src/live/liveStroke.js'
+
+test('student strokes become smoothed paths and only pen strokes in palette colours pass', () => {
+  const stroke = buildStudentStroke({ id: 'abcdefgh1234', points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 20, y: 5 }], color: '#d32f2f' })
+  assert.deepEqual(stroke.path, [['M', 0, 0], ['Q', 10, 0, 15, 2.5], ['L', 20, 5]])
+  const { spec, id } = studentStrokeToSpec(stroke)
+  assert.equal(id, 'abcdefgh1234')
+  assert.equal(spec.type, 'path')
+  assert.equal(spec.stroke, '#d32f2f')
+  assert.equal(spec.mathboardInkMode, 'fixed')
+  assert.equal(studentStrokeToSpec({ ...stroke, color: null }).spec.mathboardInkMode, 'auto')
+  assert.equal(buildStudentStroke({ id: 'abcdefgh1234', points: [{ x: 0, y: 0 }], color: '#123456' }).color, null)
+  assert.equal(pointsToPath([]), null)
+
+  const reject = value => assert.equal(studentStrokeToSpec(value), null)
+  reject({ ...stroke, color: '#123456' })
+  reject({ ...stroke, type: 'formula' })
+  reject({ ...stroke, id: 'x' })
+  reject({ ...stroke, path: [['L', 0, 0], ['L', 1, 1]] })
+  reject({ ...stroke, path: [['M', 0, 0], ['C', 1, 1, 2, 2, 3, 3]] })
+  reject({ ...stroke, path: [['M', 0, 0], ['L', Infinity, 1]] })
+  reject({ ...stroke, path: [['M', 0, 0], ['L', 1e9, 1]] })
+  reject({ ...stroke, path: Array.from({ length: 2001 }, (_, i) => i ? ['L', i, i] : ['M', 0, 0]) })
+  reject(null)
+})
+
+test('tutor adds allowed student strokes and acknowledges them in the next patch', async () => {
+  let current = doc([node('a')])
+  const added = []
+  const tutor = new LiveTutorSession({
+    getDocument: async () => current,
+    onStudentStroke: async spec => { added.push(spec); current = doc([node('a'), node('s')]) },
+    origin: 'https://example.test',
+    WebSocketImpl: FakeSocket,
+    storage: null,
+    fetchImpl: async (url, init) => init.method === 'POST'
+      ? { ok: true, status: 201, json: async () => ({ id: 'R'.repeat(22), token: 'T'.repeat(43) }) }
+      : { ok: true, status: 200 },
+    setTimer: fn => { queueMicrotask(fn); return 1 },
+    clearTimer: () => {},
+  })
+  await tutor.start()
+  const socket = FakeSocket.last
+  socket.onopen()
+  socket.receive(JSON.stringify({ type: 'ready', snapshotSeq: null, viewers: 1 }))
+  await settle(tutor)
+  assert.deepEqual(JSON.parse(socket.sent[1]), { type: 'allow-draw', allowed: false })
+  const key = new URL(tutor.state.url).hash.split(',')[1]
+  const stroke = buildStudentStroke({ id: 'stroke123456', points: [{ x: 0, y: 0 }, { x: 5, y: 5 }], color: null })
+  const frame = await encryptLiveFrame(stroke, key, { type: LIVE_FRAME_TYPES.STROKE, seq: 1 })
+
+  // Ignored while drawing is off.
+  socket.receive(bytes(frame))
+  await tutor.strokeQueue
+  assert.equal(added.length, 0)
+
+  tutor.setAllowDrawing(true)
+  assert.deepEqual(JSON.parse(socket.sent.at(-1)), { type: 'allow-draw', allowed: true })
+  socket.receive(bytes(frame))
+  await tutor.strokeQueue
+  assert.equal(added.length, 1)
+  tutor.documentChanged()
+  await settle(tutor)
+  const patch = await decryptLiveFrame(socket.sent.at(-1), key)
+  assert.deepEqual(patch.value.acks, ['stroke123456'])
+  assert.deepEqual(patch.value.upserts, [node('s')])
+  await tutor.stop()
+  assert.equal(tutor.state.allowDrawing, false)
+})

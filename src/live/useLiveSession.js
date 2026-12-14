@@ -36,6 +36,7 @@ export function useLiveSession({ drawBoardRef, desktopRuntime }) {
     session = new LiveTutorSession({
       getDocument: async () => drawBoardRef.value.captureBoardDocument(),
       getViewRect: () => visibleSceneRect(drawBoardRef.value?.canvas),
+      onStudentStroke: spec => drawBoardRef.value.addLiveStudentStroke(spec),
       onState: state => {
         liveState.value = state
         if (state.status === 'ended' || state.status === 'replaced' || state.status === 'idle') detach()
@@ -72,6 +73,7 @@ export function useLiveSession({ drawBoardRef, desktopRuntime }) {
   }
 
   const notifyLiveDocumentChanged = () => session?.documentChanged()
+  const setLiveAllowDrawing = allowed => session?.setAllowDrawing(allowed)
 
   const onPageHide = () => session?.detach()
   if (typeof window !== 'undefined') window.addEventListener('pagehide', onPageHide)
@@ -81,5 +83,5 @@ export function useLiveSession({ drawBoardRef, desktopRuntime }) {
     detach()
   })
 
-  return { liveState, liveAvailable, startLive, stopLive, resumeLive, notifyLiveDocumentChanged }
+  return { liveState, liveAvailable, startLive, stopLive, resumeLive, notifyLiveDocumentChanged, setLiveAllowDrawing }
 }
