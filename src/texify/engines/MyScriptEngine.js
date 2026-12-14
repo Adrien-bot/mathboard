@@ -26,6 +26,8 @@ import { TEXIFY_ENGINE_IDS, TEXIFY_ENGINE_LABELS } from '../texifySettings.js'
  */
 
 export const MYSCRIPT_BATCH_URL = 'https://cloud.myscript.com/api/v4.0/iink/batch'
+/** This site's relay (worker/myscriptRelay.js), which signs with keys kept in Worker secrets. */
+export const MYSCRIPT_RELAY_URL = '/api/myscript/batch'
 const SAMPLE_INTERVAL_MS = 8
 const STROKE_GAP_MS = 120
 
@@ -82,13 +84,14 @@ export class MyScriptEngine {
 
   get available() {
     const keys = this._getKeys?.()
-    return Boolean(keys?.applicationKey && keys?.hmacKey)
+    return Boolean(keys?.relayPassphrase || (keys?.applicationKey && keys?.hmacKey))
   }
 
   async recognize({ strokes, bounds }, { signal } = {}) {
     const keys = this._getKeys?.()
-    if (!keys?.applicationKey || !keys?.hmacKey) throw new Error('Add your MyScript keys first.')
     const body = JSON.stringify(buildMyScriptRequest(strokes, bounds))
+    if (keys?.relayPassphrase) return this._recognizeThroughRelay(body, keys.relayPassphrase, signal)
+    if (!keys?.applicationKey || !keys?.hmacKey) throw new Error('Add your MyScript keys first.')
     const hmac = await signMyScriptBody(body, keys.applicationKey, keys.hmacKey, this._subtle)
     const response = await this._fetch(MYSCRIPT_BATCH_URL, {
       method: 'POST',
@@ -105,6 +108,30 @@ export class MyScriptEngine {
     if (!response.ok) {
       const detail = await response.text().catch(() => '')
       if (response.status === 401 || response.status === 403) throw new Error('MyScript rejected the keys.')
+      if (response.status === 429 || /quota/i.test(detail)) throw new Error('MyScript monthly quota reached.')
+      throw new Error(`MyScript request failed (${response.status}).`)
+    }
+    return response.text()
+  }
+
+  async _recognizeThroughRelay(body, passphrase, signal) {
+    const response = await this._fetch(MYSCRIPT_RELAY_URL, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json,application/x-latex',
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${passphrase}`,
+      },
+      body,
+      credentials: 'omit',
+      signal,
+    })
+    if (!response.ok) {
+      const { error } = await response.clone().json().catch(() => ({}))
+      if (error === 'wrong_passphrase') throw new Error('The site passphrase was not accepted.')
+      if (error === 'not_configured') throw new Error('This site has no MyScript keys set up.')
+      if (error === 'keys_rejected') throw new Error('MyScript rejected the keys stored on this site.')
+      const detail = await response.text().catch(() => '')
       if (response.status === 429 || /quota/i.test(detail)) throw new Error('MyScript monthly quota reached.')
       throw new Error(`MyScript request failed (${response.status}).`)
     }

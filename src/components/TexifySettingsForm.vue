@@ -25,6 +25,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <label><input v-model="draft.engine" type="radio" :value="ENGINES.MYSCRIPT"> MyScript Cloud (your free key; strokes are sent to MyScript)</label>
     </fieldset>
     <template v-if="draft.engine === ENGINES.MYSCRIPT">
+      <fieldset>
+        <legend class="texify-visually-hidden">Where the MyScript keys are</legend>
+        <label><input v-model="draft.myscriptKeySource" type="radio" :value="KEY_SOURCES.BROWSER"> Keys in this browser</label>
+        <label><input v-model="draft.myscriptKeySource" type="radio" :value="KEY_SOURCES.SITE"> Keys stored on this site (passphrase)</label>
+      </fieldset>
+    </template>
+    <template v-if="draft.engine === ENGINES.MYSCRIPT && draft.myscriptKeySource === KEY_SOURCES.SITE">
+      <label class="texify-settings-key">Site passphrase
+        <input v-model="draft.myscriptRelayPassphrase" type="password" autocomplete="off" spellcheck="false">
+      </label>
+      <small>The site owner's MyScript keys stay on the server; the passphrase unlocks them for this browser.</small>
+    </template>
+    <template v-else-if="draft.engine === ENGINES.MYSCRIPT">
       <label class="texify-settings-key">Application key
         <input v-model="draft.myscriptApplicationKey" type="password" autocomplete="off" spellcheck="false">
       </label>
@@ -54,7 +67,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script>
 import { downloadTextFile } from '../platform/downloadFile.js'
-import { TEXIFY_ENGINE_IDS, TEXIFY_ENGINE_LABELS, TEXO_DEVICES } from '../texify/texifySettings.js'
+import { MYSCRIPT_KEY_SOURCES, TEXIFY_ENGINE_IDS, TEXIFY_ENGINE_LABELS, TEXO_DEVICES } from '../texify/texifySettings.js'
 
 const DEVICE_LABELS = Object.freeze({
   [TEXO_DEVICES.AUTO]: 'Runs on the processor or graphics card, whichever is faster here.',
@@ -71,7 +84,7 @@ export default {
   },
   emits: ['recheck-device'],
   setup() {
-    return { ENGINES: TEXIFY_ENGINE_IDS }
+    return { ENGINES: TEXIFY_ENGINE_IDS, KEY_SOURCES: MYSCRIPT_KEY_SOURCES }
   },
   data() {
     return {

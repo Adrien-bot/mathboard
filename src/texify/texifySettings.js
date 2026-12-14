@@ -32,6 +32,9 @@ export const TEXIFY_ENGINE_LABELS = Object.freeze({
   [TEXIFY_ENGINE_IDS.MYSCRIPT]: 'MyScript Cloud',
 })
 
+/** Where the MyScript keys are: in this browser, or in this site's Worker secrets (fork relay). */
+export const MYSCRIPT_KEY_SOURCES = Object.freeze({ BROWSER: 'browser', SITE: 'site' })
+
 export function createTexifySettings(storage = globalThis.localStorage) {
   const read = () => {
     try { return JSON.parse(storage?.getItem(STORAGE_KEY) || '{}') || {} } catch { return {} }
@@ -46,6 +49,8 @@ export function createTexifySettings(storage = globalThis.localStorage) {
         engine: value.engine === TEXIFY_ENGINE_IDS.MYSCRIPT ? TEXIFY_ENGINE_IDS.MYSCRIPT : TEXIFY_ENGINE_IDS.TEXO,
         myscriptApplicationKey: typeof value.myscriptApplicationKey === 'string' ? value.myscriptApplicationKey : '',
         myscriptHmacKey: typeof value.myscriptHmacKey === 'string' ? value.myscriptHmacKey : '',
+        myscriptKeySource: value.myscriptKeySource === MYSCRIPT_KEY_SOURCES.SITE ? MYSCRIPT_KEY_SOURCES.SITE : MYSCRIPT_KEY_SOURCES.BROWSER,
+        myscriptRelayPassphrase: typeof value.myscriptRelayPassphrase === 'string' ? value.myscriptRelayPassphrase : '',
         // Off unless this browser opted in; corrections never leave it unless exported.
         saveCorrections: value.saveCorrections === true,
         texoDevice: Object.values(TEXO_DEVICES).includes(value.texoDevice) ? value.texoDevice : TEXO_DEVICES.AUTO,
@@ -57,6 +62,9 @@ export function createTexifySettings(storage = globalThis.localStorage) {
     },
     myscriptKeys() {
       const value = this.get()
+      if (value.myscriptKeySource === MYSCRIPT_KEY_SOURCES.SITE) {
+        return { relayPassphrase: value.myscriptRelayPassphrase.trim() }
+      }
       return { applicationKey: value.myscriptApplicationKey.trim(), hmacKey: value.myscriptHmacKey.trim() }
     },
   }
