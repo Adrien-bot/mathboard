@@ -76,21 +76,31 @@ export function createPatchingCache({
   async function downloadOnce(url) {
     const response = await fetchFile(url)
     if (!response.ok) return { status: response.status }
-    const total = Number(response.headers.get('content-length')) || 0
-    if (!response.body || !total) return { bytes: new Uint8Array(await response.arrayBuffer()) }
-    const bytes = new Uint8Array(total)
+    const announced = Number(response.headers.get('content-length')) || 0
+    if (!response.body || !announced) return { bytes: new Uint8Array(await response.arrayBuffer()) }
+    // fetch() hands back decoded bytes, while Content-Length counts the bytes on the
+    // wire: with gzip/br (declared, or hidden from a cross-origin page) the body is
+    // longer. The header then only sizes the first buffer and the progress bar.
+    const encoding = (response.headers.get('content-encoding') || 'identity').trim().toLowerCase()
+    let compressed = encoding !== 'identity'
+    let bytes = new Uint8Array(announced)
     const reader = response.body.getReader()
     let loaded = 0
     for (;;) {
       const { done, value } = await reader.read()
       if (done) break
-      if (loaded + value.length > total) throw new Error('more data than announced')
+      if (loaded + value.length > bytes.length) {
+        compressed = true
+        const grown = new Uint8Array(Math.max(bytes.length * 2, loaded + value.length))
+        grown.set(bytes.subarray(0, loaded))
+        bytes = grown
+      }
       bytes.set(value, loaded)
       loaded += value.length
-      onProgress({ file: modelFilePath(url), loaded, total })
+      onProgress({ file: modelFilePath(url), loaded, total: Math.max(announced, loaded) })
     }
-    if (loaded !== total) throw new Error('download ended early')
-    return { bytes }
+    if (!compressed && loaded !== announced) throw new Error('download ended early')
+    return { bytes: loaded === bytes.length ? bytes : bytes.slice(0, loaded) }
   }
 
   /** Network failures and cut-off transfers are retried; HTTP errors are answered at once. */

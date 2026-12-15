@@ -119,3 +119,24 @@ test('local-path lookups are not downloaded, so a page fallback is never read as
   assert.equal(await cache.match('/models/m/onnx/encoder_model.onnx'), undefined)
   assert.equal(store.entries.size, 0)
 })
+
+test('compressed responses whose decoded body is longer than Content-Length download in one go', async () => {
+  const body = encode('{"tokenizer": "' + 'x'.repeat(5000) + '"}')
+  const progress = []
+  for (const headers of [
+    { 'content-length': '900', 'content-encoding': 'gzip' },
+    // A cross-origin response may hide Content-Encoding from the page.
+    { 'content-length': '900' },
+  ]) {
+    let calls = 0
+    const cache = createPatchingCache({
+      openCache: async () => memoryCache(), wait: async () => {},
+      onProgress: (event) => progress.push(event),
+      fetchFile: async () => { calls += 1; return new Response(body, { headers }) },
+    })
+    const bytes = new Uint8Array(await (await cache.match('https://example.test/repo/resolve/main/tokenizer.json')).arrayBuffer())
+    assert.equal(calls, 1, 'not retried')
+    assert.deepEqual([...bytes], [...body])
+  }
+  assert.ok(progress.every(({ loaded, total }) => loaded <= total))
+})
