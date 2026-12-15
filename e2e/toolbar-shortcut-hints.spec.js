@@ -22,7 +22,7 @@ import { gotoBoard } from './fixtures.js'
 import { clickOnCanvas, getBoardState } from './helpers/canvas.js'
 
 const tools = [
-  ['Select', 'V'], ['Pan', 'H'], ['Pen', 'P'],
+  ['Select', 'V'], ['Pan', 'H'], ['Pen', 'P'], ['Eraser', 'E'],
   ['Text', 'T'], ['Texify', 'X'], ['Formula', 'F'], ['Graph', 'G'], ['Matrix', 'M'], ['Shapes', 'S'],
 ]
 
@@ -155,7 +155,7 @@ for (const viewport of [
     const compact = await rail.evaluate((node) => node.classList.contains('tools-compact'))
     for (const [name] of tools) {
       const button = page.getByRole('button', { name, exact: true })
-      const hidden = compact && !['Select', 'Pan', 'Pen'].includes(name)
+      const hidden = compact && !['Select', 'Pan', 'Pen', 'Eraser'].includes(name)
       if (hidden) await expect(button).toBeHidden()
       else {
         await expect(button).toBeInViewport()

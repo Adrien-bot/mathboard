@@ -207,7 +207,14 @@ export class SelectionMutations {
     const canvas = this._getCanvas();
     const active = canvas?.getActiveObject();
     if (!active || active.isEditing) return [];
-    const objects = canvas.getActiveObjects().slice();
+    return this.removeObjects(canvas.getActiveObjects().slice());
+  }
+
+  /** Removes top-level board objects as one undoable delete (Delete key, eraser). */
+  removeObjects(objects) {
+    if (!this._canMutate()) return [];
+    const canvas = this._getCanvas();
+    if (!canvas) return [];
     const entries = objects.map((object) => ({
       object, index: canvas.getObjects().indexOf(object),
     })).filter(({ index }) => index >= 0).sort((a, b) => a.index - b.index);
