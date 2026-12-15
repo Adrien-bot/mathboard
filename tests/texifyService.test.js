@@ -127,3 +127,22 @@ test('download progress sums all model files and waits for their sizes', async (
   assert.equal(downloadFraction({ a: { loaded: 10, total: 40 }, b: { loaded: 30, total: 60 } }), 0.4)
   assert.equal(downloadFraction({ a: { loaded: 50, total: 40 } }), 1)
 })
+
+test('a model that fails to load is not retried for every attempt; MyScript is tried next', async () => {
+  const texo = fakeEngine('texo', ['x'], { ready: false })
+  texo.preload = function () { this.preloads += 1; return Promise.reject(new Error('download stalled')) }
+  const myscript = fakeEngine('myscript', ['y'])
+  const service = new TexifyService({ engines: [texo, myscript], settings: createTexifySettings(memoryStorage()) })
+  const session = service.createSession({})
+  assert.deepEqual(await session.next(), { latex: 'y', engineId: 'myscript', attempt: 0 })
+  assert.equal(texo.preloads, 1)
+  assert.equal(texo.calls.length, 0)
+})
+
+test('a model that fails to load reports its error once when there is no fallback', async () => {
+  const texo = fakeEngine('texo', ['x'], { ready: false })
+  texo.preload = function () { this.preloads += 1; return Promise.reject(new Error('download stalled')) }
+  const service = new TexifyService({ engines: [texo], settings: createTexifySettings(memoryStorage()) })
+  await assert.rejects(service.createSession({}).next(), /download stalled/)
+  assert.equal(texo.preloads, 1)
+})

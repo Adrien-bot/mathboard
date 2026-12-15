@@ -96,6 +96,9 @@ export class TexifyService {
   createSession(input) {
     const steps = this.plan()
     const seen = new Set()
+    // An engine whose model could not load is skipped for the rest of the session,
+    // so the next step falls back to the other engine instead of waiting again.
+    const unavailable = new Set()
     let cursor = 0
     return {
       input,
@@ -109,10 +112,16 @@ export class TexifyService {
         while (cursor < steps.length) {
           const { engine, attempt } = steps[cursor]
           cursor += 1
+          if (unavailable.has(engine)) continue
           try {
             if (!engine.ready && typeof engine.preload === 'function') {
               onLoading?.(engine)
-              await withDeadline(engine.preload(), TEXIFY_PRELOAD_DEADLINE_MS, signal, 'Loading the recognizer took too long.')
+              try {
+                await withDeadline(engine.preload(), TEXIFY_PRELOAD_DEADLINE_MS, signal, 'Loading the recognizer took too long.')
+              } catch (error) {
+                if (!isTexifyCancellation(error)) unavailable.add(engine)
+                throw error
+              }
             }
             // Each attempt gets its own signal: a timeout stops that attempt's work in the engine too.
             const attemptController = new AbortController()
