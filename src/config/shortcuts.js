@@ -45,11 +45,13 @@ export function getToolShortcutHint(toolId) {
   return entry ? entry[0].toUpperCase() : null
 }
 
-/** Plain keys that select a shape and activate the shapes tool. Line uses id `arrow`. */
+/** Plain keys that select a shape and activate the shapes tool. Line uses id `arrow`,
+ * the arrow uses `vector-arrow`. */
 export const SHAPE_SHORTCUTS = {
   r: 'rectangle',
   c: 'circle',
   l: 'arrow',
+  a: 'vector-arrow',
 }
 
 const EDITABLE_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT'])
@@ -201,6 +203,7 @@ export const SHORTCUT_HELP = [
       { id: 'rectangle', label: 'Rectangle', keys: 'R' },
       { id: 'circle', label: 'Circle', keys: 'C' },
       { id: 'line', label: 'Line', keys: 'L' },
+      { id: 'arrow', label: 'Arrow', keys: 'A' },
     ],
   },
   {
