@@ -1290,6 +1290,10 @@ export default {
       this._texifyRegion?.clear();
     },
     /** Returns the new Formula's board id, or null when nothing changed. */
+    /**
+     * Replace the selected strokes with the formula. Throws an Error whose message
+     * is shown in the review, which stays open (with its region) so the user can retry.
+     */
     async acceptTexify({ ids, latex, bounds }) {
       let result;
       try {
@@ -1299,11 +1303,14 @@ export default {
       } catch (error) {
         if (error.code === BOARD_CONTROLLER_ERROR_CODES.FORMULA_RENDER_FAILED) {
           trackEvent(ANALYTICS_EVENTS.FORMULA_RENDER_FAILED, { mode: ANALYTICS_FORMULA_MODES.CREATE });
+          throw new Error('This LaTeX could not be rendered. Edit it and try again.', { cause: error });
         }
-        return null;
-      } finally {
-        this.clearTexifyRegion();
+        if (error.code === BOARD_CONTROLLER_ERROR_CODES.OBJECT_NOT_FOUND) {
+          throw new Error('Some of the selected handwriting is gone. Cancel and select it again.', { cause: error });
+        }
+        throw new Error('The board changed while the formula was being placed. Try again.', { cause: error });
       }
+      this.clearTexifyRegion();
       return result?.id ?? null;
     },
     enableShapeDrawing() {

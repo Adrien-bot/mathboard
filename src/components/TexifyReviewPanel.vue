@@ -50,8 +50,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             @click="$emit('edit')"
             v-html="previewHtml"
           ></button>
-          <p v-if="review.message" class="texify-review-message" :class="{ 'texify-review-error': review.status === STATUS.ERROR }"
-            :role="review.status === STATUS.ERROR ? 'alert' : 'status'">{{ review.message }}</p>
+          <p v-if="review.message" class="texify-review-message" :class="{ 'texify-review-error': isError }"
+            :role="isError ? 'alert' : 'status'">{{ review.message }}</p>
         </template>
       </div>
       <div class="texify-review-actions">
@@ -108,6 +108,7 @@ export default {
   },
   computed: {
     isNotice() { return this.review?.status === TEXIFY_STATUS.EMPTY_REGION },
+    isError() { return this.review?.status === TEXIFY_STATUS.ERROR || Boolean(this.review?.failed) },
     busy() { return [TEXIFY_STATUS.LOADING, TEXIFY_STATUS.WORKING].includes(this.review?.status) },
     canAccept() { return this.review?.status === TEXIFY_STATUS.READY && Boolean(this.review.latex) },
     retryTitle() { return this.review?.attempt > 1 ? `Another suggestion (this is number ${this.review.attempt})` : 'Another suggestion' },
