@@ -26,7 +26,7 @@ test('every tool stays visible at full size on a 1280x720 screen', async ({ page
   await page.setViewportSize({ width: 1280, height: 720 })
   await gotoBoard(page)
   await expect(page.locator('.left-chrome')).toHaveClass(/tools-two-column/)
-  for (const name of ['Select', 'Pan', 'Pen', 'Text', 'Texify', 'Formula', 'Graph', 'Matrix', 'Shapes', 'Stamps']) {
+  for (const name of ['Select', 'Pan', 'Pen', 'Eraser', 'Text', 'Texify', 'Formula', 'Graph', 'Matrix', 'Shapes', 'Stamps']) {
     const button = page.getByRole('button', { name, exact: true })
     await expect(button).toBeInViewport()
     // Stamps opens a menu and keeps upstream's smaller plain button.

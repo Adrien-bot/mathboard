@@ -55,6 +55,7 @@ import { StaticCanvas } from 'fabric'
 import ZoomPanel from '../components/ZoomPanel.vue'
 import { MATHBOARD_SERVICES } from '../core/serviceKeys.js'
 import { materializeBoardObject, disposeMaterializedObject } from '../board/objects/materialize.js'
+import { configureStrokeRendering } from '../board/objects/strokeRendering.js'
 import { migrateBoardDocument } from '../board/persistence/migrateBoardDocument.js'
 import { validateBoardDocument, boardDocumentVersionForObjects, BOARD_DOCUMENT_FORMAT } from '../board/persistence/schema.js'
 import { createBoardGridPattern } from '../board/presentation/createBoardGridPattern.js'
@@ -204,6 +205,7 @@ export default {
       })
       this.applyTheme(object)
       object.set({ selectable: false, evented: false })
+      configureStrokeRendering(object, this.services.boardObjectPolicy)
       return markRaw(object)
     },
     async buildMany(nodes) {
