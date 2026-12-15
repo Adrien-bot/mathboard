@@ -13,6 +13,11 @@ export const LIVE_SESSION_STORAGE_KEY = 'mathboard.liveSession'
 export const LIVE_CLOSE_CODES = Object.freeze({ ENDED: 4001, REPLACED: 4002, REJECTED: 4003 })
 const API_PATH = '/api/live'
 const CHANGE_DEBOUNCE_MS = 120
+// Serialising and diffing the board runs on the main thread (~30 ms per 300 long
+// strokes measured in Node). The wait between flushes grows with that cost so a
+// large board never spends more than about a quarter of the time publishing.
+const MAX_CHANGE_DEBOUNCE_MS = 1000
+const DEBOUNCE_PER_FLUSH_COST = 3
 const UNSTABLE_RETRY_MS = 250
 const VIEW_INTERVAL_MS = 200
 const COMPACT_AFTER_PATCHES = 50
@@ -97,6 +102,7 @@ export class LiveTutorSession {
     this.reconnectDelay = 1000
     this.lastView = null
     this.lastViewAt = 0
+    this.changeDebounceMs = CHANGE_DEBOUNCE_MS
   }
 
   /** True when no connection should be (re)opened: before start, after stop, end, replace or detach. */
@@ -261,6 +267,11 @@ export class LiveTutorSession {
     this._connect()
   }
 
+  _adaptDebounce(costMs) {
+    const next = Math.round(costMs * DEBOUNCE_PER_FLUSH_COST)
+    this.changeDebounceMs = Math.min(MAX_CHANGE_DEBOUNCE_MS, Math.max(CHANGE_DEBOUNCE_MS, next))
+  }
+
   _advanceSeq(lastSeq) {
     if (Number.isInteger(lastSeq) && lastSeq > this.seq) this.seq = lastSeq
   }
@@ -274,9 +285,9 @@ export class LiveTutorSession {
     if (!this.session) return
     if (reset) this.pendingReset = true
     if (!this.timers.changeMax) {
-      this._schedule('changeMax', CHANGE_DEBOUNCE_MS * 4, () => this._flushChange())
+      this._schedule('changeMax', this.changeDebounceMs * 4, () => this._flushChange())
     }
-    this._schedule('change', CHANGE_DEBOUNCE_MS, () => this._flushChange())
+    this._schedule('change', this.changeDebounceMs, () => this._flushChange())
   }
 
   _flushChange() {
@@ -287,6 +298,7 @@ export class LiveTutorSession {
     this.pendingReset = false
     this._enqueue(async () => {
       let document
+      const startedAt = this.now()
       try {
         document = await this.getDocument()
       } catch {
@@ -297,6 +309,7 @@ export class LiveTutorSession {
       }
       if (reset || !this.index) return this._snapshot({ reset: true, document })
       const { index, patch } = diffBoardDocuments(this.index, document)
+      this._adaptDebounce(this.now() - startedAt)
       if (!index) return this._snapshot({ reset: true, document })
       if (!patch) return
       // Tell students which of their strokes are now on the board.

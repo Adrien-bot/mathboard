@@ -218,3 +218,27 @@ test('detach keeps the session for a reload but closes the socket', async () => 
   socket.drop(1006)
   assert.equal(tutor.state.status, LIVE_STATUS.DETACHED)
 })
+
+test('the wait between published changes grows with the cost of diffing the board', async () => {
+  const { tutor, setDocument } = makeTutor()
+  let clock = 0
+  tutor.now = () => clock
+  const slow = tutor.getDocument
+  tutor.getDocument = async () => { clock += 200; return slow() }
+  assert.equal(tutor.changeDebounceMs, 120)
+  tutor.resume(savedSession())
+  const socket = FakeSocket.last
+  socket.onopen()
+  socket.receive(JSON.stringify({ type: 'ready', snapshotSeq: 0, lastSeq: 0, viewers: 0 }))
+  await settle(tutor)
+  setDocument(doc([node('a'), node('b')]))
+  tutor.documentChanged()
+  await settle(tutor)
+  assert.equal(tutor.changeDebounceMs, 600)
+  tutor.getDocument = async () => { clock += 5000; return slow() }
+  setDocument(doc([node('a'), node('b'), node('c')]))
+  tutor.documentChanged()
+  await settle(tutor)
+  assert.equal(tutor.changeDebounceMs, 1000, 'capped')
+  await tutor.stop()
+})
