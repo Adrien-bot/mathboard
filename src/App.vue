@@ -76,7 +76,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @texify-empty="onTexifyEmpty"
         @text-editing-completed="onTextEditingCompleted"
         @shape-drawing-completed="onShapeDrawingCompleted"
-        @matrix-insert-completed="onShapeDrawingCompleted"
+        @matrix-insert-completed="onMatrixInsertCompleted"
         @zoom-changed="updateZoomLevel"
         @selection-color="onSelectionColor"
         @persistence-status="onPersistenceStatus"
@@ -847,7 +847,11 @@ export default {
     }
 
     const onShapeDrawingCompleted = () => {
-      // Like Text and Formula, Shapes is a one-shot creation tool.
+      // Fork build: Shapes stays active so several shapes can be drawn in a row.
+    }
+
+    const onMatrixInsertCompleted = () => {
+      // A new matrix opens its first cell, which the Select tool edits.
       selectedTool.value = 'select'
     }
 
@@ -981,6 +985,7 @@ export default {
       onFormulaAssistUsed,
       onTextEditingCompleted,
       onShapeDrawingCompleted,
+      onMatrixInsertCompleted,
       onZoomIn,
       onZoomOut,
       onResetZoom,

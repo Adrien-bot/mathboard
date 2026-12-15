@@ -28,6 +28,7 @@ async function createAndSelectLine(page) {
   await gotoBoard(page)
   await selectShape(page, 'Line')
   await dragOnCanvas(page, drawn)
+  await page.keyboard.press('v') // Fork build: Shapes stays active after drawing.
   await waitForState(page, (state) => state.objects.length === 1)
   await expect(page.getByRole('button', { name: 'Select', exact: true }))
     .toHaveAttribute('aria-pressed', 'true')

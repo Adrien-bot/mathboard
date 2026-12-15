@@ -25,10 +25,10 @@ import { canvasBox, dragOnCanvas, getBoardState, waitForState } from './helpers/
 const SELECT = { name: 'Select', exact: true }
 const SHAPES = { name: 'Shapes', exact: true }
 
-/** Shapes is one-shot: after a commit the toolbar must show Select, not Shapes. */
-async function expectSelectActive(page) {
-  await expect(page.getByRole('button', SELECT)).toHaveAttribute('aria-pressed', 'true')
-  await expect(page.getByRole('button', SHAPES)).toHaveAttribute('aria-pressed', 'false')
+/** Fork build: Shapes stays active after a commit, so shapes can be drawn in a row. */
+async function expectShapesActive(page) {
+  await expect(page.getByRole('button', SHAPES)).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', SELECT)).toHaveAttribute('aria-pressed', 'false')
 }
 
 const scenarios = [
@@ -56,15 +56,14 @@ const scenarios = [
 ]
 
 for (const scenario of scenarios) {
-  test(`E2E-P0 shape ${scenario.label}: one-shot and no duplicate on move`, async ({ page }) => {
+  test(`E2E-P0 shape ${scenario.label}: tool stays active and no duplicate on move`, async ({ page }) => {
     await gotoBoard(page)
     const initial = await getBoardState(page)
 
     await selectShape(page, scenario.label)
     await dragOnCanvas(page, scenario.draw)
 
-    // The regression: on baseline the toolbar stays on Shapes.
-    await expectSelectActive(page)
+    await expectShapesActive(page)
 
     let state = await waitForState(page, (s) => s.objects.length === 1)
     expect(state.objects[0].type).toBe(scenario.type)
@@ -74,7 +73,8 @@ for (const scenario of scenarios) {
     const original = { left: state.objects[0].left, top: state.objects[0].top }
 
     // Outline-only shapes are grabbed from painted edges, not their empty interiors.
-    // Dragging a completed shape moves it, never creates a second one.
+    // With Select, dragging a completed shape moves it, never creates a second one.
+    await page.keyboard.press('v')
     await dragOnCanvas(page, scenario.move)
 
     state = await waitForState(page, (s) => s.history.tipType === 'modify')
@@ -101,13 +101,13 @@ for (const scenario of scenarios) {
     expect(state.objects[0].type).toBe(scenario.type)
   })
 
-  test(`E2E-P0 shape ${scenario.label}: keyboard shortcut ${scenario.key} is one-shot`, async ({ page }) => {
+  test(`E2E-P0 shape ${scenario.label}: keyboard shortcut ${scenario.key} keeps the tool`, async ({ page }) => {
     await gotoBoard(page)
 
     await page.keyboard.press(scenario.key)
     await dragOnCanvas(page, scenario.draw)
 
-    await expectSelectActive(page)
+    await expectShapesActive(page)
     const state = await waitForState(page, (s) => s.objects.length === 1)
     expect(state.objects[0].type).toBe(scenario.type)
     expect(state.history.tipType).toBe('add')
@@ -156,22 +156,31 @@ test('E2E-P0 shape manual tool switch mid-gesture is not overridden', async ({ p
   expect(state.history.tipType).toBe('add')
 })
 
-test('E2E-P0 shape second shape requires explicit reactivation', async ({ page }) => {
+test('E2E-P0 shape tool stays active: a second drag draws a second shape', async ({ page }) => {
   await gotoBoard(page)
 
   await selectShape(page, 'Rectangle')
   await dragOnCanvas(page, { x1: 280, y1: 180, x2: 420, y2: 300 })
-  await expectSelectActive(page)
+  await expectShapesActive(page)
   await waitForState(page, (s) => s.objects.length === 1)
 
-  // Select tool is active: an empty-area drag must not author a shape.
   await dragOnCanvas(page, { x1: 520, y1: 180, x2: 640, y2: 300 })
-  expect((await getBoardState(page)).objects).toHaveLength(1)
+  await expectShapesActive(page)
+  const state = await waitForState(page, (s) => s.objects.length === 2)
+  expect(state.objects.map((object) => object.type)).toEqual(['Rect', 'Rect'])
+  expect(state.history.tipType).toBe('add')
+})
 
-  await selectShape(page, 'Rectangle')
-  await dragOnCanvas(page, { x1: 520, y1: 180, x2: 640, y2: 300 })
-  await expectSelectActive(page)
+test('E2E-P0 shape A selects the arrow and draws arrows in a row', async ({ page }) => {
+  await gotoBoard(page)
+
+  await page.keyboard.press('a')
+  await expect(page.getByRole('button', SHAPES)).toHaveAttribute('aria-pressed', 'true')
+  await dragOnCanvas(page, { x1: 280, y1: 180, x2: 420, y2: 260 })
+  await dragOnCanvas(page, { x1: 280, y1: 300, x2: 420, y2: 380 })
 
   const state = await waitForState(page, (s) => s.objects.length === 2)
-  expect(state.history.tipType).toBe('add')
+  expect(state.objects[0].type).toBe(state.objects[1].type)
+  expect(state.objects[0].type).not.toBe('Line')
+  await expectShapesActive(page)
 })

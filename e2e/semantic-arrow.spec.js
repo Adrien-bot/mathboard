@@ -60,6 +60,7 @@ test('Arrow endpoints edit independently with the existing Line-style handles an
   await gotoBoard(page);
   await selectShape(page, 'Arrow');
   await dragOnCanvas(page, { x1: 320, y1: 180, x2: 480, y2: 240 });
+  await page.keyboard.press('v'); // Fork build: Shapes stays active after drawing.
   await waitForState(page, s => s.objects.length === 1);
   await clickOnCanvas(page, { x: 400, y: 210 });
   const before = await getBoardState(page);

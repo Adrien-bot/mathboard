@@ -28,6 +28,7 @@ test('marquee selects fully enclosed objects, not partially overlapping objects'
   await dragOnCanvas(page, { x1: 280, y1: 180, x2: 360, y2: 260 })
   await selectShape(page, 'Rectangle')
   await dragOnCanvas(page, { x1: 440, y1: 180, x2: 520, y2: 260 })
+  await page.keyboard.press('v') // Fork build: Shapes stays active after drawing.
 
   const before = await getBoardState(page)
   expect(before.objects).toHaveLength(2)
@@ -48,6 +49,7 @@ test('click selects the painted line rather than empty space inside its bounds',
   await gotoBoard(page)
   await selectShape(page, 'Line')
   await dragOnCanvas(page, { x1: 300, y1: 180, x2: 460, y2: 300 })
+  await page.keyboard.press('v') // Fork build: Shapes stays active after drawing.
 
   const before = await getBoardState(page)
   expect(before.objects).toHaveLength(1)
@@ -68,6 +70,7 @@ test('transparent rectangle selects from its outline, not its unpainted interior
   await gotoBoard(page)
   await selectShape(page, 'Rectangle')
   await dragOnCanvas(page, { x1: 280, y1: 180, x2: 420, y2: 300 })
+  await page.keyboard.press('v') // Fork build: Shapes stays active after drawing.
 
   const before = await getBoardState(page)
   await clickOnCanvas(page, { x: 350, y: 240 })
@@ -85,6 +88,7 @@ test('group stays atomic and selects only painted members or full marquee', asyn
   await dragOnCanvas(page, { x1: 280, y1: 180, x2: 350, y2: 240 })
   await selectShape(page, 'Rectangle')
   await dragOnCanvas(page, { x1: 450, y1: 180, x2: 520, y2: 240 })
+  await page.keyboard.press('v') // Fork build: Shapes stays active after drawing.
 
   await page.keyboard.press('ControlOrMeta+A')
   await page.keyboard.press('ControlOrMeta+G')
