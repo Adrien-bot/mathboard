@@ -17,18 +17,42 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-import { ComputeEngine } from '@cortex-js/compute-engine/core'
 import { LatexSyntax } from '@cortex-js/compute-engine/latex-syntax'
 
 import { PlotError } from './PlotError.js'
 export { PlotError } from './PlotError.js'
 
 const fail = (code, message) => { throw new PlotError(code, message) }
-let engine
+let parser
 const unary = { Negate: a => -a, Delimiter: a => a, Sqrt: Math.sqrt,
   Sin: Math.sin, Cos: Math.cos, Tan: Math.tan, Ln: Math.log, Log: Math.log10, Exp: Math.exp }
 const binary = { Subtract: (a, b) => a - b, Divide: (a, b) => b === 0 ? NaN : a / b,
   Power: (a, b) => a === 0 && b === 0 ? NaN : Math.pow(a, b) }
+// The bare parser keeps every decimal as { num: '…' }. Unbox the ones a double holds
+// exactly (its shortest form has the same digits), as ComputeEngine's non-canonical
+// parse does; longer literals stay boxed and are rejected below.
+function decimalDigits(text) {
+  const match = /^(\d*)(?:\.(\d*))?(?:e([-+]?\d+))?$/i.exec(text)
+  if (!match) return null
+  const mantissa = (match[1] || '') + (match[2] || '')
+  let exponent = Number(match[3] || 0) + (match[1] || '').length
+  const leading = mantissa.length - mantissa.replace(/^0+/, '').length
+  exponent -= leading
+  const digits = mantissa.slice(leading).replace(/0+$/, '')
+  return digits ? `${digits}e${exponent}` : '0'
+}
+
+function boxNumbers(node, depth = 0) {
+  if (depth > 64) return node
+  if (Array.isArray(node)) return node.map(child => boxNumbers(child, depth + 1))
+  if (node && typeof node === 'object' && typeof node.num === 'string' && Object.keys(node).length === 1) {
+    const value = Number(node.num)
+    const digits = decimalDigits(node.num)
+    if (digits && Number.isFinite(value) && digits === decimalDigits(String(value).replace('+', ''))) return value
+  }
+  return node
+}
+
 const commands = new Set(['frac', 'sqrt', 'sin', 'cos', 'tan', 'ln', 'log', 'exp', 'pi', 'left', 'right', 'cdot', 'times'])
 
 function checkInput(latex) {
@@ -60,10 +84,12 @@ function checkInput(latex) {
 export function parsePlotExpression(latex) {
   checkInput(latex)
   const normalizedLatex = latex.trim().replace(/^(?:y\s*|f\s*\(\s*x\s*\)\s*)=\s*/, '')
-  // Preserve noncanonical boxing without importing the full compilation bundle.
-  if (!engine) engine = new ComputeEngine({ latexSyntax: new LatexSyntax() })
+  // Only the LaTeX parser is needed: it returns the same non-canonical MathJSON as
+  // ComputeEngine.parse(..., { canonical: false }) without bundling the symbolic engine
+  // (about 5 MB), which the worker had to download and parse for every graph.
+  if (!parser) parser = new LatexSyntax()
   let ast
-  try { ast = engine.parse(normalizedLatex, { canonical: false }).json }
+  try { ast = boxNumbers(parser.parse(normalizedLatex)) }
   catch { fail('invalid_expression', 'LaTeX parsing failed') }
   let nodes = 0
   const guards = []
