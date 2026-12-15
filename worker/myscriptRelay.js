@@ -59,6 +59,11 @@ export async function handleMyScriptRelay(request, env, { allowedOrigin, fetchIm
   const applicationKey = env.MYSCRIPT_APP_KEY.trim()
   const hmacKey = env.MYSCRIPT_HMAC_KEY.trim()
   const passphrase = env.MYSCRIPT_RELAY_PASSPHRASE.trim()
+  // Checked before the passphrase, so guesses are slowed down as much as real use.
+  if (env.MYSCRIPT_RATE_LIMITER) {
+    const { success } = await env.MYSCRIPT_RATE_LIMITER.limit({ key: request.headers.get('CF-Connecting-IP') || 'unknown' })
+    if (!success) return json({ error: 'rate_limited' }, 429)
+  }
   const given = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '').trim()
   if (!given || !(await samePassphrase(given, passphrase))) return json({ error: 'wrong_passphrase' }, 401)
 
