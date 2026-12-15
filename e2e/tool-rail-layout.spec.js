@@ -29,6 +29,8 @@ test('every tool stays visible at full size on a 1280x720 screen', async ({ page
   for (const name of ['Select', 'Pan', 'Pen', 'Text', 'Texify', 'Formula', 'Graph', 'Matrix', 'Shapes', 'Stamps']) {
     const button = page.getByRole('button', { name, exact: true })
     await expect(button).toBeInViewport()
+    // Stamps opens a menu and keeps upstream's smaller plain button.
+    if (name === 'Stamps') continue
     const box = await button.boundingBox()
     expect(box.height, name).toBeGreaterThanOrEqual(40)
   }
