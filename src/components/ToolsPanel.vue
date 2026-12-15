@@ -345,8 +345,9 @@ export default {
     this.onViewportResize = () => this.syncToolLayout();
     window.addEventListener('resize', this.onViewportResize);
     window.visualViewport?.addEventListener('resize', this.onViewportResize);
+    // Only the window and the view controls decide the layout. Watching the rail
+    // itself let its own hover and pointer-type changes flip the columns.
     this.layoutObserver = new ResizeObserver(this.onViewportResize);
-    this.layoutObserver.observe(this.$el);
     this.$nextTick(() => {
       const viewControls = document.querySelector('.zoom-panel');
       if (viewControls) this.layoutObserver?.observe(viewControls);
@@ -372,24 +373,27 @@ export default {
       const rail = this.$el;
       if (!rail?.isConnected) return;
 
-      // Measure the full vertical rail before applying the fallback.
-      rail.classList.remove('tools-compact', 'tools-dense', 'tools-two-column');
+      const modes = ['tools-dense', 'tools-two-column', 'tools-compact'];
+      const previous = modes.find((mode) => rail.classList.contains(mode)) || 'single';
       const viewControls = document.querySelector('.zoom-panel');
       const availableBottom = viewControls?.getBoundingClientRect().top ?? window.innerHeight - 12;
-      let fullBottom = rail.getBoundingClientRect().bottom;
-      if (fullBottom > availableBottom - 8 && window.matchMedia('(pointer: fine)').matches) {
-        rail.classList.add('tools-dense');
-        fullBottom = rail.getBoundingClientRect().bottom;
-      }
+      // Measure each layout's natural height without painting in between.
+      const bottomFor = (mode) => {
+        rail.classList.remove(...modes);
+        if (mode !== 'single') rail.classList.add(mode);
+        return rail.getBoundingClientRect().bottom;
+      };
+      // Hysteresis: a layout the rail already uses keeps it until it misses by
+      // a clear margin, so a few pixels of jitter never flip the rail back and forth.
+      const fits = (mode) => bottomFor(mode) <= availableBottom - (mode === previous ? 8 : 32);
+      let mode = 'tools-compact';
+      if (fits('single')) mode = 'single';
+      else if (window.matchMedia('(pointer: fine)').matches && fits('tools-dense')) mode = 'tools-dense';
       // Fork build: two columns keep every tool at full size before hiding any.
-      if (fullBottom > availableBottom - 8 && window.innerWidth > 600) {
-        rail.classList.remove('tools-dense');
-        rail.classList.add('tools-two-column');
-        fullBottom = rail.getBoundingClientRect().bottom;
-      }
-      const compact = fullBottom > availableBottom - 8;
-      rail.classList.toggle('tools-compact', compact);
-      if (compact) {
+      else if (window.innerWidth > 600 && fits('tools-two-column')) mode = 'tools-two-column';
+      rail.classList.remove(...modes);
+      if (mode !== 'single') rail.classList.add(mode);
+      if (mode === 'tools-compact') {
         this.showShapesSubmenu = false;
         this.showKitsSubmenu = false;
         this.showColorPopover = false;

@@ -35,3 +35,33 @@ test('every tool stays visible at full size on a 1280x720 screen', async ({ page
     expect(box.height, name).toBeGreaterThanOrEqual(40)
   }
 })
+
+test('the rail does not flip columns back and forth near the threshold', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 760 })
+  await gotoBoard(page)
+  const rail = page.locator('.left-chrome')
+  await expect(rail).toHaveClass(/tools-two-column/)
+  const isTwoColumn = () => rail.evaluate((el) => el.classList.contains('tools-two-column'))
+
+  // Grow the window until the single column fits.
+  let height = 760
+  while (await isTwoColumn()) {
+    height += 2
+    expect(height).toBeLessThan(900)
+    await page.setViewportSize({ width: 1366, height })
+    await page.waitForTimeout(30)
+  }
+  // A small shrink keeps the single column, the hover/leave dance changes nothing...
+  await page.setViewportSize({ width: 1366, height: height - 10 })
+  await page.mouse.move(600, 300)
+  await page.mouse.move(30, 200, { steps: 5 })
+  await page.mouse.move(-1, 200)
+  await page.waitForTimeout(100)
+  expect(await isTwoColumn()).toBe(false)
+  // ...and only a clear shrink brings two columns back.
+  await page.setViewportSize({ width: 1366, height: height - 40 })
+  await expect(rail).toHaveClass(/tools-two-column/)
+  await page.setViewportSize({ width: 1366, height: height - 10 })
+  await page.waitForTimeout(100)
+  expect(await isTwoColumn()).toBe(true)
+})
