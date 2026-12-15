@@ -246,6 +246,45 @@ export class SelectionMutations {
     this._presentAfterCommit(canvas);
     return entries.map(({ object }) => object);
   }
+  /**
+   * Commits an eraser gesture as one undoable step. Cut strokes were already
+   * swapped for their pieces on the canvas; whole objects are removed here.
+   * `removed` holds { object, index } with indexes from before the gesture.
+   */
+  commitErase({ removed, pieces }) {
+    const canvas = this._getCanvas();
+    if (!canvas || !removed.length) return false;
+    const objectKinds = removed.map(({ object }) => {
+      try { return this._policy.kindOf(object) || 'unknown'; } catch { return 'unknown'; }
+    });
+    const rollback = () => this._history.runSuspended(() => {
+      pieces.forEach((piece) => canvas.remove(piece));
+      this._restoreRoots(canvas, removed.map(({ object, index }) => ({ object, index })));
+    });
+    if (!this._canMutate()) {
+      rollback();
+      canvas.requestRenderAll();
+      return false;
+    }
+    try {
+      this._history.runSuspended(() => {
+        canvas.discardActiveObject();
+        removed.forEach(({ object }) => canvas.remove(object));
+      });
+      const objects = canvas.getObjects();
+      const added = pieces.map((object) => ({ object, index: objects.indexOf(object) }))
+        .filter(({ index }) => index >= 0)
+        .sort((a, b) => a.index - b.index);
+      this._record({ type: "erase", removed, added }, { kind: 'delete', objectKinds });
+    } catch (error) {
+      rollback();
+      canvas.requestRenderAll();
+      throw error;
+    }
+    this._presentAfterCommit(canvas);
+    return true;
+  }
+
   async _cloneForDuplicate(object) {
     const placed = snapshotObject(object);
     const clone = await object.clone(FORMULA_CLONE_PROPS);

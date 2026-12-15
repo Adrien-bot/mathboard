@@ -227,6 +227,18 @@ export class BoardHistory {
           return;
         }
 
+        if (command.type === 'erase') {
+          // Eraser: some objects removed, pieces of cut strokes added.
+          canvas.discardActiveObject();
+          const [out, into] = direction === 'forward'
+            ? [command.removed, command.added]
+            : [command.added, command.removed];
+          out.forEach(({ object }) => this._removeRetained(object));
+          // Lowest index first, so each stored index lands in its original gap.
+          into.forEach(({ object, index }) => this._insertRetained(object, index));
+          return;
+        }
+
         if (command.type === 'recolor') {
           command.entries.forEach(({ object, before, after }) => {
             object.set(direction === 'forward' ? after : before);

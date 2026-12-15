@@ -110,7 +110,8 @@ import { validateCreateSpec } from "../board/objects/validateCreateSpec.js";
 import { normalizeCreateOrigins } from "../board/objects/normalizeCreateOrigins.js";
 import { SelectionMutations } from "../board/interactions/SelectionMutations.js";
 import { ShapeGesture } from "../board/interactions/ShapeGesture.js";
-import { EraserGesture, isPenEraserEvent } from '../board/interactions/EraserGesture.js';
+import { EraserGesture, isPenEraserEvent, STROKE_ERASER_RADIUS_PX } from '../board/interactions/EraserGesture.js';
+import { isCuttableStroke } from '../board/interactions/strokeErasing.js';
 import { TextInsertionSession } from "../board/interactions/TextInsertionSession.js";
 import { PanGesture } from "../board/interactions/PanGesture.js";
 import { createBoardOperationAnalytics } from "../board/analytics/BoardOperationAnalytics.js";
@@ -162,6 +163,13 @@ const DEFAULT_BRUSH_CONFIG = {
 };
 
 // Everything a person draws or places; never the transient ActiveSelection.
+const ERASER_CURSOR = (() => {
+  const r = STROKE_ERASER_RADIUS_PX;
+  const size = 2 * r + 4;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}">`
+    + `<circle cx="${r + 2}" cy="${r + 2}" r="${r}" fill="rgba(255,255,255,0.35)" stroke="#555" stroke-width="1.5"/></svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}") ${r + 2} ${r + 2}, crosshair`;
+})();
 const ERASABLE_KINDS = new Set(['path', 'shape', 'text', 'formula', 'plot', 'group', 'matrix']);
 
 const CURSOR_TYPES = {
@@ -1463,10 +1471,20 @@ export default {
       this.canvas.discardActiveObject();
       this.setObjectsSelectable(false);
       this._eraserGesture.activate();
+      // A ring the size of what the eraser removes from a stroke.
+      this._cursorsBeforeEraser = { defaultCursor: this.canvas.defaultCursor, hoverCursor: this.canvas.hoverCursor };
+      this.canvas.defaultCursor = ERASER_CURSOR;
+      this.canvas.hoverCursor = ERASER_CURSOR;
+      this.canvas.setCursor(ERASER_CURSOR);
     },
     disableErasing() {
       if (!this._eraserGesture?.active) return;
       this._eraserGesture.deactivate();
+      if (this._cursorsBeforeEraser) {
+        Object.assign(this.canvas, this._cursorsBeforeEraser);
+        this.canvas.setCursor(this.canvas.defaultCursor);
+        this._cursorsBeforeEraser = null;
+      }
       this.canvas.selection = true;
       this.setObjectsSelectable(true);
     },
@@ -1774,7 +1792,8 @@ export default {
       this._eraserGesture = new EraserGesture({
         canvas: this.canvas,
         isErasable: (object) => ERASABLE_KINDS.has(this._boardObjectPolicy.kindOf(object)),
-        onErase: (objects) => this._selectionMutations.removeObjects(objects),
+        isCuttable: (object) => this._boardObjectPolicy.isPath(object) && isCuttableStroke(object),
+        onErase: (result) => this._selectionMutations.commitErase(result),
       });
       this._onPenEraserDown = (event) => this.onPenEraserDown(event);
       this.canvas.upperCanvasEl.addEventListener('pointerdown', this._onPenEraserDown, true);

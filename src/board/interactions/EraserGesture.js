@@ -18,9 +18,12 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
 import { Point } from 'fabric';
+import { StrokeCut } from './strokeErasing.js';
 
 /** Screen pixels around the pointer that count as touching an object. */
 export const ERASER_RADIUS_PX = 6;
+/** Screen radius of the part of a pen stroke the eraser removes. */
+export const STROKE_ERASER_RADIUS_PX = 10;
 /** Opacity of objects marked for erasing while the drag is in progress. */
 export const ERASER_PREVIEW_OPACITY = 0.25;
 
@@ -33,18 +36,27 @@ export function isPenEraserEvent(event) {
 }
 
 /**
- * Object eraser: every object the pointer passes over is faded while dragging
- * and removed together on release, as one undoable step. Escape or a tool
- * switch restores everything.
+ * Eraser. Pen strokes lose only the part the pointer passes over: the cut
+ * strokes are replaced live by their remaining pieces. Other objects (shapes,
+ * text, formulas...) are faded while dragging and removed whole. Release
+ * commits everything as one undoable step; Escape or a tool switch restores it.
  */
 export class EraserGesture {
-  constructor({ canvas, isErasable, onErase, radius = ERASER_RADIUS_PX }) {
+  constructor({
+    canvas, isErasable, onErase, isCuttable = () => false,
+    radius = ERASER_RADIUS_PX, strokeRadius = STROKE_ERASER_RADIUS_PX,
+  }) {
     this.canvas = canvas;
     this.isErasable = isErasable;
+    this.isCuttable = isCuttable;
     this.onErase = onErase;
     this.radius = radius;
+    this.strokeRadius = strokeRadius;
     this.active = false;
     this.marked = null;
+    this.cuts = null;
+    this.pieces = null;
+    this.initialOrder = null;
     this.last = null;
     this._down = (opt) => this.start(opt);
     this._move = (opt) => this.move(opt);
@@ -91,16 +103,25 @@ export class EraserGesture {
   begin(point) {
     if (this.marked) return;
     this.marked = new Map();
+    this.cuts = new Map();
+    this.pieces = new Set();
+    this.initialOrder = this.canvas.getObjects().slice();
+    this.canvas.discardActiveObject();
     this.last = point;
     this._eraseAt(point);
+    this._rebuildCuts();
     this.canvas.requestRenderAll();
+  }
+
+  _sceneRadius(radius) {
+    return radius / Math.max(this.canvas.getZoom(), 1e-6);
   }
 
   extend(point) {
     if (!this.marked) return;
     const from = this.last;
     // Sample the segment so a fast stroke cannot jump over thin ink.
-    const step = Math.max(this.radius / Math.max(this.canvas.getZoom(), 1e-6), 1e-3);
+    const step = Math.max(this._sceneRadius(Math.min(this.radius, this.strokeRadius)) / 2, 1e-3);
     const distance = Math.hypot(point.x - from.x, point.y - from.y);
     const samples = Math.min(Math.ceil(distance / step), 256);
     for (let i = 1; i <= samples; i += 1) {
@@ -108,6 +129,7 @@ export class EraserGesture {
       this._eraseAt({ x: from.x + (point.x - from.x) * t, y: from.y + (point.y - from.y) * t });
     }
     this.last = point;
+    this._rebuildCuts();
     this.canvas.requestRenderAll();
   }
 
@@ -117,14 +139,52 @@ export class EraserGesture {
     const previousTolerance = canvas.targetFindTolerance;
     canvas.targetFindTolerance = this.radius;
     try {
+      const strokeRadius = this._sceneRadius(this.strokeRadius);
+      for (const cut of this.cuts.values()) cut.erase(point, strokeRadius);
       for (const object of canvas.getObjects()) {
-        if (this.marked.has(object) || !object.visible || !this.isErasable(object)) continue;
+        if (this.marked.has(object) || this.pieces.has(object) || this.cuts.has(object)) continue;
+        if (!object.visible || !this.isErasable(object)) continue;
+        if (this.isCuttable(object)) {
+          if (!this._near(object, point, strokeRadius)) continue;
+          const cut = new StrokeCut(object, Math.max(strokeRadius / 3, 0.25));
+          if (cut.erase(point, strokeRadius)) this.cuts.set(object, cut);
+          continue;
+        }
         if (!this._touches(object, scenePoint)) continue;
         this.marked.set(object, object.opacity);
         object.set('opacity', object.opacity * ERASER_PREVIEW_OPACITY);
       }
     } finally {
       canvas.targetFindTolerance = previousTolerance;
+    }
+  }
+
+  /** Cheap bounding-box test before a stroke is flattened. */
+  _near(object, point, radius) {
+    const pad = radius + (object.strokeWidth || 0) * Math.max(Math.abs(object.scaleX || 1), Math.abs(object.scaleY || 1));
+    const coords = object.getCoords();
+    const xs = coords.map((c) => c.x);
+    const ys = coords.map((c) => c.y);
+    return point.x >= Math.min(...xs) - pad && point.x <= Math.max(...xs) + pad
+      && point.y >= Math.min(...ys) - pad && point.y <= Math.max(...ys) + pad;
+  }
+
+  /** Swaps each changed stroke (or its previous pieces) for its new pieces. */
+  _rebuildCuts() {
+    const canvas = this.canvas;
+    for (const cut of this.cuts.values()) {
+      if (!cut.changed) continue;
+      cut.changed = false;
+      const objects = canvas.getObjects();
+      const anchor = objects.includes(cut.original) ? cut.original : cut.pieces[0];
+      if (!anchor) continue;
+      const index = objects.indexOf(anchor);
+      const next = cut.buildPieces();
+      cut.pieces.forEach((piece) => { canvas.remove(piece); this.pieces.delete(piece); });
+      canvas.remove(cut.original);
+      if (next.length) canvas.insertAt(Math.min(index, canvas.getObjects().length), ...next);
+      next.forEach((piece) => this.pieces.add(piece));
+      cut.pieces = next;
     }
   }
 
@@ -143,22 +203,49 @@ export class EraserGesture {
     for (const [object, opacity] of this.marked || []) object.set('opacity', opacity);
   }
 
+  _reset() {
+    this.marked = null;
+    this.cuts = null;
+    this.pieces = null;
+    this.initialOrder = null;
+    this.last = null;
+  }
+
+  /**
+   * Hands the result to onErase({ removed, pieces }): removed objects carry
+   * their index before the gesture, added pieces their index now.
+   */
   finish() {
     if (!this.marked) return [];
-    const objects = [...this.marked.keys()];
+    const wholes = [...this.marked.keys()];
+    const cutOriginals = [...this.cuts.keys()];
+    const order = this.initialOrder;
+    const pieces = [...this.cuts.values()].flatMap((cut) => cut.pieces);
     this._restoreOpacity();
-    this.marked = null;
-    this.last = null;
-    if (objects.length) this.onErase(objects);
+    this._reset();
+    const removed = [...wholes, ...cutOriginals]
+      .map((object) => ({ object, index: order.indexOf(object) }))
+      .filter(({ index }) => index >= 0)
+      .sort((a, b) => a.index - b.index);
+    if (removed.length) this.onErase({ removed, pieces });
     this.canvas.requestRenderAll();
-    return objects;
+    return removed.map(({ object }) => object);
   }
 
   cancel() {
     if (!this.marked) return;
+    const canvas = this.canvas;
+    const order = this.initialOrder;
     this._restoreOpacity();
-    this.marked = null;
-    this.last = null;
-    this.canvas.requestRenderAll();
+    const originals = [];
+    for (const cut of this.cuts.values()) {
+      cut.pieces.forEach((piece) => canvas.remove(piece));
+      originals.push({ object: cut.original, index: order.indexOf(cut.original) });
+    }
+    originals.sort((a, b) => a.index - b.index).forEach(({ object, index }) => {
+      if (!canvas.getObjects().includes(object)) canvas.insertAt(Math.min(index, canvas.getObjects().length), object);
+    });
+    this._reset();
+    canvas.requestRenderAll();
   }
 }

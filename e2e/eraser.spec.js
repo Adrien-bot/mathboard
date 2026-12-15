@@ -19,7 +19,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 import { test, expect } from '@playwright/test'
 import { gotoBoard } from './fixtures.js'
-import { selectTool, clickUndo } from './helpers/board.js'
+import { selectTool, selectShape, clickUndo, clickRedo } from './helpers/board.js'
 import { canvasBox, dragOnCanvas, getBoardState, waitForState } from './helpers/canvas.js'
 
 const paths = (state) => state.objects.filter((o) => o.type === 'Path')
@@ -46,22 +46,57 @@ async function penEraserDrag(page, { x1, y1, x2, y2 }) {
   }, { x1: box.x + x1, y1: box.y + y1, x2: box.x + x2, y2: box.y + y2 })
 }
 
-test('eraser removes the strokes it passes over in one undoable step', async ({ page }) => {
+test('eraser cuts only the part of a stroke it passes over, in one undoable step', async ({ page }) => {
   await gotoBoard(page)
   const before = await drawTwoStrokes(page)
   const [top, bottom] = paths(before).sort((a, b) => a.top - b.top)
 
   await page.keyboard.press('e')
   await expect(page.getByRole('button', { name: 'Eraser', exact: true })).toHaveAttribute('aria-pressed', 'true')
-  // Cross the top stroke only.
+  // Cross the middle of the top stroke only.
   await dragOnCanvas(page, { x1: 380, y1: 160, x2: 380, y2: 240 })
-  let state = await waitForState(page, (s) => paths(s).length === 1)
-  expect(paths(state)[0].mathboardId).toBe(bottom.mathboardId)
+  let state = await waitForState(page, (s) => paths(s).length === 3)
+  const ids = paths(state).map((o) => o.mathboardId)
+  expect(ids).toContain(bottom.mathboardId)
+  expect(ids).not.toContain(top.mathboardId)
+  const pieces = paths(state).filter((o) => o.mathboardId !== bottom.mathboardId)
+    .sort((a, b) => a.left - b.left)
+  // Two long pieces on either side of a gap the size of the eraser.
+  expect(pieces[0].width + pieces[1].width).toBeLessThan(top.width - 10)
+  expect(pieces[0].width + pieces[1].width).toBeGreaterThan(top.width - 40)
+  expect(pieces[0].width).toBeGreaterThan(40)
+  expect(pieces[1].width).toBeGreaterThan(40)
+  expect(state.history.tipType).toBe('erase')
 
   await clickUndo(page)
   state = await waitForState(page, (s) => paths(s).length === 2)
   expect(paths(state).map((o) => o.mathboardId).sort()).toEqual([top.mathboardId, bottom.mathboardId].sort())
   expect(paths(state).every((o) => (o.opacity ?? 1) === 1)).toBe(true)
+
+  await clickRedo(page)
+  state = await waitForState(page, (s) => paths(s).length === 3)
+  expect(paths(state).map((o) => o.mathboardId).sort()).toEqual(ids.sort())
+})
+
+test('eraser over the end of a stroke shortens it; shapes are removed whole', async ({ page }) => {
+  await gotoBoard(page)
+  await selectTool(page, 'Pen')
+  await dragOnCanvas(page, { x1: 300, y1: 200, x2: 460, y2: 200 })
+  await selectShape(page, 'Rectangle')
+  await dragOnCanvas(page, { x1: 300, y1: 300, x2: 420, y2: 380 })
+  const before = await waitForState(page, (s) => s.objects.length === 2)
+  const stroke = paths(before)[0]
+
+  await selectTool(page, 'Eraser')
+  // Rub out the last stretch of the stroke, then cross the rectangle's left edge.
+  await dragOnCanvas(page, { x1: 420, y1: 200, x2: 480, y2: 200 })
+  let state = await waitForState(page, (s) => paths(s).length === 1 && paths(s)[0].mathboardId !== stroke.mathboardId)
+  expect(paths(state)[0].width).toBeLessThan(stroke.width - 30)
+  expect(paths(state)[0].width).toBeGreaterThan(stroke.width - 70)
+
+  await dragOnCanvas(page, { x1: 280, y1: 340, x2: 320, y2: 340 })
+  state = await waitForState(page, (s) => s.objects.length === 1)
+  expect(state.objects[0].type).toBe('Path')
 })
 
 test('escape during an eraser drag keeps every stroke', async ({ page }) => {
@@ -72,6 +107,8 @@ test('escape during an eraser drag keeps every stroke', async ({ page }) => {
   await page.mouse.move(box.x + 380, box.y + 160)
   await page.mouse.down()
   await page.mouse.move(box.x + 380, box.y + 400, { steps: 12 })
+  // Mid-drag the strokes are already shown cut.
+  expect(paths(await getBoardState(page)).length).toBe(4)
   await page.keyboard.press('Escape')
   await page.mouse.up()
   const state = await getBoardState(page)
@@ -85,11 +122,11 @@ test("the pen's eraser end erases while the Pen tool stays selected", async ({ p
   const bottom = paths(before).sort((a, b) => a.top - b.top)[1]
 
   await penEraserDrag(page, { x1: 380, y1: 320, x2: 380, y2: 400 })
-  const state = await waitForState(page, (s) => paths(s).length === 1)
-  expect(paths(state)[0].mathboardId).not.toBe(bottom.mathboardId)
+  const state = await waitForState(page, (s) => paths(s).length === 3)
+  expect(paths(state).map((o) => o.mathboardId)).not.toContain(bottom.mathboardId)
   await expect(page.getByRole('button', { name: 'Pen', exact: true })).toHaveAttribute('aria-pressed', 'true')
 
   // The pen tip still draws afterwards.
   await dragOnCanvas(page, { x1: 520, y1: 200, x2: 600, y2: 260 })
-  await waitForState(page, (s) => paths(s).length === 2)
+  await waitForState(page, (s) => paths(s).length === 4)
 })
