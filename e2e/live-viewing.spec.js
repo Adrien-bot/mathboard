@@ -157,3 +157,19 @@ test('an incomplete live link explains itself', async ({ page }) => {
   await page.goto('/#live=abc,def')
   await expect(page.getByRole('alert')).toHaveText(/This live link is incomplete/)
 })
+
+test('the student page loads the matrix fonts, so matrices lay out like the tutor board', async ({ page: tutor, context }) => {
+  await installFakeLiveRelay(context)
+  await gotoBoard(tutor)
+  const url = await startLiveSession(tutor)
+  const student = await openStudent(context, url)
+  const loaded = page => page.evaluate(async () => {
+    await document.fonts.ready
+    return [...document.fonts].filter(face => face.status === 'loaded').map(face => face.family.replace(/"/g, ''))
+  })
+  const tutorFonts = await loaded(tutor)
+  const studentFonts = await loaded(student)
+  const matrixFaces = tutorFonts.filter(family => /matrix/i.test(family))
+  expect(matrixFaces.length).toBeGreaterThan(0)
+  for (const family of matrixFaces) expect(studentFonts).toContain(family)
+})
