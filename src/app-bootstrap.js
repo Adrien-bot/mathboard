@@ -27,6 +27,7 @@ import { MATHBOARD_SERVICES } from './core/serviceKeys.js'
 import { library } from '@fortawesome/fontawesome-svg-core'
 import { faMousePointer } from '@fortawesome/free-solid-svg-icons'
 import { faPencilAlt } from '@fortawesome/free-solid-svg-icons'
+import { faEraser } from '@fortawesome/free-solid-svg-icons'
 import { faUndo } from '@fortawesome/free-solid-svg-icons'
 import { faRedo } from '@fortawesome/free-solid-svg-icons'
 import { faFont } from '@fortawesome/free-solid-svg-icons'
@@ -65,6 +66,7 @@ import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faGithub } from '@fortawesome/free-brands-svg-icons'
 
 library.add(faMousePointer)
+library.add(faEraser)
 library.add(faFont)
 library.add(faSearch)
 library.add(faSquareRootAlt)

@@ -27,6 +27,7 @@ import { COLOR_PRESETS } from './colors.js'
 export const TOOL_SHORTCUTS = {
   v: 'select',
   p: 'pencil',
+  e: 'eraser',
   h: 'pan',
   t: 'font',
   f: 'formula',
@@ -188,6 +189,7 @@ export const SHORTCUT_HELP = [
       { id: 'select', label: 'Select', keys: 'V' },
       { id: 'pan', label: 'Pan', keys: 'H / hold Space' },
       { id: 'pen', label: 'Pen', keys: 'P' },
+      { id: 'eraser', label: 'Eraser (or the pen\'s eraser end)', keys: 'E' },
       { id: 'text', label: 'Text', keys: 'T' },
       { id: 'formula', label: 'Formula', keys: 'F' },
       { id: 'graph', label: 'Graph', keys: 'G' },

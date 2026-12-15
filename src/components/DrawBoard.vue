@@ -86,6 +86,7 @@ import {
 import { BoardHistory } from "../history/BoardHistory.js";
 import { SelectionMutations } from "../board/interactions/SelectionMutations.js";
 import { ShapeGesture } from "../board/interactions/ShapeGesture.js";
+import { EraserGesture, isPenEraserEvent } from '../board/interactions/EraserGesture.js';
 import { TextInsertionSession } from "../board/interactions/TextInsertionSession.js";
 import { PanGesture } from "../board/interactions/PanGesture.js";
 import { createBoardOperationAnalytics } from "../board/analytics/BoardOperationAnalytics.js";
@@ -135,6 +136,9 @@ const DEFAULT_BRUSH_CONFIG = {
   shadowOffsetY: 0,
   shadowColor: "#000000"
 };
+
+// Everything a person draws or places; never the transient ActiveSelection.
+const ERASABLE_KINDS = new Set(['path', 'shape', 'text', 'formula', 'plot', 'group']);
 
 const CURSOR_TYPES = {
   grab: 'grab',
@@ -360,6 +364,7 @@ export default {
     _isBoardInteractionStable() {
       if (!this.canvas) return false;
       if (this._shapeGesture?.isActive() || this._pencilGesture) return false;
+      if (this._eraserGesture?.isActive()) return false;
       // Guard against stale reference: if the uncommitted text object is no longer
       // in editing mode (e.g. editing:exited event was missed due to tab focus loss
       // or a context switch), clear it so it does not permanently block mutations.
@@ -510,7 +515,7 @@ export default {
         this.setCursor(CURSOR_TYPES.text);
         return;
       }
-      if (tool === 'formula' || tool === 'graph') {
+      if (tool === 'formula' || tool === 'graph' || tool === 'eraser') {
         this.setCursor(CURSOR_TYPES.crosshair);
         return;
       }
@@ -1218,8 +1223,119 @@ export default {
       this.refreshSelectionPanel();
       return true;
     },
+    /** Applies a tool to the canvas; the pen's eraser end applies 'eraser' temporarily. */
+    applyTool(newTool) {
+      if (!this.canvas) return;
+      // Switching tools during endpoint editing must roll back the whole drag
+      // before the native controls are restored, even while the mouse is down.
+      this._cancelGeometryTransform();
+      this.disablePanning();
+      this.disableTextInsertion();
+      this.disableShapeDrawing();
+      this.disableFormulaInsertion();
+      this.disablePlotInsertion();
+      this.disableErasing();
+      
+      switch(newTool) {
+        case 'select':
+          this.canvas.isDrawingMode = false;
+          this.canvas.selection = true;
+          this.setObjectsSelectable(true);
+          // Keep text objects editable
+          this.canvas.forEachObject((obj) => {
+            if (obj.isType(...FILL_INK_TYPES)) {
+              obj.editable = true;
+            }
+          });
+          break;
+        case 'pan':
+          this.enablePanning();
+          break;
+        case 'pencil':
+          this.canvas.isDrawingMode = true;
+          this.canvas.selection = false;
+          break;
+        case 'font':
+          this.canvas.isDrawingMode = false;
+          this.enableTextInsertion();
+          break;
+        case 'formula':
+          this.canvas.isDrawingMode = false;
+          this.enableFormulaInsertion();
+          break;
+        case 'graph':
+          this.enablePlotInsertion();
+          break;
+        case 'shapes':
+          this.enableShapeDrawing();
+          break;
+        case 'eraser':
+          this.enableErasing();
+          break;
+      }
+      this.applyToolCursor(newTool);
+      this._syncGeometryEditing();
+      this.refreshSelectionPanel();
+    },
+    enableErasing() {
+      this.canvas.isDrawingMode = false;
+      this.canvas.selection = false;
+      this.canvas.discardActiveObject();
+      this.setObjectsSelectable(false);
+      this._eraserGesture.activate();
+    },
+    disableErasing() {
+      if (!this._eraserGesture?.active) return;
+      this._eraserGesture.deactivate();
+      this.canvas.selection = true;
+      this.setObjectsSelectable(true);
+    },
+    /**
+     * Flipping the pen to its eraser end erases for that stroke, whatever the
+     * selected tool. The pointer events are taken before Fabric sees them, so
+     * the selected tool never starts a stroke or a selection.
+     */
+    onPenEraserDown(event) {
+      if (!isPenEraserEvent(event) || this._penEraser || !this.sessionReady) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const view = this.canvas.upperCanvasEl.ownerDocument.defaultView;
+      const point = (e) => this.canvas.getScenePoint(e);
+      const move = (e) => {
+        if (e.pointerId !== event.pointerId) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        this._eraserGesture.extend(point(e));
+      };
+      const up = (e) => {
+        if (e.pointerId !== event.pointerId) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        this._stopPenEraser(e.type === 'pointerup');
+      };
+      this._penEraser = { view, move, up };
+      view.addEventListener('pointermove', move, true);
+      view.addEventListener('pointerup', up, true);
+      view.addEventListener('pointercancel', up, true);
+      this.canvas.discardActiveObject();
+      this._eraserGesture.begin(point(event));
+    },
+    _stopPenEraser(commit = false) {
+      const session = this._penEraser;
+      if (!session) return;
+      this._penEraser = null;
+      session.view.removeEventListener('pointermove', session.move, true);
+      session.view.removeEventListener('pointerup', session.up, true);
+      session.view.removeEventListener('pointercancel', session.up, true);
+      if (commit) this._eraserGesture.finish();
+      else this._eraserGesture.cancel();
+    },
     cancelTransientAction() {
       if (this.cancelInProgressShape()) return true;
+      if (this._eraserGesture?.isActive()) {
+        this._eraserGesture.cancel();
+        return true;
+      }
       if (this._cancelGeometryTransform()) return true;
       return this.clearSelection();
     },
@@ -1458,6 +1574,13 @@ export default {
         },
         onComplete: () => this.$emit('shape-drawing-completed'),
       });
+      this._eraserGesture = new EraserGesture({
+        canvas: this.canvas,
+        isErasable: (object) => ERASABLE_KINDS.has(this._boardObjectPolicy.kindOf(object)),
+        onErase: (objects) => this._selectionMutations.removeObjects(objects),
+      });
+      this._onPenEraserDown = (event) => this.onPenEraserDown(event);
+      this.canvas.upperCanvasEl.addEventListener('pointerdown', this._onPenEraserDown, true);
       this._panGesture = new PanGesture({
         canvas: this.canvas,
         canStartMiddle: () => this.sessionReady,
@@ -1546,6 +1669,9 @@ export default {
     this.disablePlotInsertion();
     this._clearGeometryEditing();
     this._shapeGesture?.dispose();
+    this._eraserGesture?.deactivate();
+    this.canvas?.upperCanvasEl?.removeEventListener('pointerdown', this._onPenEraserDown, true);
+    this._stopPenEraser();
     this._textInsertion?.dispose();
     this._panGesture?.dispose();
     this.$refs.boardRoot.removeEventListener('wheel', this.onWheelZoom);
@@ -1606,54 +1732,8 @@ export default {
       this.canvas.requestRenderAll();
     },
     selectedTool(newTool) {
-      if (!this.canvas) return;
-
-      // Switching tools during endpoint editing must roll back the whole drag
-      // before the native controls are restored, even while the mouse is down.
-      this._cancelGeometryTransform();
-      this.disablePanning();
-      this.disableTextInsertion();
-      this.disableShapeDrawing();
-      this.disableFormulaInsertion();
-      this.disablePlotInsertion();
-      
-      switch(newTool) {
-        case 'select':
-          this.canvas.isDrawingMode = false;
-          this.canvas.selection = true;
-          this.setObjectsSelectable(true);
-          // Keep text objects editable
-          this.canvas.forEachObject((obj) => {
-            if (obj.isType(...FILL_INK_TYPES)) {
-              obj.editable = true;
-            }
-          });
-          break;
-        case 'pan':
-          this.enablePanning();
-          break;
-        case 'pencil':
-          this.canvas.isDrawingMode = true;
-          this.canvas.selection = false;
-          break;
-        case 'font':
-          this.canvas.isDrawingMode = false;
-          this.enableTextInsertion();
-          break;
-        case 'formula':
-          this.canvas.isDrawingMode = false;
-          this.enableFormulaInsertion();
-          break;
-        case 'graph':
-          this.enablePlotInsertion();
-          break;
-        case 'shapes':
-          this.enableShapeDrawing();
-          break;
-      }
-      this.applyToolCursor(newTool);
-      this._syncGeometryEditing();
-      this.refreshSelectionPanel();
+      this._stopPenEraser();
+      this.applyTool(newTool);
     },
     selectionPanelSuspended() {
       this.refreshSelectionPanel();
