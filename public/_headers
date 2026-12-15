@@ -1,0 +1,10 @@
+# Fork build (Cloudflare Workers static assets).
+# Cross-origin isolation lets Texify's ONNX Runtime use up to 4 threads instead
+# of 1 (measured: median 563 ms -> 195 ms per conversion in Chrome). Firefox on
+# Linux has no WebGPU, so this is the path Texify takes there.
+# "credentialless" keeps cross-origin no-CORS loads (analytics, fonts) working
+# without credentials instead of blocking them as "require-corp" would. Every
+# link the app opens uses noopener, so COOP changes nothing there.
+/*
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: credentialless
