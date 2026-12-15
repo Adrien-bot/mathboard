@@ -8,3 +8,9 @@
 /*
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Embedder-Policy: credentialless
+
+# The MCP Apps pages (local dev host, sandbox proxy, board viewer) nest
+# cross-origin and opaque-origin iframes, which isolation blocks; they don't run Texify.
+/mcp/*
+  ! Cross-Origin-Opener-Policy
+  ! Cross-Origin-Embedder-Policy
