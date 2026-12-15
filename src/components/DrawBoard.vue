@@ -39,21 +39,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :style="{ left: texifyOverlay.left + 'px', top: texifyOverlay.top + 'px', width: texifyOverlay.width + 'px', height: texifyOverlay.height + 'px' }"
         aria-hidden="true"
       ></div>
-      <input
+      <MatrixCellEditor
         v-if="matrixCellEditor.visible"
-        ref="matrixCellInput"
-        v-model="matrixCellEditor.value"
-        class="matrix-cell-editor"
-        type="text"
-        aria-label="Matrix cell"
-        autocomplete="off"
-        spellcheck="false"
-        :maxlength="matrixCellMaxLength"
-        :style="matrixCellEditorStyle"
+        ref="matrixCellEditor"
+        :editor="matrixCellEditor"
+        @update:value="matrixCellEditor.value = $event"
         @keydown="onMatrixCellKeydown"
         @blur="onMatrixCellBlur"
-        @pointerdown.stop
-        @mousedown.stop
       />
     </div>
   </div>
@@ -62,17 +54,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script>
 import { workspaceSafeArea } from "../board/layout/workspaceSafeArea.js";
 import { TexifyRegionController } from "../board/interactions/TexifyRegionController.js";
-import { markRaw, toRaw } from "vue";
+import { markRaw, nextTick, toRaw } from "vue";
 import { plotSemanticProps } from '../plots/plotSpec.js';
-import {
-  MATRIX_LIMITS,
-  createMatrixSpec,
-  applyMatrixStructureEdit,
-  matrixToLatex,
-  nextMatrixBorder,
-  nextMatrixCell,
-  setMatrixCell,
-} from '../matrices/matrixSpec.js';
 import { installMatrixFonts } from '../matrices/matrixFonts.js';
 import { Canvas, PencilBrush, Shadow, InteractiveFabricObject, ActiveSelection, Group } from "fabric";
 import { wheelZoomLevel } from "../board/viewport/wheelZoom.js";
@@ -107,18 +90,14 @@ import {
   ACTION_EDIT,
   ACTION_GROUP,
   ACTION_UNGROUP,
-  ACTION_MATRIX_ADD_COLUMN,
-  ACTION_MATRIX_ADD_ROW,
-  ACTION_MATRIX_BORDER,
-  ACTION_MATRIX_REMOVE_COLUMN,
-  ACTION_MATRIX_REMOVE_ROW,
-  ACTION_MATRIX_TO_FORMULA,
   panelSize,
   sceneBoxToViewport,
   selectionMeta,
   selectionPanelPosition,
 } from "../config/selectionActions";
 import SelectionActionsPanel from "./SelectionActionsPanel.vue";
+import MatrixCellEditor from "../matrices/MatrixCellEditor.vue";
+import { MatrixEditingController, CLOSED_MATRIX_CELL_EDITOR } from "../matrices/MatrixEditingController.js";
 import {
   snapshotObject,
   applySnapshot,
@@ -196,7 +175,7 @@ const CURSOR_TYPES = {
 
 export default {
   name: "DrawBoard",
-  components: { SelectionActionsPanel },
+  components: { SelectionActionsPanel, MatrixCellEditor },
   mixins: [fabricStaticCanvas],
   inject: {
     mathBoardServices: {
@@ -230,18 +209,7 @@ export default {
         matrix: null,
       },
       texifyOverlay: null,
-      matrixCellEditor: {
-        visible: false,
-        left: 0,
-        top: 0,
-        width: 0,
-        height: 0,
-        fontSize: 16,
-        value: '',
-        color: '#333333',
-        background: '#ffffff',
-      },
-      matrixCellMaxLength: MATRIX_LIMITS.maxCellLength,
+      matrixCellEditor: { ...CLOSED_MATRIX_CELL_EDITOR },
     };
   },
   provide() {
@@ -260,10 +228,6 @@ export default {
     });
     this._pendingTransform = null;
     this._pendingText = null;
-    this._matrixEdit = null;
-    this._matrixPending = null;
-    this._matrixClick = null;
-    this._matrixCell = null;
     installMatrixFonts();
     this._pencilGesture = false;
     this._selectionGesture = false;
@@ -277,6 +241,20 @@ export default {
     this._formulaRenderer = this.mathBoardServices.formulaRenderer;
     this._pendingFormulaRenders = 0;
     this._boardObjectPolicy = this.mathBoardServices.boardObjectPolicy;
+    this._matrixEditing = new MatrixEditingController({
+      getCanvas: () => this.canvas,
+      boardObjectPolicy: this._boardObjectPolicy,
+      getBoardController: () => this._ensureBoardController('ui'),
+      isBoardReady: () => this._boardLifecycle.isReady(),
+      getSelectedTool: () => this.selectedTool,
+      getBoardBackground: () => this.boardThemeConfig.background,
+      getEditor: () => this.matrixCellEditor,
+      setEditor: (editor) => { this.matrixCellEditor = editor; },
+      focusEditor: () => { nextTick(() => this.$refs.matrixCellEditor?.focus()); },
+      focusBoard: () => this._focusBoard(),
+      afterRender: () => nextTick(),
+      onInsertCompleted: () => this.$emit('matrix-insert-completed'),
+    });
     this._plotRenderCoordinator = this.mathBoardServices.plotRenderCoordinator;
     this._boardLifecycle = new BoardLifecycle({
       onReadyChanged: (ready) => {
@@ -464,7 +442,7 @@ export default {
       // or a context switch), clear it so it does not permanently block mutations.
       this._textInsertion?.clearStale();
       if (this._textInsertion?.hasPending() || this._pendingTransform || this._pendingText) return false;
-      if (this._matrixEdit) return false;
+      if (this._matrixEditing.isEditing()) return false;
       return !this.canvas.getActiveObject()?.isEditing;
     },
 
@@ -822,7 +800,7 @@ export default {
         this.editSelection();
         return;
       }
-      this._onMatrixAction(actionId);
+      this._matrixEditing.onAction(actionId);
     },
     _focusBoard() {
       const root = this.$refs.boardRoot;
@@ -1198,236 +1176,31 @@ export default {
     disableMatrixInsertion() {
       this.canvas?.off('mouse:down', this.onMatrixToolPointerDown);
     },
-    _findTopLevelObject(id) {
-      if (!id || !this.canvas) return null;
-      return this.canvas.getObjects().find((object) => getMathBoardObjectId(object) === id) || null;
-    },
-    /** Matrix tool: a click on the board inserts a 2x2 matrix, a click on a matrix edits that cell. */
-    async onMatrixToolPointerDown(opt) {
-      if (this.selectedTool !== 'matrix' || (opt.e?.button !== undefined && opt.e.button !== 0)) return;
-      if (!this._boardLifecycle.isReady()) return;
-      const point = opt.scenePoint || this.canvas.getScenePoint(opt.e);
-      const target = opt.target;
-      if (target && !this._boardObjectPolicy.isMatrix(target)) return;
-      let id;
-      let cell = { row: 0, col: 0 };
-      if (target) {
-        id = ensureMathBoardObjectId(target);
-        cell = target.cellAtScenePoint(point) || cell;
-      } else {
-        try {
-          const created = await this._ensureBoardController('ui').create({
-            type: 'matrix', ...createMatrixSpec(), left: point.x, top: point.y,
-          }, { select: true });
-          id = created.id;
-        } catch (error) {
-          console.error('Matrix insertion failed.', error);
-          return;
-        }
-      }
-      this.$emit('matrix-insert-completed');
-      await this.$nextTick();
-      const object = this._findTopLevelObject(id);
-      if (!object) return;
-      if (this.canvas.getActiveObject() !== object) {
-        this.canvas.setActiveObject(object);
-        this.canvas.requestRenderAll();
-      }
-      this.openMatrixCellEditor(object, cell.row, cell.col);
-    },
-    onMatrixPointerDownBefore(opt) {
-      const target = opt.target;
-      this._matrixClick = null;
-      // Clicking anything other than the matrix forgets its selected cell.
-      if (this._matrixCell && (!target || getMathBoardObjectId(target) !== this._matrixCell.id)) {
-        this._matrixCell = null;
-      }
-      if (this.selectedTool !== 'select' || !this._boardObjectPolicy.isMatrix(target)) return;
-      if (this.canvas.getActiveObject() !== target || opt.e?.button) return;
-      this._matrixClick = { target, x: opt.e?.clientX ?? 0, y: opt.e?.clientY ?? 0 };
-    },
-    /** Select tool: a click on a cell of the already selected matrix edits that cell. */
-    onMatrixPointerUp(opt) {
-      const click = this._matrixClick;
-      this._matrixClick = null;
-      if (!click || this.selectedTool !== 'select' || opt.target !== click.target) return;
-      if (Math.hypot((opt.e?.clientX ?? 0) - click.x, (opt.e?.clientY ?? 0) - click.y) > 3) return;
-      const cell = click.target.cellAtScenePoint(opt.scenePoint || this.canvas.getScenePoint(opt.e));
-      if (cell) this.openMatrixCellEditor(click.target, cell.row, cell.col);
-    },
-    _matrixCellViewportBox(object, row, col) {
-      const corners = object?.cellSceneCorners?.(row, col);
-      if (!corners) return null;
-      const xs = corners.map((point) => point.x);
-      const ys = corners.map((point) => point.y);
-      const left = Math.min(...xs);
-      const top = Math.min(...ys);
-      return sceneBoxToViewport(
-        { left, top, width: Math.max(...xs) - left, height: Math.max(...ys) - top },
-        this.canvas.viewportTransform,
-      );
+    // Matrix tool and cell editing live in MatrixEditingController; these are
+    // the entry points the template, App and tests use.
+    onMatrixToolPointerDown(opt) {
+      return this._matrixEditing.onToolPointerDown(opt);
     },
     openMatrixCellEditor(object, row, col) {
-      if (!object || !this._boardObjectPolicy.isMatrix(object)) return false;
-      const id = ensureMathBoardObjectId(object);
-      const current = this._matrixEdit;
-      if (current && current.id === id && current.row === row && current.col === col) return true;
-      const box = this._matrixCellViewportBox(object, row, col);
-      if (!box) return false;
-      this._matrixEdit = { id, row, col };
-      this._matrixCell = { id, row, col };
-      const scale = Math.abs(object.scaleY ?? 1) * this.canvas.getZoom();
-      this.matrixCellEditor = {
-        visible: true,
-        left: box.left,
-        top: box.top,
-        width: box.width,
-        height: box.height,
-        fontSize: Math.max(10, object.matrixSpec.fontSize * scale),
-        value: object.matrixSpec.cells[row][col],
-        color: object.matrixBoardInk,
-        background: this.boardThemeConfig.background,
-      };
-      this.$nextTick(() => {
-        const input = this.$refs.matrixCellInput;
-        input?.focus({ preventScroll: true });
-        input?.select();
-      });
-      return true;
+      return this._matrixEditing.openCell(object, row, col);
     },
-    positionMatrixCellEditor() {
-      const edit = this._matrixEdit;
-      if (!edit || !this.matrixCellEditor.visible) return;
-      const box = this._matrixCellViewportBox(this._findTopLevelObject(edit.id), edit.row, edit.col);
-      if (!box) return;
-      const editor = this.matrixCellEditor;
-      if (['left', 'top', 'width', 'height'].every((key) => Math.abs(editor[key] - box[key]) < 0.5)) return;
-      Object.assign(editor, { left: box.left, top: box.top, width: box.width, height: box.height });
-    },
-    _closeMatrixCellEditor() {
-      this._matrixEdit = null;
-      if (this.matrixCellEditor.visible) this.matrixCellEditor = { ...this.matrixCellEditor, visible: false };
+    commitMatrixCell(direction) {
+      return this._matrixEditing.commitCell(direction);
     },
     cancelMatrixCell() {
-      if (!this._matrixEdit) return;
-      this._closeMatrixCellEditor();
-      this._focusBoard();
-    },
-    /** Commit the open cell, then optionally move to a neighbour (`next`, `prev`, `down`, `up`). */
-    commitMatrixCell(direction) {
-      const edit = this._matrixEdit;
-      if (!edit) return this._matrixPending || Promise.resolve(false);
-      const value = this.matrixCellEditor.value;
-      this._closeMatrixCellEditor();
-      // Matrix replacements are asynchronous; run them one at a time so a
-      // panel action never races the cell commit that its click triggered.
-      const run = (this._matrixPending || Promise.resolve())
-        .then(() => this._commitMatrixCellNow(edit, value, direction));
-      this._matrixPending = run.catch(() => false);
-      return run;
-    },
-    async _commitMatrixCellNow(edit, value, direction) {
-      let object = this._findTopLevelObject(edit.id);
-      if (!object || !this._boardObjectPolicy.isMatrix(object)) return false;
-      if (value !== object.matrixSpec.cells[edit.row]?.[edit.col]) {
-        const props = setMatrixCell(object.matrixSpec, edit.row, edit.col, value);
-        if (!props) return false;
-        try {
-          await this._ensureBoardController('ui').update(edit.id, props, { select: true });
-        } catch (error) {
-          console.error('Matrix cell update failed.', error);
-          return false;
-        }
-        object = this._findTopLevelObject(edit.id);
-      }
-      const next = direction && object ? nextMatrixCell(object.matrixSpec, edit.row, edit.col, direction) : null;
-      if (next) this.openMatrixCellEditor(object, next.row, next.col);
-      else if (direction) this._focusBoard();
-      return true;
-    },
-    onMatrixCellKeydown(event) {
-      // Keep board shortcuts (Escape, Delete, tool keys) away from the cell text.
-      event.stopPropagation();
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        this.cancelMatrixCell();
-      } else if (event.key === 'Enter') {
-        event.preventDefault();
-        this.commitMatrixCell(event.shiftKey ? 'up' : 'down');
-      } else if (event.key === 'Tab') {
-        event.preventDefault();
-        this.commitMatrixCell(event.shiftKey ? 'prev' : 'next');
-      }
-    },
-    onMatrixCellBlur() {
-      this.commitMatrixCell(null);
+      this._matrixEditing.cancelCell();
     },
     isMatrixCellEditing() {
-      return Boolean(this._matrixEdit);
+      return this._matrixEditing.isEditing();
     },
-    /** Cell the panel's row/column actions apply to: the one being edited or last edited. */
-    _selectedMatrixCell(object) {
-      const cell = this._matrixCell;
-      if (!cell || !object || cell.id !== getMathBoardObjectId(object)) return null;
-      return { row: cell.row, col: cell.col };
+    onMatrixCellKeydown(event) {
+      this._matrixEditing.onCellKeydown(event);
     },
-    async _updateActiveMatrix(change) {
-      const active = this.canvas?.getActiveObject();
-      if (!this._boardObjectPolicy.isMatrix(active)) return false;
-      const id = ensureMathBoardObjectId(active);
-      const wasEditing = Boolean(this._matrixEdit);
-      await this.commitMatrixCell(null);
-      const object = this._findTopLevelObject(id);
-      if (!object || !this._boardObjectPolicy.isMatrix(object)) return false;
-      const result = change(object.matrixSpec, this._selectedMatrixCell(object));
-      if (!result) return false;
-      const { props, cell } = result.props ? result : { props: result, cell: this._selectedMatrixCell(object) };
-      try {
-        await this._ensureBoardController('ui').update(id, props, { select: true });
-      } catch (error) {
-        console.error('Matrix update failed.', error);
-        return false;
-      }
-      this._matrixCell = cell ? { id, ...cell } : null;
-      const updated = this._findTopLevelObject(id);
-      if (wasEditing && cell && updated) this.openMatrixCellEditor(updated, cell.row, cell.col);
-      return true;
+    onMatrixCellBlur() {
+      this._matrixEditing.onCellBlur();
     },
-    _onMatrixAction(actionId) {
-      const structure = {
-        [ACTION_MATRIX_ADD_ROW]: 'add-row',
-        [ACTION_MATRIX_REMOVE_ROW]: 'remove-row',
-        [ACTION_MATRIX_ADD_COLUMN]: 'add-column',
-        [ACTION_MATRIX_REMOVE_COLUMN]: 'remove-column',
-      }[actionId];
-      if (structure) {
-        return this._updateActiveMatrix((spec, cell) => applyMatrixStructureEdit(spec, structure, cell));
-      }
-      switch (actionId) {
-        case ACTION_MATRIX_BORDER:
-          return this._updateActiveMatrix((spec) => ({ border: nextMatrixBorder(spec.border) }));
-        case ACTION_MATRIX_TO_FORMULA: {
-          const active = this.canvas?.getActiveObject();
-          return this._boardObjectPolicy.isMatrix(active) ? this.convertMatrixToFormula(active) : false;
-        }
-        default:
-          return false;
-      }
-    },
-    /** Replace a matrix with the equivalent LaTeX formula (one undo step). */
-    async convertMatrixToFormula(object) {
-      if (!this._boardObjectPolicy.isMatrix(object)) return false;
-      const id = ensureMathBoardObjectId(object);
-      await this.commitMatrixCell(null);
-      const current = this._findTopLevelObject(id);
-      if (!current) return false;
-      try {
-        await this._ensureBoardController('ui').convertMatrixToFormula(id, matrixToLatex(current.matrixSpec), { select: true });
-        return true;
-      } catch (error) {
-        console.error('Matrix conversion failed.', error);
-        return false;
-      }
+    convertMatrixToFormula(object) {
+      return this._matrixEditing.convertToFormula(object);
     },
     requestPlotEdit(object) {
       this.$emit('edit-plot', { spec: plotSemanticProps(object.plotSpec), id: getMathBoardObjectId(object) });
@@ -1934,9 +1707,12 @@ export default {
       this.canvas.on('selection:cleared', this.onSelectionCleared);
       this.canvas.on('mouse:down', this.onPencilPointerDown);
       this.canvas.on('mouse:up', this.onSelectionPointerUp);
-      this.canvas.on('mouse:down:before', this.onMatrixPointerDownBefore);
-      this.canvas.on('mouse:up', this.onMatrixPointerUp);
-      this.canvas.on('after:render', this.positionMatrixCellEditor);
+      this._onMatrixPointerDownBefore = (opt) => this._matrixEditing.onPointerDownBefore(opt);
+      this._onMatrixPointerUp = (opt) => this._matrixEditing.onPointerUp(opt);
+      this._positionMatrixCellEditor = () => this._matrixEditing.positionEditor();
+      this.canvas.on('mouse:down:before', this._onMatrixPointerDownBefore);
+      this.canvas.on('mouse:up', this._onMatrixPointerUp);
+      this.canvas.on('after:render', this._positionMatrixCellEditor);
 
       // Enable double-click editing for text objects and formulas
       this.canvas.on('mouse:dblclick', (opt) => {
@@ -1948,12 +1724,7 @@ export default {
         } else if (this._boardObjectPolicy.isPlot(target)) {
           this.requestPlotEdit(target);
         } else if (this._boardObjectPolicy.isMatrix(target)) {
-          if (this.selectedTool === 'formula') {
-            this.convertMatrixToFormula(target);
-            return;
-          }
-          const cell = target.cellAtScenePoint(opt.scenePoint || this.canvas.getScenePoint(opt.e));
-          if (cell) this.openMatrixCellEditor(target, cell.row, cell.col);
+          this._matrixEditing.onDoubleClick(target, opt);
         } else if (target && this._boardObjectPolicy.isFormula(target)) {
           // Edit formula
           this.$emit('edit-formula', { 
@@ -2046,18 +1817,6 @@ export default {
     },
   },
   computed: {
-    matrixCellEditorStyle() {
-      const editor = this.matrixCellEditor;
-      return {
-        left: `${editor.left}px`,
-        top: `${editor.top}px`,
-        width: `${editor.width}px`,
-        height: `${editor.height}px`,
-        fontSize: `${editor.fontSize}px`,
-        color: editor.color,
-        background: editor.background,
-      };
-    },
     boardThemeConfig() {
       return BOARD_THEMES[normalizeBoardTheme(this.boardTheme)];
     },
@@ -2132,9 +1891,9 @@ export default {
     this.canvas.off('selection:cleared', this.onSelectionCleared);
     this.canvas.off('mouse:down', this.onPencilPointerDown);
     this.canvas.off('mouse:up', this.onSelectionPointerUp);
-    this.canvas.off('mouse:down:before', this.onMatrixPointerDownBefore);
-    this.canvas.off('mouse:up', this.onMatrixPointerUp);
-    this.canvas.off('after:render', this.positionMatrixCellEditor);
+    this.canvas.off('mouse:down:before', this._onMatrixPointerDownBefore);
+    this.canvas.off('mouse:up', this._onMatrixPointerUp);
+    this.canvas.off('after:render', this._positionMatrixCellEditor);
     
     window.removeEventListener('resize', this.updateCanvasSize);
   },
@@ -2218,18 +1977,6 @@ div#boardcontainer:focus {
   inset: 0;
   z-index: 5;
   pointer-events: none;
-}
-.matrix-cell-editor {
-  position: absolute;
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0 4px;
-  border: 1px solid var(--text-primary, #333333);
-  border-radius: 3px;
-  font-family: "MathBoard Matrix Main", "Latin Modern Roman", "Times New Roman", serif;
-  text-align: center;
-  outline: none;
-  pointer-events: auto;
 }
 #boardcontainer canvas {
   width: 100%;
