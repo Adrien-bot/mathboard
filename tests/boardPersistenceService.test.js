@@ -30,6 +30,7 @@ import { IndexedDbBoardRepository, createBoardRecord } from '../src/storage/loca
 import {
   BoardPersistenceService,
   BOARD_PERSISTENCE_ERROR_CODES,
+  PENDING_SAVE_KEY_PREFIX,
   RECOVERY_BOARD_ID_KEY,
   SAVE_STATES,
 } from '../src/board/persistence/BoardPersistenceService.js'
@@ -87,7 +88,7 @@ function makeRepository(records = new Map()) {
 }
 
 function makeService({ canvas = makeCanvas(), repository = makeRepository(), isDocumentStable, lifecycle,
-  resetHistory = () => {}, suspendHistory = () => {} } = {}) {
+  resetHistory = () => {}, suspendHistory = () => {}, pageLifecycle, localStorage = new MapStorage() } = {}) {
   return new BoardPersistenceService({
     repository,
     boardObjectPolicy: new BoardObjectPolicy(),
@@ -102,6 +103,8 @@ function makeService({ canvas = makeCanvas(), repository = makeRepository(), isD
     maxWaitMs: 60000,
     isDocumentStable,
     lifecycle,
+    pageLifecycle,
+    localStorage,
   })
 }
 
@@ -776,4 +779,102 @@ test('implicit board creation and Stamp adoption use generated titles', async ()
   assert.equal(adopted.document.title, adopted.title)
   assert.equal(service.title, adopted.title)
   service.dispose()
+})
+
+function makePage() {
+  const page = new EventTarget()
+  page.document = new EventTarget()
+  page.document.visibilityState = 'visible'
+  return page
+}
+
+for (const [label, hide] of [
+  ['pagehide', page => page.dispatchEvent(new Event('pagehide'))],
+  ['visibilitychange to hidden', page => {
+    page.document.visibilityState = 'hidden'
+    page.document.dispatchEvent(new Event('visibilitychange'))
+  }],
+]) {
+  test(`${label} saves pending edits without waiting for the autosave delay`, async () => {
+    const openDb = () => openMathBoardDb(fakeIndexedDB)
+    const repository = new IndexedDbBoardRepository({ openDb })
+    const boardId = `mb_${globalThis.crypto.randomUUID()}`
+    await repository.create(createBoardRecord({ id: boardId, title: 'Board',
+      document: { format: 'mathboard-board', version: 1, title: 'Board', objects: [] } }))
+    const canvas = makeCanvas()
+    const page = makePage()
+    const service = makeService({ canvas, repository, pageLifecycle: page })
+    await service.openBoard(boardId)
+    const rect = new Rect({ width: 10, height: 10 })
+    ensureMathBoardObjectId(rect, 'mbobj_last_stroke')
+    canvas.add(rect)
+    service.notifyDocumentChanged()
+
+    hide(page)
+    await service._savePromise
+    assert.equal(service.status.state, SAVE_STATES.CLEAN)
+    assert.deepEqual((await repository.get(boardId)).document.objects.map(object => object.id), ['mbobj_last_stroke'])
+    service.dispose()
+  })
+}
+
+test('a visible page or a clean board does not trigger an early save', async () => {
+  const page = makePage()
+  const service = makeService({ pageLifecycle: page })
+  let flushes = 0
+  service.flush = async () => { flushes += 1 }
+  page.document.dispatchEvent(new Event('visibilitychange'))
+  page.dispatchEvent(new Event('pagehide'))
+  assert.equal(flushes, 0)
+  service.dispose()
+  service.status.state = SAVE_STATES.DIRTY
+  service.boardId = 'mb_disposed'
+  page.dispatchEvent(new Event('pagehide'))
+  assert.equal(flushes, 0, 'listeners are removed on dispose')
+})
+
+async function boardWithUnsavedStroke({ localStorage = new MapStorage() } = {}) {
+  const openDb = () => openMathBoardDb(fakeIndexedDB)
+  const repository = new IndexedDbBoardRepository({ openDb })
+  const boardId = `mb_${globalThis.crypto.randomUUID()}`
+  await repository.create(createBoardRecord({ id: boardId, title: 'Board',
+    document: { format: 'mathboard-board', version: 1, title: 'Board', objects: [] } }))
+  const page = makePage()
+  const service = makeService({ repository, pageLifecycle: page, localStorage })
+  await service.openBoard(boardId)
+  const rect = new Rect({ width: 10, height: 10 })
+  ensureMathBoardObjectId(rect, 'mbobj_unload')
+  service._getCanvas().add(rect)
+  service.notifyDocumentChanged()
+  // The unloading page never runs the IndexedDB callbacks: only the sync part happens.
+  service._runScheduledFlush = () => {}
+  page.dispatchEvent(new Event('pagehide'))
+  service.dispose()
+  return { repository, boardId, localStorage }
+}
+
+test('edits kept at page hide are restored and saved when the board opens again', async () => {
+  const { repository, boardId, localStorage } = await boardWithUnsavedStroke()
+  assert.ok(localStorage.getItem(PENDING_SAVE_KEY_PREFIX + boardId))
+  const canvas = makeCanvas()
+  const next = makeService({ canvas, repository, localStorage })
+  await next.openBoard(boardId)
+  assert.deepEqual(canvas.getObjects().map(object => object.mathboardId), ['mbobj_unload'])
+  assert.equal(next.status.state, SAVE_STATES.DIRTY)
+  await next.flush()
+  assert.deepEqual((await repository.get(boardId)).document.objects.map(object => object.id), ['mbobj_unload'])
+  assert.equal(localStorage.getItem(PENDING_SAVE_KEY_PREFIX + boardId), null)
+  next.dispose()
+})
+
+test('edits kept at page hide are dropped when another tab saved the board since', async () => {
+  const { repository, boardId, localStorage } = await boardWithUnsavedStroke()
+  await repository.updateIfRevisionMatches(boardId, 1, current => ({ ...current, title: 'Other tab' }))
+  const canvas = makeCanvas()
+  const next = makeService({ canvas, repository, localStorage })
+  await next.openBoard(boardId)
+  assert.deepEqual(canvas.getObjects(), [])
+  assert.equal(next.status.state, SAVE_STATES.CLEAN)
+  assert.equal(localStorage.getItem(PENDING_SAVE_KEY_PREFIX + boardId), null)
+  next.dispose()
 })
