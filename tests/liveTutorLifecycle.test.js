@@ -7,7 +7,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { decryptLiveFrame } from '../src/live/liveCrypto.js'
-import { LIVE_CLOSE_CODES, LIVE_SESSION_STORAGE_KEY, LiveTutorSession } from '../src/live/LiveTutorSession.js'
+import { LIVE_CLOSE_CODES, LIVE_SESSION_STORAGE_KEY, LIVE_STATUS, LiveTutorSession } from '../src/live/LiveTutorSession.js'
 
 const ROOM = 'R'.repeat(22)
 const TOKEN = 'T'.repeat(43)
@@ -178,4 +178,43 @@ test('reattach reconnects a detached session and republishes the board', async (
   assert.equal(tutor.state.status, 'live')
   assert.equal(requests.filter(r => r.method === 'PUT').at(-1).seq, '3')
   await tutor.stop()
+})
+
+test('the session moves only through allowed phases; late events after Stop are ignored', async () => {
+  const { tutor, requests } = makeTutor()
+  const seen = []
+  tutor.onState = state => seen.push(state.status)
+  tutor.resume(savedSession())
+  const socket = FakeSocket.last
+  socket.onopen()
+  socket.receive(JSON.stringify({ type: 'ready', snapshotSeq: 0, lastSeq: 0, viewers: 0 }))
+  await settle(tutor)
+  await tutor.stop()
+  assert.equal(tutor.state.status, LIVE_STATUS.IDLE)
+  const puts = requests.filter(r => r.method === 'PUT').length
+  // A message or close from the old socket cannot bring the session back.
+  socket.receive(JSON.stringify({ type: 'ready', snapshotSeq: 0, lastSeq: 0, viewers: 3 }))
+  socket.drop(1006)
+  await settle(tutor)
+  assert.equal(tutor.state.status, LIVE_STATUS.IDLE)
+  assert.equal(requests.filter(r => r.method === 'PUT').length, puts)
+  assert.equal(tutor.reattach(), undefined)
+  assert.equal(tutor.state.status, LIVE_STATUS.IDLE, 'reattach only follows detach')
+  assert.deepEqual(seen.filter((status, index) => status !== seen[index - 1]),
+    [LIVE_STATUS.CONNECTING, LIVE_STATUS.LIVE, LIVE_STATUS.IDLE])
+})
+
+test('detach keeps the session for a reload but closes the socket', async () => {
+  const storage = memoryStorage()
+  const { tutor } = makeTutor({ storage })
+  await tutor.start()
+  const socket = FakeSocket.last
+  tutor.detach()
+  assert.equal(tutor.state.status, LIVE_STATUS.DETACHED)
+  assert.equal(socket.readyState, 3)
+  assert.ok(tutor.session)
+  assert.ok(storage.store.has(LIVE_SESSION_STORAGE_KEY))
+  // A close event for the detached socket does not schedule a reconnect.
+  socket.drop(1006)
+  assert.equal(tutor.state.status, LIVE_STATUS.DETACHED)
 })
