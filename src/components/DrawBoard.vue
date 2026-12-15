@@ -1517,6 +1517,7 @@ export default {
         return true;
       }
       if (this._cancelGeometryTransform()) return true;
+      if (this._texifyRegion?.cancelGesture()) return true;
       return this.clearSelection();
     },
     _recordAdd(object, { transitionToken = null } = {}) {

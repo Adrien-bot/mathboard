@@ -72,6 +72,11 @@ export class TexifyRegionController {
     this._gesture.deactivate()
   }
 
+  /** Drops a region being drawn (Escape); true when there was one. */
+  cancelGesture() {
+    return this._gesture.cancel()
+  }
+
   captureRegion(region) {
     const paths = collectInkStrokes(this._canvas.getObjects(), region, this._policy)
     if (!paths.length) this._onEmpty()
