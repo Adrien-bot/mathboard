@@ -89,7 +89,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         title="Texify (X)"
         @click="select('texify')"
       >
-        <font-awesome-icon :icon="['fas', 'wand-magic']" />
+        <!-- Handwriting turning into typeset math; distinct from the Stamps wand and the Pen. -->
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 18c1.5-3 3-3 3.5-1s2 2 3-1 2-2 2.5 0" /><path d="M12.5 12.5l3-3m0 0h-2.5m2.5 0V12" /><path d="M15 5h2l2 7 2.5-10H23" /></svg>
         <span class="tool-shortcut-hint" aria-hidden="true">{{ getToolShortcutHint('texify') }}</span>
       </button>
       <button
@@ -372,12 +373,18 @@ export default {
       if (!rail?.isConnected) return;
 
       // Measure the full vertical rail before applying the fallback.
-      rail.classList.remove('tools-compact', 'tools-dense');
+      rail.classList.remove('tools-compact', 'tools-dense', 'tools-two-column');
       const viewControls = document.querySelector('.zoom-panel');
       const availableBottom = viewControls?.getBoundingClientRect().top ?? window.innerHeight - 12;
       let fullBottom = rail.getBoundingClientRect().bottom;
       if (fullBottom > availableBottom - 8 && window.matchMedia('(pointer: fine)').matches) {
         rail.classList.add('tools-dense');
+        fullBottom = rail.getBoundingClientRect().bottom;
+      }
+      // Fork build: two columns keep every tool at full size before hiding any.
+      if (fullBottom > availableBottom - 8 && window.innerWidth > 600) {
+        rail.classList.remove('tools-dense');
+        rail.classList.add('tools-two-column');
         fullBottom = rail.getBoundingClientRect().bottom;
       }
       const compact = fullBottom > availableBottom - 8;
@@ -533,13 +540,15 @@ export default {
   .left-chrome.tools-dense .tool-button { padding-block: 6px; }
 }
 
-/* Fork build: Texify and Matrix make the rail taller, so the density step must
-   also work on screens taller than 700px before tools are hidden. */
-@media (pointer: fine) {
-  .left-chrome.tools-dense .tools-panel { gap: 0; padding-block: 4px; }
-  .left-chrome.tools-dense .tool-button { min-height: 0; padding-block: 4px; }
-  .left-chrome.tools-dense .tool-button--shortcut { min-height: 0; padding-block: 4px; }
+/* Fork build: Texify and Matrix make the rail too tall for 720p screens. Rather
+   than squeezing every button below a comfortable pen target, lay the rail out
+   in two columns before falling back to the three-tool compact rail. */
+.left-chrome.tools-two-column .tools-panel {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 2px;
 }
+.left-chrome.tools-two-column .tool-button--shortcut { padding-inline: 10px; }
 
 /* Keep the original compact targets when hints would crowd the rail. */
 @media (max-height: 700px), (max-width: 600px), (pointer: coarse) {
