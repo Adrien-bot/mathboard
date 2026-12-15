@@ -52,7 +52,8 @@ async function buildExplanation(page) {
   await addText(page, '2. Substitute, then simplify', 140, 470)
   // Create the frame last: existing objects intercept Text/Formula insertion.
   await selectShape(page, 'Rectangle')
-  await dragOnCanvas(page, { x1: 100, y1: 120, x2: 920, y2: 610 })
+  // Fork build: the two-column tool rail reaches x=110 at 1024x768, so start the frame right of it.
+  await dragOnCanvas(page, { x1: 120, y1: 120, x2: 920, y2: 610 })
   await selectTool(page, 'Select')
   await clickOnCanvas(page, { x: 960, y: 650 })
   await page.mouse.move(990, 700)
