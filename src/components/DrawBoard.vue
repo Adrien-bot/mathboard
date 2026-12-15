@@ -81,6 +81,7 @@ import fabricStaticCanvas from "./fabricStaticCanvas";
 import { paletteColorFromSelection, syncObjectAutoInk } from "../config/colors";
 import { BOARD_THEMES, INK_MODE_AUTO, INK_MODE_FIXED, normalizeBoardTheme } from "../config/themes";
 import { extendedShapeInkPatch } from '../board/objects/shapeInk.js';
+import { configureStrokeRendering } from '../board/objects/strokeRendering.js';
 import { createBoardGridPattern } from '../board/presentation/createBoardGridPattern.js';
 import { buildFormulaFromSemanticSpec } from "../formulas/buildFormulaFromSemanticSpec.js";
 import { BoardController, BOARD_CONTROLLER_ERROR_CODES } from "../board/BoardController.js";
@@ -527,6 +528,9 @@ export default {
     markPathInk({ path }) {
       if (!path) return;
       path.mathboardInkMode = this.inkMode;
+    },
+    configureObjectRendering({ target }) {
+      configureStrokeRendering(target, this._boardObjectPolicy);
     },
     configureObjectHitTesting({ target }) {
       // Formulas, plots and text retain their bounding-box editing behavior.
@@ -1793,6 +1797,7 @@ export default {
       this.canvas.on('before:path:created', this.markPathInk);
       this.canvas.on('path:created', this.onPathCreated);
       this.canvas.on('object:added', this.configureObjectHitTesting);
+      this.canvas.on('object:added', this.configureObjectRendering);
       this.canvas.on('before:transform', this.onBeforeTransform);
       this.canvas.on('object:modified', this.onObjectModified);
       this.canvas.on('text:editing:entered', this.onTextEditingEntered);
