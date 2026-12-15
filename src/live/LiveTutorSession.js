@@ -190,14 +190,32 @@ export class LiveTutorSession {
         return
       }
       if (event.code === LIVE_CLOSE_CODES.REPLACED) {
+        // The other tab owns the session now: forget it here (without ending it for
+        // everyone), so this tab can start a new one and a reload doesn't take it back.
         this.stopped = true
-        this._setState({ status: 'replaced', error: 'This live session continued in another tab.' })
+        this._teardown()
+        this._setState({ status: 'replaced', viewers: 0, url: '', error: 'This live session continued in another tab.' })
         return
       }
       this._setState({ status: 'reconnecting' })
-      this._schedule('reconnect', this.reconnectDelay, () => this._connect())
+      this._schedule('reconnect', this.reconnectDelay, () => { void this._probeThenConnect() })
       this.reconnectDelay = Math.min(this.reconnectDelay * 2, 15000)
     }
+  }
+
+  async _probeThenConnect() {
+    // A WebSocket upgrade refused with 404 (room ended or expired) looks like a
+    // network error to the browser; ask over HTTP before trying again.
+    const session = this.session
+    if (this.stopped || !session) return
+    const response = await this.fetchImpl(`${this.origin}${API_PATH}/${session.id}/snapshot`, { cache: 'no-store' })
+      .catch(() => null)
+    if (this.stopped || this.session !== session) return
+    if (response?.status === 410) {
+      this._end('This live session has ended.')
+      return
+    }
+    this._connect()
   }
 
   _advanceSeq(lastSeq) {
@@ -375,6 +393,15 @@ export class LiveTutorSession {
     await this.fetchImpl(`${this.origin}${API_PATH}/${session.id}`, {
       method: 'DELETE', headers: { Authorization: `Bearer ${session.token}` },
     }).catch(() => null)
+  }
+
+  /** Reconnect after detach() when the page comes back from the back/forward cache. */
+  reattach() {
+    if (!this.stopped || !this.session || this.ws) return
+    this.stopped = false
+    this.reconnectDelay = 1000
+    this.index = null
+    this._begin()
   }
 
   /** Disconnect without ending (page unload); a reload in the same tab resumes. */

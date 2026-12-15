@@ -76,9 +76,21 @@ export function useLiveSession({ drawBoardRef, desktopRuntime }) {
   const setLiveAllowDrawing = allowed => session?.setAllowDrawing(allowed)
 
   const onPageHide = () => session?.detach()
-  if (typeof window !== 'undefined') window.addEventListener('pagehide', onPageHide)
+  // Restored from the back/forward cache: the page never reloaded, so reconnect here.
+  const onPageShow = event => {
+    if (!event.persisted || !session?.session) return
+    attachCanvas()
+    session.reattach()
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pagehide', onPageHide)
+    window.addEventListener('pageshow', onPageShow)
+  }
   onBeforeUnmount(() => {
-    if (typeof window !== 'undefined') window.removeEventListener('pagehide', onPageHide)
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('pagehide', onPageHide)
+      window.removeEventListener('pageshow', onPageShow)
+    }
     session?.detach()
     detach()
   })

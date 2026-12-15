@@ -115,3 +115,67 @@ test('a 409 on snapshot upload retries after the sequence the relay reports', as
   await tutor.stop()
 })
 
+
+test('a dropped connection to an ended room ends the session instead of retrying forever', async () => {
+  const storage = memoryStorage({ [LIVE_SESSION_STORAGE_KEY]: JSON.stringify(savedSession()) })
+  const { tutor, requests } = makeTutor({
+    storage,
+    respond: (url, init) => (init.method || 'GET') === 'GET' ? { ok: false, status: 410 } : { ok: true, status: 200 },
+  })
+  tutor.resume(savedSession())
+  const sockets = FakeSocket.all.length
+  FakeSocket.last.drop(1006)
+  await settle(tutor)
+  assert.ok(requests.some(r => r.method === 'GET' && r.url.endsWith(`/api/live/${ROOM}/snapshot`)))
+  assert.equal(FakeSocket.all.length, sockets, 'no new socket for an ended room')
+  assert.equal(tutor.state.status, 'ended')
+  assert.equal(tutor.session, null)
+  assert.equal(storage.store.has(LIVE_SESSION_STORAGE_KEY), false)
+})
+
+test('a dropped connection to a live room reconnects after the probe', async () => {
+  const { tutor } = makeTutor({ respond: () => ({ ok: false, status: 404 }) })
+  tutor.resume(savedSession())
+  const sockets = FakeSocket.all.length
+  FakeSocket.last.drop(1006)
+  await settle(tutor)
+  assert.equal(FakeSocket.all.length, sockets + 1)
+  assert.equal(tutor.state.status, 'reconnecting')
+  await tutor.stop()
+})
+
+test('a replaced tab forgets the session so it can start anew and a reload does not take it back', async () => {
+  const storage = memoryStorage({ [LIVE_SESSION_STORAGE_KEY]: JSON.stringify(savedSession()) })
+  const { tutor, requests } = makeTutor({ storage })
+  tutor.resume(savedSession())
+  FakeSocket.last.drop(LIVE_CLOSE_CODES.REPLACED)
+  await settle(tutor)
+  assert.equal(tutor.state.status, 'replaced')
+  assert.equal(tutor.session, null)
+  assert.equal(storage.store.has(LIVE_SESSION_STORAGE_KEY), false)
+  assert.equal(requests.some(r => r.method === 'DELETE'), false, 'the other tab keeps the room')
+  await tutor.start()
+  assert.equal(tutor.state.status, 'connecting')
+  assert.ok(tutor.session)
+  await tutor.stop()
+})
+
+test('reattach reconnects a detached session and republishes the board', async () => {
+  const { tutor, requests } = makeTutor()
+  tutor.resume(savedSession())
+  let socket = FakeSocket.last
+  socket.onopen()
+  socket.receive(JSON.stringify({ type: 'ready', snapshotSeq: 1, lastSeq: 1, viewers: 0 }))
+  await settle(tutor)
+  tutor.detach()
+  assert.equal(tutor.ws, null)
+  tutor.reattach()
+  socket = FakeSocket.last
+  assert.notEqual(socket.readyState, 3)
+  socket.onopen()
+  socket.receive(JSON.stringify({ type: 'ready', snapshotSeq: 2, lastSeq: 2, viewers: 0 }))
+  await settle(tutor)
+  assert.equal(tutor.state.status, 'live')
+  assert.equal(requests.filter(r => r.method === 'PUT').at(-1).seq, '3')
+  await tutor.stop()
+})
