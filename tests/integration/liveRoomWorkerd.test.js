@@ -268,3 +268,20 @@ test('replacing the tutor socket does not tell viewers the tutor went offline', 
   assert.equal((await viewer.nextJson('tutor')).connected, false)
   viewer.ws.close()
 })
+
+test('unauthenticated tutor sockets are capped by closing the oldest', async () => {
+  const room = await createRoom()
+  const idle = []
+  for (let index = 0; index < 5; index += 1) {
+    const socket = openSocket(`/api/live/${room.id}/ws?role=tutor`)
+    await socket.opened
+    idle.push(socket)
+  }
+  // The fifth socket pushed out the oldest one.
+  assert.equal(await idle[0].closed, 4003)
+  // A newly opened tutor is never refused and can authenticate.
+  const { tutor, ready } = await openTutor(room)
+  assert.equal(ready.type, 'ready')
+  tutor.ws.close()
+  idle.slice(1).forEach(socket => socket.ws.close())
+})

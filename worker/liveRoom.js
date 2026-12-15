@@ -22,6 +22,9 @@ export const LIVE_MAX_VIEWERS = 60
 export const LIVE_MAX_STROKE_BYTES = 64 * 1024
 export const LIVE_STROKE_RATE = Object.freeze({ count: 20, windowMs: 10 * 1000 })
 export const LIVE_IDLE_TTL_MS = 12 * 60 * 60 * 1000
+// Tutor sockets must authenticate quickly; unauthenticated ones are few and short-lived.
+export const LIVE_MAX_PENDING_TUTORS = 4
+export const LIVE_AUTH_TIMEOUT_MS = 10 * 1000
 export const LIVE_CLOSE_CODES = Object.freeze({ ENDED: 4001, REPLACED: 4002, REJECTED: 4003 })
 
 const SNAPSHOT_CHUNK_BYTES = 512 * 1024
@@ -152,9 +155,12 @@ export class LiveRoom {
     if (!meta) return json({ error: 'not_found' }, 404)
     const role = url.searchParams.get('role') === 'tutor' ? 'pending' : 'viewer'
     if (role === 'viewer' && this._sockets('viewer').length >= LIVE_MAX_VIEWERS) return json({ error: 'full' }, 429)
+    // Make room by closing the oldest unauthenticated sockets rather than refusing,
+    // so idle connections from a viewer link cannot lock the real tutor out.
+    if (role === 'pending') this._dropStalePending({ keep: LIVE_MAX_PENDING_TUTORS - 1 })
     const { 0: client, 1: server } = new WebSocketPair()
     this.ctx.acceptWebSocket(server)
-    server.serializeAttachment({ role })
+    server.serializeAttachment(role === 'pending' ? { role, since: Date.now() } : { role })
     if (role === 'viewer') {
       const tutor = this._tutor()
       this._send(server, JSON.stringify({ type: 'hello', snapshotSeq: meta.snapshotSeq, tutor: Boolean(tutor),
@@ -168,9 +174,25 @@ export class LiveRoom {
     return new Response(null, { status: 101, webSocket: client })
   }
 
+  /** Closes tutor sockets that never authenticated in time, and the oldest beyond `keep`. */
+  _dropStalePending({ keep, now = Date.now() }) {
+    const pending = this._sockets('pending')
+      .map(ws => ({ ws, since: ws.deserializeAttachment()?.since || 0 }))
+      .sort((a, b) => b.since - a.since)
+    pending.forEach(({ ws, since }, index) => {
+      if (index < keep && now - since < LIVE_AUTH_TIMEOUT_MS) return
+      ws.serializeAttachment({ role: 'rejected' })
+      try { ws.close(LIVE_CLOSE_CODES.REJECTED, 'auth_timeout') } catch { /* already closing */ }
+    })
+  }
+
   async webSocketMessage(ws, message) {
     const attachment = ws.deserializeAttachment() || {}
     if (attachment.role === 'pending') {
+      if (Date.now() - (attachment.since || 0) >= LIVE_AUTH_TIMEOUT_MS) {
+        ws.close(LIVE_CLOSE_CODES.REJECTED, 'auth_timeout')
+        return
+      }
       let token = null
       try {
         const parsed = typeof message === 'string' ? JSON.parse(message) : null
@@ -194,7 +216,7 @@ export class LiveRoom {
       this._broadcastViewers(JSON.stringify({ type: 'tutor', connected: true }))
       return
     }
-    if (attachment.role === 'replaced') return
+    if (attachment.role === 'replaced' || attachment.role === 'rejected') return
     if (attachment.role !== 'tutor') {
       if (message === 'ping') return
       this._studentStroke(ws, attachment, message)
