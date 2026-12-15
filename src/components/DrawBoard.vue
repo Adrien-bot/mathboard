@@ -56,7 +56,7 @@ import { workspaceSafeArea } from "../board/layout/workspaceSafeArea.js";
 import { TexifyRegionController } from "../board/interactions/TexifyRegionController.js";
 import { markRaw, nextTick, toRaw } from "vue";
 import { plotSemanticProps } from '../plots/plotSpec.js';
-import { installMatrixFonts } from '../matrices/matrixFonts.js';
+import { applyBoardTheme, installBoardRendering } from '../board/presentation/boardRendering.js';
 import { Canvas, PencilBrush, Shadow, InteractiveFabricObject, ActiveSelection, Group } from "fabric";
 import { wheelZoomLevel } from "../board/viewport/wheelZoom.js";
 import * as fabric from "fabric";
@@ -236,7 +236,7 @@ export default {
     });
     this._pendingTransform = null;
     this._pendingText = null;
-    installMatrixFonts();
+    installBoardRendering();
     this._pencilGesture = false;
     this._selectionGesture = false;
     this._geometryEditing = null;
@@ -505,16 +505,8 @@ export default {
       });
     },
     syncAutoInk(config) {
-      const apply = (object) => {
-        if (!object) return;
-        if (this._boardObjectPolicy.isBoardGroup(object)
-          || this._boardObjectPolicy.isActiveSelection(object)) {
-          object.getObjects().forEach(apply);
-          return;
-        }
-        this._syncObjectAutoInk(object, config);
-      };
-      this.canvas.forEachObject(apply);
+      const services = { formulaRenderer: this._formulaRenderer, boardObjectPolicy: this._boardObjectPolicy };
+      this.canvas.forEachObject((object) => applyBoardTheme(object, config, services));
     },
     markPathInk({ path }) {
       if (!path) return;
