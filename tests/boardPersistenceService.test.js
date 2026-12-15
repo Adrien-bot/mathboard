@@ -878,3 +878,41 @@ test('edits kept at page hide are dropped when another tab saved the board since
   assert.equal(localStorage.getItem(PENDING_SAVE_KEY_PREFIX + boardId), null)
   next.dispose()
 })
+
+test('a page-hide copy that cannot be built opens the stored board instead of failing', async () => {
+  const { repository, boardId, localStorage } = await boardWithUnsavedStroke()
+  const raw = JSON.parse(localStorage.getItem(PENDING_SAVE_KEY_PREFIX + boardId))
+  raw.document = { ...raw.document, objects: [{ id: 'broken', type: 'no-such-type' }] }
+  localStorage.setItem(PENDING_SAVE_KEY_PREFIX + boardId, JSON.stringify(raw))
+  const canvas = makeCanvas()
+  const next = makeService({ canvas, repository, localStorage })
+  const warn = console.warn
+  console.warn = () => {}
+  try {
+    await next.openBoard(boardId)
+  } finally {
+    console.warn = warn
+  }
+  assert.deepEqual(canvas.getObjects(), [])
+  assert.equal(next.boardId, boardId)
+  assert.equal(next.status.state, SAVE_STATES.CLEAN)
+  assert.equal(localStorage.getItem(PENDING_SAVE_KEY_PREFIX + boardId), null)
+  next.dispose()
+})
+
+test('a page-hide copy is kept when opening the board is interrupted', async () => {
+  const { repository, boardId, localStorage } = await boardWithUnsavedStroke()
+  let current = 0
+  let checks = 0
+  const lifecycle = {
+    transition: operation => operation(++current),
+    // Another board is opened while this one is being built: only the final
+    // check before installing fails.
+    assertTransition: () => (checks += 1) < 3,
+    dispose() {},
+  }
+  const next = makeService({ canvas: makeCanvas(), repository, localStorage, lifecycle })
+  await assert.rejects(next.openBoard(boardId))
+  assert.ok(localStorage.getItem(PENDING_SAVE_KEY_PREFIX + boardId), 'the unsaved edits survive for the next open')
+  next.dispose()
+})

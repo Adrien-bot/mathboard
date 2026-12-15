@@ -184,17 +184,22 @@ export class BoardPersistenceService {
     }
   }
 
-  _takePendingSave(boardId) {
-    const key = PENDING_SAVE_KEY_PREFIX + boardId
+  /** Reads the page-hide copy without removing it; it is removed once it is on the canvas. */
+  _readPendingSave(boardId) {
     try {
-      const raw = this._localStorage?.getItem?.(key)
+      const raw = this._localStorage?.getItem?.(PENDING_SAVE_KEY_PREFIX + boardId)
       if (!raw) return null
-      this._localStorage.removeItem(key)
       const pending = JSON.parse(raw)
-      return pending?.document && Number.isSafeInteger(pending.baseRevision) ? pending : null
+      if (pending?.document && Number.isSafeInteger(pending.baseRevision)) return pending
     } catch {
-      return null
+      /* unreadable: dropped below */
     }
+    this._discardPendingSave(boardId)
+    return null
+  }
+
+  _discardPendingSave(boardId) {
+    try { this._localStorage?.removeItem?.(PENDING_SAVE_KEY_PREFIX + boardId) } catch { /* best effort */ }
   }
 
   _clearPendingSave(boardId, changeVersion) {
@@ -808,17 +813,36 @@ export class BoardPersistenceService {
 
     // Edits kept when the page was hidden apply only to the revision they were
     // made on; if another tab saved since, the stored board wins.
-    const pending = this._takePendingSave(boardId)
-    const restorePending = pending?.baseRevision === boardRevision(record)
+    const pending = this._readPendingSave(boardId)
+    let restorePending = pending?.baseRevision === boardRevision(record)
+    if (pending && !restorePending) this._discardPendingSave(boardId)
+    const install = document => replaceBoardFromDocument({
+      canvas: this._getCanvas(),
+      document,
+      buildFormula: this._buildFormula,
+      resetHistory: this._resetHistory,
+      suspendHistory: this._suspendHistory,
+      beforeInstall: () => { if (token) this._assertTransition(token) },
+    })
     try {
-      await replaceBoardFromDocument({
-        canvas: this._getCanvas(),
-        document: restorePending ? pending.document : record.document,
-        buildFormula: this._buildFormula,
-        resetHistory: this._resetHistory,
-        suspendHistory: this._suspendHistory,
-        beforeInstall: () => { if (token) this._assertTransition(token) },
-      })
+      if (restorePending) {
+        try {
+          await install(pending.document)
+        } catch (error) {
+          // Interrupted (another board was opened meanwhile) or the canvas is broken:
+          // keep the copy for the next open and let the caller handle it.
+          const interrupted = Boolean(token && this._lifecycle && !this._lifecycle.assertTransition(token))
+          if (interrupted || error instanceof BoardReplacementRollbackError || error instanceof BoardReplacementCommitError) throw error
+          // The copy itself cannot be built: open the stored board instead of failing.
+          console.warn('Unsaved edits from the last visit could not be restored.', error)
+          this._discardPendingSave(boardId)
+          restorePending = false
+          await install(record.document)
+        }
+        if (restorePending) this._discardPendingSave(boardId)
+      } else {
+        await install(record.document)
+      }
     } catch (error) {
       if (error instanceof BoardReplacementRollbackError || error instanceof BoardReplacementCommitError) {
         this._lifecycle?.dispose()
