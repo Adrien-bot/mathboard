@@ -180,7 +180,11 @@ export class LiveRoom {
         ws.close(LIVE_CLOSE_CODES.REJECTED, 'unauthorized')
         return
       }
-      for (const other of this._sockets('tutor')) other.close(LIVE_CLOSE_CODES.REPLACED, 'replaced')
+      for (const other of this._sockets('tutor')) {
+        // Re-tag first: its close event arrives later and must not report the tutor offline.
+        other.serializeAttachment({ role: 'replaced' })
+        try { other.close(LIVE_CLOSE_CODES.REPLACED, 'replaced') } catch { /* already closing */ }
+      }
       ws.serializeAttachment({ role: 'tutor', draw: false })
       const meta = await this._meta()
       // lastSeq lets a resumed tutor continue after every frame the relay still
@@ -190,6 +194,7 @@ export class LiveRoom {
       this._broadcastViewers(JSON.stringify({ type: 'tutor', connected: true }))
       return
     }
+    if (attachment.role === 'replaced') return
     if (attachment.role !== 'tutor') {
       if (message === 'ping') return
       this._studentStroke(ws, attachment, message)
@@ -262,7 +267,9 @@ export class LiveRoom {
 
   async webSocketClose(ws) {
     const attachment = ws.deserializeAttachment() || {}
-    if (attachment.role === 'tutor') this._broadcastViewers(JSON.stringify({ type: 'tutor', connected: false }))
+    if (attachment.role === 'tutor' && !this._sockets('tutor').some(other => other !== ws)) {
+      this._broadcastViewers(JSON.stringify({ type: 'tutor', connected: false }))
+    }
     if (attachment.role === 'viewer') this._announceViewerCount(ws)
   }
 

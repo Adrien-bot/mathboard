@@ -47,7 +47,7 @@ function openSocket(path) {
   const closed = new Promise(resolve => { ws.onclose = event => resolve(event.code) })
   const opened = new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject })
   return {
-    ws, opened, closed,
+    ws, opened, closed, messages,
     next: () => messages.length ? Promise.resolve(messages.shift())
       : new Promise(resolve => waiters.push(resolve)),
     async nextJson(type) {
@@ -239,4 +239,32 @@ test('a resumed tutor learns the last held sequence and cannot reuse older ones'
   assert.equal((await viewer.nextJson('snapshot')).seq, 1206)
   viewer.ws.close()
   second.tutor.ws.close()
+})
+
+test('replacing the tutor socket does not tell viewers the tutor went offline', async () => {
+  const room = await createRoom()
+  const key = generateLiveKey()
+  const first = await openTutor(room)
+  assert.equal((await putSnapshot(room, await encryptLiveFrame({}, key, { type: LIVE_FRAME_TYPES.SNAPSHOT, seq: 1 }), 1)).status, 200)
+  const viewer = openSocket(`/api/live/${room.id}/ws`)
+  assert.equal((await viewer.nextJson('hello')).tutor, true)
+  const second = await openTutor(room)
+  assert.equal(await first.tutor.closed, 4002)
+  second.tutor.ws.send(JSON.stringify({ type: 'allow-draw', allowed: true }))
+  const seen = []
+  for (;;) {
+    const message = await viewer.next()
+    if (message instanceof Uint8Array) continue
+    seen.push(message)
+    if (message.type === 'draw') break
+  }
+  // Give a late close event from the old socket time to arrive.
+  await new Promise(resolve => setTimeout(resolve, 500))
+  seen.push(...viewer.messages.splice(0).filter(message => !(message instanceof Uint8Array)))
+  assert.equal(seen.some(message => message.type === 'tutor' && message.connected === false), false)
+
+  // Once the only tutor leaves, viewers are told.
+  second.tutor.ws.close()
+  assert.equal((await viewer.nextJson('tutor')).connected, false)
+  viewer.ws.close()
 })
