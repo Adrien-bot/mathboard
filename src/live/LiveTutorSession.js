@@ -18,9 +18,6 @@ const VIEW_INTERVAL_MS = 200
 const COMPACT_AFTER_PATCHES = 50
 const COMPACT_IDLE_MS = 60 * 1000
 const MAX_PATCH_FRAME_BYTES = 256 * 1024
-// After a reload the tutor no longer knows the last sequence it sent; jumping past
-// every patch the relay may still hold makes viewers resynchronise cleanly.
-const RESUME_SEQ_GAP = 1000
 
 export class LiveSessionError extends Error {
   constructor(message) {
@@ -138,7 +135,8 @@ export class LiveTutorSession {
   resume(saved) {
     this.stopped = false
     this.session = saved
-    this.seq = RESUME_SEQ_GAP
+    // The relay reports the last sequence it holds in 'ready'; continue from there.
+    this.seq = 0
     this._begin()
   }
 
@@ -166,7 +164,7 @@ export class LiveTutorSession {
       try { message = JSON.parse(event.data) } catch { return }
       if (message.type === 'ready') {
         this.reconnectDelay = 1000
-        if (Number.isInteger(message.snapshotSeq)) this.seq = Math.max(this.seq, message.snapshotSeq)
+        this._advanceSeq(Number.isInteger(message.lastSeq) ? message.lastSeq : message.snapshotSeq)
         this._setState({ status: 'live', viewers: message.viewers || 0, error: '' })
         ws.send(JSON.stringify({ type: 'allow-draw', allowed: this.state.allowDrawing }))
         // A fresh snapshot after every (re)connection covers anything missed offline.
@@ -175,6 +173,10 @@ export class LiveTutorSession {
         this.viewChanged()
       } else if (message.type === 'viewers') {
         this._setState({ viewers: message.count })
+      } else if (message.type === 'stale-seq') {
+        // Another tab of this session sent newer frames: continue after them with a fresh board.
+        this._advanceSeq(message.lastSeq)
+        this.documentChanged({ reset: true })
       } else if (message.type === 'need-snapshot') {
         this._enqueue(() => this._snapshot({ reset: false }))
       }
@@ -196,6 +198,10 @@ export class LiveTutorSession {
       this._schedule('reconnect', this.reconnectDelay, () => this._connect())
       this.reconnectDelay = Math.min(this.reconnectDelay * 2, 15000)
     }
+  }
+
+  _advanceSeq(lastSeq) {
+    if (Number.isInteger(lastSeq) && lastSeq > this.seq) this.seq = lastSeq
   }
 
   _open() {
@@ -275,6 +281,13 @@ export class LiveTutorSession {
       }
       if (response?.status === 401 || response?.status === 410) {
         this._end('This live session has ended.')
+        return
+      }
+      if (response?.status === 409) {
+        const body = await response.json().catch(() => null)
+        this._advanceSeq(body?.lastSeq)
+        this.pendingReset = true
+        this._schedule('change', UNSTABLE_RETRY_MS, () => this._flushChange())
         return
       }
       this.pendingReset = true

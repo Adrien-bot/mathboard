@@ -114,6 +114,13 @@ export class LiveRoom {
     if (tutor) this._send(tutor, JSON.stringify({ type: 'viewers', count }))
   }
 
+  /** Highest sequence the relay holds: the snapshot's or the newest pending patch's. */
+  async _lastSeq(meta) {
+    const newest = await this.ctx.storage.list({ prefix: 'p:', reverse: true, limit: 1 })
+    const pendingSeq = newest.size ? Number([...newest.keys()][0].slice(2)) : 0
+    return Math.max(meta?.snapshotSeq ?? 0, pendingSeq)
+  }
+
   async _authorize(token) {
     const meta = await this._meta()
     if (!meta || !token) return false
@@ -176,8 +183,10 @@ export class LiveRoom {
       for (const other of this._sockets('tutor')) other.close(LIVE_CLOSE_CODES.REPLACED, 'replaced')
       ws.serializeAttachment({ role: 'tutor', draw: false })
       const meta = await this._meta()
+      // lastSeq lets a resumed tutor continue after every frame the relay still
+      // holds, instead of reusing sequence numbers an earlier tab already sent.
       this._send(ws, JSON.stringify({ type: 'ready', snapshotSeq: meta?.snapshotSeq ?? null,
-        viewers: this._sockets('viewer').length }))
+        lastSeq: await this._lastSeq(meta), viewers: this._sockets('viewer').length }))
       this._broadcastViewers(JSON.stringify({ type: 'tutor', connected: true }))
       return
     }
@@ -211,6 +220,15 @@ export class LiveRoom {
     }
     if (header.type !== LIVE_FRAME_TYPES.PATCH) {
       this._send(ws, JSON.stringify({ type: 'error', error: 'invalid_frame' }))
+      return
+    }
+    const meta = await this._meta()
+    // Already contained in the stored snapshot (a patch that raced a compaction): drop it.
+    if (header.seq <= (meta?.snapshotSeq ?? 0)) return
+    const lastSeq = await this._lastSeq(meta)
+    if (header.seq <= lastSeq) {
+      // Sequence numbers only move forward; tell the tutor where to continue.
+      this._send(ws, JSON.stringify({ type: 'stale-seq', lastSeq }))
       return
     }
     const pending = await this.ctx.storage.list({ prefix: 'p:', limit: LIVE_MAX_PENDING_PATCHES + 1 })
@@ -263,6 +281,8 @@ export class LiveRoom {
     }
     if (bytes.byteLength > LIVE_MAX_SNAPSHOT_BYTES) return json({ error: 'too_large' }, 413)
     const meta = await this._meta()
+    const lastSeq = await this._lastSeq(meta)
+    if (seq < lastSeq) return json({ error: 'stale_seq', lastSeq }, 409)
     const chunks = {}
     let count = 0
     for (let offset = 0; offset < bytes.byteLength; offset += SNAPSHOT_CHUNK_BYTES) {

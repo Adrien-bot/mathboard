@@ -207,3 +207,36 @@ test('student strokes reach the tutor only while drawing is allowed, rate-limite
   late.ws.close()
   tutor.ws.close()
 })
+
+test('a resumed tutor learns the last held sequence and cannot reuse older ones', async () => {
+  const room = await createRoom()
+  const key = generateLiveKey()
+  const first = await openTutor(room)
+  const snapshot = seq => encryptLiveFrame({ objects: [] }, key, { type: LIVE_FRAME_TYPES.SNAPSHOT, seq })
+  const patch = seq => encryptLiveFrame({ upserts: [], removes: [] }, key, { type: LIVE_FRAME_TYPES.PATCH, seq })
+  assert.equal((await putSnapshot(room, await snapshot(1200), 1200)).status, 200)
+  for (let seq = 1201; seq <= 1205; seq += 1) first.tutor.ws.send(await patch(seq))
+  const viewer = openSocket(`/api/live/${room.id}/ws`)
+  await viewer.nextJson('hello')
+  // Wait until the relay has stored all five patches.
+  for (let count = 0; count < 5;) if ((await viewer.next()) instanceof Uint8Array) count += 1
+
+  const second = await openTutor(room)
+  assert.equal(await first.tutor.closed, 4002)
+  assert.equal(second.ready.snapshotSeq, 1200)
+  assert.equal(second.ready.lastSeq, 1205)
+
+  // A reused sequence is refused with the place to continue from.
+  second.tutor.ws.send(await patch(1203))
+  assert.deepEqual(await second.tutor.nextJson('stale-seq'), { type: 'stale-seq', lastSeq: 1205 })
+  // A patch already inside the stored snapshot is dropped quietly.
+  second.tutor.ws.send(await patch(1100))
+  // An older snapshot is refused too.
+  const stale = await putSnapshot(room, await snapshot(1204), 1204)
+  assert.equal(stale.status, 409)
+  assert.equal((await stale.json()).lastSeq, 1205)
+  assert.equal((await putSnapshot(room, await snapshot(1206), 1206)).status, 200)
+  assert.equal((await viewer.nextJson('snapshot')).seq, 1206)
+  viewer.ws.close()
+  second.tutor.ws.close()
+})
