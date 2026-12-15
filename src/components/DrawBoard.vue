@@ -105,13 +105,10 @@ import {
   gestureObjects,
 } from "../history/commandLog";
 import { BoardHistory } from "../history/BoardHistory.js";
-import { materializeBoardObject, disposeMaterializedObject } from "../board/objects/materialize.js";
-import { validateCreateSpec } from "../board/objects/validateCreateSpec.js";
-import { normalizeCreateOrigins } from "../board/objects/normalizeCreateOrigins.js";
 import { SelectionMutations } from "../board/interactions/SelectionMutations.js";
 import { ShapeGesture } from "../board/interactions/ShapeGesture.js";
-import { EraserGesture, isPenEraserEvent, STROKE_ERASER_RADIUS_PX } from '../board/interactions/EraserGesture.js';
-import { isCuttableStroke } from '../board/interactions/strokeErasing.js';
+import { EraserToolController } from '../board/interactions/EraserToolController.js';
+import { insertStudentStroke } from '../live/insertStudentStroke.js';
 import { TextInsertionSession } from "../board/interactions/TextInsertionSession.js";
 import { PanGesture } from "../board/interactions/PanGesture.js";
 import { createBoardOperationAnalytics } from "../board/analytics/BoardOperationAnalytics.js";
@@ -161,16 +158,6 @@ const DEFAULT_BRUSH_CONFIG = {
   shadowOffsetY: 0,
   shadowColor: "#000000"
 };
-
-// Everything a person draws or places; never the transient ActiveSelection.
-const ERASER_CURSOR = (() => {
-  const r = STROKE_ERASER_RADIUS_PX;
-  const size = 2 * r + 4;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}">`
-    + `<circle cx="${r + 2}" cy="${r + 2}" r="${r}" fill="rgba(255,255,255,0.35)" stroke="#555" stroke-width="1.5"/></svg>`;
-  return `url("data:image/svg+xml,${encodeURIComponent(svg)}") ${r + 2} ${r + 2}, crosshair`;
-})();
-const ERASABLE_KINDS = new Set(['path', 'shape', 'text', 'formula', 'plot', 'group', 'matrix']);
 
 const CURSOR_TYPES = {
   grab: 'grab',
@@ -298,29 +285,20 @@ export default {
      * Live viewing (fork): add a student's pen stroke as a normal board object
      * that the tutor can select and delete, but outside the tutor's undo history.
      */
-    async addLiveStudentStroke(spec) {
-      if (!this.canvas || !this.sessionReady || !this._isBoardInteractionStable()) {
-        throw Object.assign(new Error('Board is busy.'), { code: 'board_busy' });
-      }
-      validateCreateSpec(spec);
-      const canvas = this.canvas;
-      const object = await materializeBoardObject(normalizeCreateOrigins(spec), {
-        buildFormula: () => { throw new Error('Student strokes cannot contain formulas.'); },
+    addLiveStudentStroke(spec) {
+      return insertStudentStroke(spec, {
+        getCanvas: () => (this.sessionReady ? this.canvas : null),
+        isStable: () => this._isBoardInteractionStable(),
+        policy: this._boardObjectPolicy,
+        assignIds: (object) => regenerateMathBoardObjectIds([object], { boardObjectPolicy: this._boardObjectPolicy }),
+        prepare: (object) => {
+          this._applyBoardDefaultInkToObjectTree(object);
+          applySelectionObjectChrome(object, selectionObjectChromeForBoard(this.boardTheme));
+        },
+        runOutsideHistory: (fn) => this._boardHistory.runSuspended(fn),
+        getId: getMathBoardObjectId,
+        onAdded: () => this._notifyDocumentChanged(),
       });
-      if (this.canvas !== canvas || !this._isBoardInteractionStable()) {
-        disposeMaterializedObject(object);
-        throw Object.assign(new Error('Board is busy.'), { code: 'board_busy' });
-      }
-      regenerateMathBoardObjectIds([object], { boardObjectPolicy: this._boardObjectPolicy });
-      this._applyBoardDefaultInkToObjectTree(object);
-      applySelectionObjectChrome(object, selectionObjectChromeForBoard(this.boardTheme));
-      // Follow the active tool: other objects already carry its selectable flag.
-      const peer = canvas.getObjects().find(other => !this._boardObjectPolicy.isActiveSelection(other));
-      if (peer) object.selectable = peer.selectable;
-      this._boardHistory.runSuspended(() => canvas.add(object));
-      canvas.requestRenderAll();
-      this._notifyDocumentChanged();
-      return getMathBoardObjectId(object);
     },
     _ensureObjectId(object) {
       if (!object) return null;
@@ -444,7 +422,7 @@ export default {
     _isBoardInteractionStable() {
       if (!this.canvas) return false;
       if (this._shapeGesture?.isActive() || this._pencilGesture) return false;
-      if (this._eraserGesture?.isActive()) return false;
+      if (this._eraser?.isErasing()) return false;
       // Guard against stale reference: if the uncommitted text object is no longer
       // in editing mode (e.g. editing:exited event was missed due to tab focus loss
       // or a context switch), clear it so it does not permanently block mutations.
@@ -1465,74 +1443,14 @@ export default {
       this.refreshSelectionPanel();
     },
     enableErasing() {
-      this.canvas.isDrawingMode = false;
-      this.canvas.selection = false;
-      this.canvas.discardActiveObject();
-      this.setObjectsSelectable(false);
-      this._eraserGesture.activate();
-      // A ring the size of what the eraser removes from a stroke.
-      this._cursorsBeforeEraser = { defaultCursor: this.canvas.defaultCursor, hoverCursor: this.canvas.hoverCursor };
-      this.canvas.defaultCursor = ERASER_CURSOR;
-      this.canvas.hoverCursor = ERASER_CURSOR;
-      this.canvas.setCursor(ERASER_CURSOR);
+      this._eraser.activate();
     },
     disableErasing() {
-      if (!this._eraserGesture?.active) return;
-      this._eraserGesture.deactivate();
-      if (this._cursorsBeforeEraser) {
-        Object.assign(this.canvas, this._cursorsBeforeEraser);
-        this.canvas.setCursor(this.canvas.defaultCursor);
-        this._cursorsBeforeEraser = null;
-      }
-      this.canvas.selection = true;
-      this.setObjectsSelectable(true);
-    },
-    /**
-     * Flipping the pen to its eraser end erases for that stroke, whatever the
-     * selected tool. The pointer events are taken before Fabric sees them, so
-     * the selected tool never starts a stroke or a selection.
-     */
-    onPenEraserDown(event) {
-      if (!isPenEraserEvent(event) || this._penEraser || !this.sessionReady) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      const view = this.canvas.upperCanvasEl.ownerDocument.defaultView;
-      const point = (e) => this.canvas.getScenePoint(e);
-      const move = (e) => {
-        if (e.pointerId !== event.pointerId) return;
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        this._eraserGesture.extend(point(e));
-      };
-      const up = (e) => {
-        if (e.pointerId !== event.pointerId) return;
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        this._stopPenEraser(e.type === 'pointerup');
-      };
-      this._penEraser = { view, move, up };
-      view.addEventListener('pointermove', move, true);
-      view.addEventListener('pointerup', up, true);
-      view.addEventListener('pointercancel', up, true);
-      this.canvas.discardActiveObject();
-      this._eraserGesture.begin(point(event));
-    },
-    _stopPenEraser(commit = false) {
-      const session = this._penEraser;
-      if (!session) return;
-      this._penEraser = null;
-      session.view.removeEventListener('pointermove', session.move, true);
-      session.view.removeEventListener('pointerup', session.up, true);
-      session.view.removeEventListener('pointercancel', session.up, true);
-      if (commit) this._eraserGesture.finish();
-      else this._eraserGesture.cancel();
+      this._eraser?.deactivate();
     },
     cancelTransientAction() {
       if (this.cancelInProgressShape()) return true;
-      if (this._eraserGesture?.isActive()) {
-        this._eraserGesture.cancel();
-        return true;
-      }
+      if (this._eraser?.cancel()) return true;
       if (this._cancelGeometryTransform()) return true;
       if (this._texifyRegion?.cancelGesture()) return true;
       return this.clearSelection();
@@ -1788,14 +1706,13 @@ export default {
         onRegion: (region) => this.$emit('texify-region', region),
         onEmpty: () => this.$emit('texify-empty'),
       });
-      this._eraserGesture = new EraserGesture({
+      this._eraser = new EraserToolController({
         canvas: this.canvas,
-        isErasable: (object) => ERASABLE_KINDS.has(this._boardObjectPolicy.kindOf(object)),
-        isCuttable: (object) => this._boardObjectPolicy.isPath(object) && isCuttableStroke(object),
+        policy: this._boardObjectPolicy,
         onErase: (result) => this._selectionMutations.commitErase(result),
+        setObjectsSelectable: (selectable) => this.setObjectsSelectable(selectable),
+        isReady: () => this.sessionReady,
       });
-      this._onPenEraserDown = (event) => this.onPenEraserDown(event);
-      this.canvas.upperCanvasEl.addEventListener('pointerdown', this._onPenEraserDown, true);
       this._panGesture = new PanGesture({
         canvas: this.canvas,
         canStartMiddle: () => this.sessionReady,
@@ -1886,9 +1803,7 @@ export default {
     this._clearGeometryEditing();
     this._shapeGesture?.dispose();
     this._texifyRegion?.dispose();
-    this._eraserGesture?.deactivate();
-    this.canvas?.upperCanvasEl?.removeEventListener('pointerdown', this._onPenEraserDown, true);
-    this._stopPenEraser();
+    this._eraser?.dispose();
     this._textInsertion?.dispose();
     this._panGesture?.dispose();
     this.$refs.boardRoot.removeEventListener('wheel', this.onWheelZoom);
@@ -1952,7 +1867,7 @@ export default {
       this.canvas.requestRenderAll();
     },
     selectedTool(newTool) {
-      this._stopPenEraser();
+      this._eraser?.stopPenEraser();
       this.applyTool(newTool);
     },
     selectionPanelSuspended() {
