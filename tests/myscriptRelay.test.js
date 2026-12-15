@@ -82,3 +82,20 @@ test('with site keys, the engine sends only the passphrase to this site and expl
   reply = new Response(JSON.stringify({ error: 'not_configured' }), { status: 503 })
   await assert.rejects(engine.recognize(input), /no MyScript keys set up/)
 })
+
+test('the status endpoint tells whether site keys exist, and nothing more', async () => {
+  const { handleMyScriptRelayStatus } = await import('../worker/myscriptRelay.js')
+  const get = (env) => handleMyScriptRelayStatus(new Request(ORIGIN + '/api/myscript/status'), env).json()
+  assert.deepEqual(await get(ENV), { configured: true })
+  assert.deepEqual(await get({ ...ENV, MYSCRIPT_RELAY_PASSPHRASE: 'short' }), { configured: false })
+  assert.deepEqual(await get({}), { configured: false })
+})
+
+test('a failed connection names where it went', async () => {
+  const engine = new MyScriptEngine({
+    getKeys: () => ({ applicationKey: 'a', hmacKey: 'b' }),
+    fetchImpl: async () => { throw new TypeError('NetworkError when attempting to fetch resource.') },
+  })
+  const input = { strokes: [[{ x: 0, y: 0 }]], bounds: { left: 0, top: 0, width: 1, height: 1 } }
+  await assert.rejects(engine.recognize(input), /Couldn't reach MyScript \(cloud\.myscript\.com\) \(NetworkError/)
+})

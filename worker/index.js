@@ -7,7 +7,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 // This Worker handles opaque encrypted snapshots only. It never receives decryption keys.
 import { MAX_CIPHERTEXT_BYTES, SHARE_ID_PATTERN, storeShareCiphertext } from './shareStorage.js'
 import { handleLiveRequest } from './liveRoom.js'
-import { MYSCRIPT_RELAY_PATH, handleMyScriptRelay } from './myscriptRelay.js'
+import { MYSCRIPT_RELAY_PATH, MYSCRIPT_RELAY_STATUS_PATH, handleMyScriptRelay, handleMyScriptRelayStatus } from './myscriptRelay.js'
 export { LiveRoom } from './liveRoom.js'
 const KEY_PREFIX = 'boards/'
 const PERMANENT_KEY_PREFIX = 'permanent/'
@@ -156,6 +156,7 @@ export default {
         return json({ error: 'unavailable' }, 503)
       }
     }
+    if (pathname === MYSCRIPT_RELAY_STATUS_PATH) return handleMyScriptRelayStatus(request, env)
     if (pathname === MYSCRIPT_RELAY_PATH) {
       try { return await handleMyScriptRelay(request, env, { allowedOrigin }) }
       catch {

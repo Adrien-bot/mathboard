@@ -28,7 +28,29 @@ import { TEXIFY_ENGINE_IDS, TEXIFY_ENGINE_LABELS } from '../texifySettings.js'
 export const MYSCRIPT_BATCH_URL = 'https://cloud.myscript.com/api/v4.0/iink/batch'
 /** This site's relay (worker/myscriptRelay.js), which signs with keys kept in Worker secrets. */
 export const MYSCRIPT_RELAY_URL = '/api/myscript/batch'
+export const MYSCRIPT_RELAY_STATUS_URL = '/api/myscript/status'
 const SAMPLE_INTERVAL_MS = 8
+
+let siteKeysCheck = null
+/** Whether this site's Worker holds MyScript keys (fork relay). Asked once per page. */
+export function hasSiteMyScriptKeys(fetchImpl = (...args) => globalThis.fetch(...args)) {
+  siteKeysCheck ??= Promise.resolve()
+    .then(() => fetchImpl(MYSCRIPT_RELAY_STATUS_URL, { credentials: 'omit', cache: 'no-store' }))
+    .then((response) => (response.ok ? response.json() : null))
+    .then((status) => status?.configured === true)
+    .catch(() => false)
+  return siteKeysCheck
+}
+
+/** A fetch that fails before any answer (offline, blocked host) gets a message that names where it went. */
+async function reach(fetchImpl, url, init, where) {
+  try {
+    return await fetchImpl(url, init)
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error
+    throw new Error(`Couldn't reach ${where} (${error?.message || 'network error'}).`, { cause: error })
+  }
+}
 const STROKE_GAP_MS = 120
 
 export async function signMyScriptBody(body, applicationKey, hmacKey, subtle = globalThis.crypto?.subtle) {
@@ -93,7 +115,7 @@ export class MyScriptEngine {
     if (keys?.relayPassphrase) return this._recognizeThroughRelay(body, keys.relayPassphrase, signal)
     if (!keys?.applicationKey || !keys?.hmacKey) throw new Error('Add your MyScript keys first.')
     const hmac = await signMyScriptBody(body, keys.applicationKey, keys.hmacKey, this._subtle)
-    const response = await this._fetch(MYSCRIPT_BATCH_URL, {
+    const response = await reach(this._fetch, MYSCRIPT_BATCH_URL, {
       method: 'POST',
       headers: {
         Accept: 'application/json,application/x-latex',
@@ -104,7 +126,7 @@ export class MyScriptEngine {
       body,
       credentials: 'omit',
       signal,
-    })
+    }, 'MyScript (cloud.myscript.com)')
     if (!response.ok) {
       const detail = await response.text().catch(() => '')
       if (response.status === 401 || response.status === 403) throw new Error('MyScript rejected the keys.')
@@ -115,7 +137,7 @@ export class MyScriptEngine {
   }
 
   async _recognizeThroughRelay(body, passphrase, signal) {
-    const response = await this._fetch(MYSCRIPT_RELAY_URL, {
+    const response = await reach(this._fetch, MYSCRIPT_RELAY_URL, {
       method: 'POST',
       headers: {
         Accept: 'application/json,application/x-latex',
@@ -125,7 +147,7 @@ export class MyScriptEngine {
       body,
       credentials: 'omit',
       signal,
-    })
+    }, "this site's MyScript relay")
     if (!response.ok) {
       const { error } = await response.clone().json().catch(() => ({}))
       if (error === 'wrong_passphrase') throw new Error('The site passphrase was not accepted.')

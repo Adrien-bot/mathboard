@@ -10,6 +10,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 import { MYSCRIPT_BATCH_URL, signMyScriptBody } from '../src/texify/engines/MyScriptEngine.js'
 
 export const MYSCRIPT_RELAY_PATH = '/api/myscript/batch'
+export const MYSCRIPT_RELAY_STATUS_PATH = '/api/myscript/status'
 export const MIN_PASSPHRASE_LENGTH = 16
 const MAX_BODY_BYTES = 512 * 1024
 const HEADERS = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }
@@ -39,18 +40,25 @@ function isMathBatch(body) {
   }
 }
 
+const relayConfigured = (env) => Boolean(env.MYSCRIPT_APP_KEY?.trim() && env.MYSCRIPT_HMAC_KEY?.trim()
+  && (env.MYSCRIPT_RELAY_PASSPHRASE?.trim().length || 0) >= MIN_PASSPHRASE_LENGTH)
+
+/** Tells the settings whether to offer this site's keys; reveals nothing else. */
+export function handleMyScriptRelayStatus(request, env) {
+  if (request.method !== 'GET') return json({ error: 'method_not_allowed' }, 405)
+  return json({ configured: relayConfigured(env) }, 200)
+}
+
 export async function handleMyScriptRelay(request, env, { allowedOrigin, fetchImpl = fetch } = {}) {
   const url = new URL(request.url)
   if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405)
   // Same-origin only: the page that holds the passphrase is this site.
   if (!allowedOrigin(request.headers.get('Origin'), url)) return json({ error: 'forbidden' }, 403)
 
-  const applicationKey = env.MYSCRIPT_APP_KEY?.trim()
-  const hmacKey = env.MYSCRIPT_HMAC_KEY?.trim()
-  const passphrase = env.MYSCRIPT_RELAY_PASSPHRASE?.trim()
-  if (!applicationKey || !hmacKey || !passphrase || passphrase.length < MIN_PASSPHRASE_LENGTH) {
-    return json({ error: 'not_configured' }, 503)
-  }
+  if (!relayConfigured(env)) return json({ error: 'not_configured' }, 503)
+  const applicationKey = env.MYSCRIPT_APP_KEY.trim()
+  const hmacKey = env.MYSCRIPT_HMAC_KEY.trim()
+  const passphrase = env.MYSCRIPT_RELAY_PASSPHRASE.trim()
   const given = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '').trim()
   if (!given || !(await samePassphrase(given, passphrase))) return json({ error: 'wrong_passphrase' }, 401)
 

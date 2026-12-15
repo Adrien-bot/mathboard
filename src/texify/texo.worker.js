@@ -164,7 +164,10 @@ function load(config, preferred = 'wasm') {
       return result
     })().catch((error) => {
       loading = null
-      throw error
+      // Say which step failed; download errors already name their host.
+      const message = String(error?.message || error)
+      if (/^Couldn't download/.test(message)) throw error
+      throw new Error(`Loading the on-device recognizer failed: ${message}`, { cause: error })
     })
   }
   return loading
