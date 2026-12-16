@@ -35,5 +35,23 @@
       "head_sampling_rate": 1
     },
     "redact_query_string": true
-  }
+  },
+  "ratelimits": [
+    {
+      "name": "LIVE_RATE_LIMITER",
+      "namespace_id": "24101",
+      "simple": {
+        "limit": 10,
+        "period": 60
+      }
+    },
+    {
+      "name": "MYSCRIPT_RATE_LIMITER",
+      "namespace_id": "24102",
+      "simple": {
+        "limit": 30,
+        "period": 60
+      }
+    }
+  ]
 }

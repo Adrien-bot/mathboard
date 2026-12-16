@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 */
 
 import { onBeforeUnmount, ref } from 'vue'
-import { LiveTutorSession } from './LiveTutorSession.js'
+import { LIVE_STATUS, LiveTutorSession } from './LiveTutorSession.js'
 
 /** Visible scene rectangle of a Fabric canvas: what the tutor currently sees. */
 export function visibleSceneRect(canvas) {
@@ -17,7 +17,7 @@ export function visibleSceneRect(canvas) {
 
 /** Tutor-side state for live viewing (fork feature). */
 export function useLiveSession({ drawBoardRef, desktopRuntime }) {
-  const liveState = ref({ status: 'idle', viewers: 0, url: '', error: '' })
+  const liveState = ref({ status: LIVE_STATUS.IDLE, viewers: 0, url: '', error: '' })
   const liveAvailable = !desktopRuntime && typeof WebSocket !== 'undefined'
   let session = null
   let canvas = null
@@ -39,7 +39,7 @@ export function useLiveSession({ drawBoardRef, desktopRuntime }) {
       onStudentStroke: spec => drawBoardRef.value.addLiveStudentStroke(spec),
       onState: state => {
         liveState.value = state
-        if (state.status === 'ended' || state.status === 'replaced' || state.status === 'idle') detach()
+        if ([LIVE_STATUS.ENDED, LIVE_STATUS.REPLACED, LIVE_STATUS.IDLE].includes(state.status)) detach()
       },
     })
     attachCanvas()
@@ -62,7 +62,7 @@ export function useLiveSession({ drawBoardRef, desktopRuntime }) {
     session = null
     detach()
     if (current) await current.stop()
-    liveState.value = { status: 'idle', viewers: 0, url: '', error: '' }
+    liveState.value = { status: LIVE_STATUS.IDLE, viewers: 0, url: '', error: '' }
   }
 
   /** Reconnect a session that was running before this tab reloaded. */
@@ -76,9 +76,21 @@ export function useLiveSession({ drawBoardRef, desktopRuntime }) {
   const setLiveAllowDrawing = allowed => session?.setAllowDrawing(allowed)
 
   const onPageHide = () => session?.detach()
-  if (typeof window !== 'undefined') window.addEventListener('pagehide', onPageHide)
+  // Restored from the back/forward cache: the page never reloaded, so reconnect here.
+  const onPageShow = event => {
+    if (!event.persisted || !session?.session) return
+    attachCanvas()
+    session.reattach()
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pagehide', onPageHide)
+    window.addEventListener('pageshow', onPageShow)
+  }
   onBeforeUnmount(() => {
-    if (typeof window !== 'undefined') window.removeEventListener('pagehide', onPageHide)
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('pagehide', onPageHide)
+      window.removeEventListener('pageshow', onPageShow)
+    }
     session?.detach()
     detach()
   })

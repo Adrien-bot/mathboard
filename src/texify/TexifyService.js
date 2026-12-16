@@ -49,7 +49,7 @@ export const TEXO_ATTEMPTS = 4
 
 /**
  * Picks engines, runs one recognition attempt at a time and filters the output.
- * Retry walks the plan: more on-device samples, then the other engine.
+ * Retry walks the plan: the current engine's remaining attempts, then the next engine.
  */
 export class TexifyService {
   /** @param {{engines: TexifyEngine[], settings?: object, validateLatex?: (latex: string) => boolean|Promise<boolean>, deadlineMs?: number}} options */
@@ -70,15 +70,18 @@ export class TexifyService {
     return () => unsubscribers.forEach((unsubscribe) => unsubscribe?.())
   }
 
+  /**
+   * Engines in the order they are tried, each with how many attempts it gets.
+   * Retrying walks one engine's attempts; falling back moves to the next engine.
+   * @returns {Array<{engine: TexifyEngine, attempts: number}>}
+   */
   plan() {
     const texo = this.engine(TEXIFY_ENGINE_IDS.TEXO)
     const myscript = this.engine(TEXIFY_ENGINE_IDS.MYSCRIPT)
-    const texoSteps = texo ? Array.from({ length: TEXO_ATTEMPTS }, (_, attempt) => ({ engine: texo, attempt })) : []
-    const myscriptSteps = myscript?.available ? [{ engine: myscript, attempt: 0 }] : []
+    const onDevice = texo ? [{ engine: texo, attempts: TEXO_ATTEMPTS }] : []
+    const cloud = myscript?.available ? [{ engine: myscript, attempts: 1 }] : []
     const preferred = this._settings?.get().engine
-    return preferred === TEXIFY_ENGINE_IDS.MYSCRIPT && myscriptSteps.length
-      ? [...myscriptSteps, ...texoSteps]
-      : [...texoSteps, ...myscriptSteps]
+    return preferred === TEXIFY_ENGINE_IDS.MYSCRIPT && cloud.length ? [...cloud, ...onDevice] : [...onDevice, ...cloud]
   }
 
   /** Times the on-device recognizer on CPU and GPU again at its next use. */
@@ -94,43 +97,46 @@ export class TexifyService {
   }
 
   createSession(input) {
-    const steps = this.plan()
+    const plan = this.plan()
     const seen = new Set()
-    let cursor = 0
+    let engineIndex = 0
+    let attempt = 0
+    const remaining = () => plan.slice(engineIndex).reduce((sum, step) => sum + step.attempts, 0) - attempt
+    const nextEngine = () => { engineIndex += 1; attempt = 0 }
     return {
       input,
-      get remaining() { return steps.length - cursor },
+      get remaining() { return remaining() },
       /**
        * Resolves the next new, renderable candidate, or null when the plan is
        * exhausted. `onLoading(engine)` fires before a first-time model download.
        */
       next: async ({ signal, onLoading } = {}) => {
         let lastError = null
-        while (cursor < steps.length) {
-          const { engine, attempt } = steps[cursor]
-          cursor += 1
-          try {
-            if (!engine.ready && typeof engine.preload === 'function') {
-              onLoading?.(engine)
-              await withDeadline(engine.preload(), TEXIFY_PRELOAD_DEADLINE_MS, signal, 'Loading the recognizer took too long.')
-            }
-            // Each attempt gets its own signal: a timeout stops that attempt's work in the engine too.
-            const attemptController = new AbortController()
-            const stopAttempt = () => attemptController.abort()
-            signal?.addEventListener('abort', stopAttempt, { once: true })
-            let raw
+        while (engineIndex < plan.length) {
+          const { engine, attempts } = plan[engineIndex]
+          if (attempt >= attempts) {
+            nextEngine()
+            continue
+          }
+          if (!engine.ready && typeof engine.preload === 'function') {
+            onLoading?.(engine)
             try {
-              raw = await withDeadline(engine.recognize(input, { attempt, signal: attemptController.signal }), this._deadlineMs, signal)
+              await withDeadline(engine.preload(), TEXIFY_PRELOAD_DEADLINE_MS, signal, 'Loading the recognizer took too long.')
             } catch (error) {
-              stopAttempt()
-              throw error
-            } finally {
-              signal?.removeEventListener('abort', stopAttempt)
+              if (isTexifyCancellation(error)) throw error
+              // A model that cannot load is not retried: fall back to the next engine.
+              lastError = error
+              nextEngine()
+              continue
             }
-            const latex = normalizeRecognizedLatex(raw)
+          }
+          const current = attempt
+          attempt += 1
+          try {
+            const latex = await this._attempt(engine, input, current, signal)
             if (!latex || seen.has(latex) || !(await this._validate(latex))) continue
             seen.add(latex)
-            return { latex, engineId: engine.id, attempt }
+            return { latex, engineId: engine.id, attempt: current }
           } catch (error) {
             if (isTexifyCancellation(error)) throw error
             lastError = error
@@ -139,6 +145,22 @@ export class TexifyService {
         if (lastError && !seen.size) throw lastError
         return null
       },
+    }
+  }
+
+  /** One recognition with its own deadline; a timeout stops that attempt's work in the engine too. */
+  async _attempt(engine, input, attempt, signal) {
+    const attemptController = new AbortController()
+    const stopAttempt = () => attemptController.abort()
+    signal?.addEventListener('abort', stopAttempt, { once: true })
+    try {
+      return normalizeRecognizedLatex(
+        await withDeadline(engine.recognize(input, { attempt, signal: attemptController.signal }), this._deadlineMs, signal))
+    } catch (error) {
+      stopAttempt()
+      throw error
+    } finally {
+      signal?.removeEventListener('abort', stopAttempt)
     }
   }
 

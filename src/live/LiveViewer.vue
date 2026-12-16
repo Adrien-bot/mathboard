@@ -55,11 +55,10 @@ import { StaticCanvas } from 'fabric'
 import ZoomPanel from '../components/ZoomPanel.vue'
 import { MATHBOARD_SERVICES } from '../core/serviceKeys.js'
 import { materializeBoardObject, disposeMaterializedObject } from '../board/objects/materialize.js'
-import { configureStrokeRendering } from '../board/objects/strokeRendering.js'
 import { migrateBoardDocument } from '../board/persistence/migrateBoardDocument.js'
 import { validateBoardDocument, boardDocumentVersionForObjects, BOARD_DOCUMENT_FORMAT } from '../board/persistence/schema.js'
 import { createBoardGridPattern } from '../board/presentation/createBoardGridPattern.js'
-import { syncObjectAutoInk } from '../config/colors.js'
+import { applyBoardTheme, prepareObjectForDisplay } from '../board/presentation/boardRendering.js'
 import { BOARD_THEMES, cycleBoardTheme, loadThemePreferences, uiThemeForBoardTheme } from '../config/themes.js'
 import { buildFormulaFromSemanticSpec } from '../formulas/buildFormulaFromSemanticSpec.js'
 import { MIN_BOARD_ZOOM, MAX_BOARD_ZOOM, wheelZoomLevel } from '../board/viewport/wheelZoom.js'
@@ -203,9 +202,8 @@ export default {
           defaultInk: BOARD_THEMES[this.themeName].defaultInk,
         }),
       })
-      this.applyTheme(object)
+      prepareObjectForDisplay(object, BOARD_THEMES[this.themeName], this.services)
       object.set({ selectable: false, evented: false })
-      configureStrokeRendering(object, this.services.boardObjectPolicy)
       return markRaw(object)
     },
     async buildMany(nodes) {
@@ -290,15 +288,7 @@ export default {
       }
     },
     applyTheme(object) {
-      const theme = BOARD_THEMES[this.themeName]
-      const update = target => {
-        syncObjectAutoInk(target, theme, {
-          formulaRenderer: this.services.formulaRenderer,
-          objectPolicy: this.services.boardObjectPolicy,
-        })
-        target.getObjects?.().forEach(update)
-      }
-      update(object)
+      applyBoardTheme(object, BOARD_THEMES[this.themeName], this.services)
     },
     cycleTheme() {
       this.themeName = cycleBoardTheme(this.themeName)

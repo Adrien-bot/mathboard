@@ -13,14 +13,48 @@ export const LIVE_SESSION_STORAGE_KEY = 'mathboard.liveSession'
 export const LIVE_CLOSE_CODES = Object.freeze({ ENDED: 4001, REPLACED: 4002, REJECTED: 4003 })
 const API_PATH = '/api/live'
 const CHANGE_DEBOUNCE_MS = 120
+// Serialising and diffing the board runs on the main thread (~30 ms per 300 long
+// strokes measured in Node). The wait between flushes grows with that cost so a
+// large board never spends more than about a quarter of the time publishing.
+const MAX_CHANGE_DEBOUNCE_MS = 1000
+const DEBOUNCE_PER_FLUSH_COST = 3
 const UNSTABLE_RETRY_MS = 250
 const VIEW_INTERVAL_MS = 200
 const COMPACT_AFTER_PATCHES = 50
 const COMPACT_IDLE_MS = 60 * 1000
 const MAX_PATCH_FRAME_BYTES = 256 * 1024
-// After a reload the tutor no longer knows the last sequence it sent; jumping past
-// every patch the relay may still hold makes viewers resynchronise cleanly.
-const RESUME_SEQ_GAP = 1000
+
+/**
+ * Session phases. Every change goes through _go(), which refuses transitions
+ * that make no sense (e.g. a late socket event after Stop) and runs the cleanup
+ * that belongs to the phase being entered.
+ */
+export const LIVE_STATUS = Object.freeze({
+  IDLE: 'idle',
+  STARTING: 'starting',
+  CONNECTING: 'connecting',
+  LIVE: 'live',
+  RECONNECTING: 'reconnecting',
+  DETACHED: 'detached',
+  REPLACED: 'replaced',
+  ENDED: 'ended',
+})
+const S = LIVE_STATUS
+const ACTIVE = new Set([S.STARTING, S.CONNECTING, S.LIVE, S.RECONNECTING])
+const CONNECTED = [S.LIVE, S.RECONNECTING, S.REPLACED, S.ENDED, S.IDLE, S.DETACHED]
+/** A session that is connected or trying to be (what the UI shows as "Live"). */
+export const isLiveActive = status => status === S.CONNECTING || status === S.LIVE || status === S.RECONNECTING
+
+const TRANSITIONS = Object.freeze({
+  [S.IDLE]: [S.STARTING, S.CONNECTING],
+  [S.STARTING]: [S.IDLE, S.CONNECTING],
+  [S.CONNECTING]: CONNECTED,
+  [S.LIVE]: CONNECTED,
+  [S.RECONNECTING]: CONNECTED,
+  [S.DETACHED]: [S.CONNECTING, S.IDLE, S.ENDED],
+  [S.REPLACED]: [S.STARTING, S.CONNECTING, S.IDLE],
+  [S.ENDED]: [S.STARTING, S.CONNECTING, S.IDLE],
+})
 
 export class LiveSessionError extends Error {
   constructor(message) {
@@ -68,7 +102,25 @@ export class LiveTutorSession {
     this.reconnectDelay = 1000
     this.lastView = null
     this.lastViewAt = 0
-    this.stopped = false
+    this.changeDebounceMs = CHANGE_DEBOUNCE_MS
+  }
+
+  /** True when no connection should be (re)opened: before start, after stop, end, replace or detach. */
+  get stopped() {
+    return !ACTIVE.has(this.state.status)
+  }
+
+  /**
+   * Enter a phase. Leaving the session (idle, ended, replaced) forgets it in this tab;
+   * detaching only closes the socket. Returns false for a transition that is not allowed.
+   */
+  _go(status, patch = {}) {
+    const from = this.state.status
+    if (status !== from && !TRANSITIONS[from].includes(status)) return false
+    if (status === S.IDLE || status === S.ENDED || status === S.REPLACED) this._teardown()
+    else if (status === S.DETACHED) this._disconnect('detached')
+    this._setState({ ...patch, status })
+    return true
   }
 
   _setState(patch) {
@@ -112,20 +164,19 @@ export class LiveTutorSession {
 
   async start() {
     if (this.session) return this.state
-    this.stopped = false
-    this._setState({ status: 'starting', error: '' })
+    this._go(S.STARTING, { error: '' })
     let response
     try {
       response = await this.fetchImpl(this.origin + API_PATH, { method: 'POST' })
     } catch {
-      this._setState({ status: 'idle', error: 'Could not connect. Check your internet connection and try again.' })
+      this._go(S.IDLE, { error: 'Could not connect. Check your internet connection and try again.' })
       throw new LiveSessionError(this.state.error)
     }
     if (!response.ok) {
       const error = response.status === 429
         ? 'Too many live sessions started. Please try again in a minute.'
         : 'Live viewing is not available on this server.'
-      this._setState({ status: 'idle', error })
+      this._go(S.IDLE, { error })
       throw new LiveSessionError(error)
     }
     const { id, token } = await response.json()
@@ -136,17 +187,15 @@ export class LiveTutorSession {
   }
 
   resume(saved) {
-    this.stopped = false
     this.session = saved
-    this.seq = RESUME_SEQ_GAP
+    // The relay reports the last sequence it holds in 'ready'; continue from there.
+    this.seq = 0
     this._begin()
   }
 
   _begin() {
-    this._setState({
-      status: 'connecting',
-      url: buildLiveViewerUrl(this.session, { origin: this.origin, pathname: this.pathname }),
-    })
+    const url = buildLiveViewerUrl(this.session, { origin: this.origin, pathname: this.pathname })
+    if (!this._go(S.CONNECTING, { url, error: '' })) return
     this._connect()
   }
 
@@ -166,8 +215,8 @@ export class LiveTutorSession {
       try { message = JSON.parse(event.data) } catch { return }
       if (message.type === 'ready') {
         this.reconnectDelay = 1000
-        if (Number.isInteger(message.snapshotSeq)) this.seq = Math.max(this.seq, message.snapshotSeq)
-        this._setState({ status: 'live', viewers: message.viewers || 0, error: '' })
+        this._advanceSeq(Number.isInteger(message.lastSeq) ? message.lastSeq : message.snapshotSeq)
+        if (!this._go(S.LIVE, { viewers: message.viewers || 0, error: '' })) return
         ws.send(JSON.stringify({ type: 'allow-draw', allowed: this.state.allowDrawing }))
         // A fresh snapshot after every (re)connection covers anything missed offline.
         this.documentChanged({ reset: true })
@@ -175,6 +224,10 @@ export class LiveTutorSession {
         this.viewChanged()
       } else if (message.type === 'viewers') {
         this._setState({ viewers: message.count })
+      } else if (message.type === 'stale-seq') {
+        // Another tab of this session sent newer frames: continue after them with a fresh board.
+        this._advanceSeq(message.lastSeq)
+        this.documentChanged({ reset: true })
       } else if (message.type === 'need-snapshot') {
         this._enqueue(() => this._snapshot({ reset: false }))
       }
@@ -188,18 +241,43 @@ export class LiveTutorSession {
         return
       }
       if (event.code === LIVE_CLOSE_CODES.REPLACED) {
-        this.stopped = true
-        this._setState({ status: 'replaced', error: 'This live session continued in another tab.' })
+        // The other tab owns the session now: forget it here (without ending it for
+        // everyone), so this tab can start a new one and a reload doesn't take it back.
+        this._go(S.REPLACED, { viewers: 0, url: '', error: 'This live session continued in another tab.' })
         return
       }
-      this._setState({ status: 'reconnecting' })
-      this._schedule('reconnect', this.reconnectDelay, () => this._connect())
+      this._go(S.RECONNECTING)
+      this._schedule('reconnect', this.reconnectDelay, () => { void this._probeThenConnect() })
       this.reconnectDelay = Math.min(this.reconnectDelay * 2, 15000)
     }
   }
 
+  async _probeThenConnect() {
+    // A WebSocket upgrade refused with 404 (room ended or expired) looks like a
+    // network error to the browser; ask over HTTP before trying again.
+    const session = this.session
+    if (this.stopped || !session) return
+    const response = await this.fetchImpl(`${this.origin}${API_PATH}/${session.id}/snapshot`, { cache: 'no-store' })
+      .catch(() => null)
+    if (this.stopped || this.session !== session) return
+    if (response?.status === 410) {
+      this._end('This live session has ended.')
+      return
+    }
+    this._connect()
+  }
+
+  _adaptDebounce(costMs) {
+    const next = Math.round(costMs * DEBOUNCE_PER_FLUSH_COST)
+    this.changeDebounceMs = Math.min(MAX_CHANGE_DEBOUNCE_MS, Math.max(CHANGE_DEBOUNCE_MS, next))
+  }
+
+  _advanceSeq(lastSeq) {
+    if (Number.isInteger(lastSeq) && lastSeq > this.seq) this.seq = lastSeq
+  }
+
   _open() {
-    return this.ws && this.ws.readyState === 1 && this.state.status === 'live'
+    return this.ws && this.ws.readyState === 1 && this.state.status === S.LIVE
   }
 
   /** Call after every committed board change (history step, board switch). */
@@ -207,9 +285,9 @@ export class LiveTutorSession {
     if (!this.session) return
     if (reset) this.pendingReset = true
     if (!this.timers.changeMax) {
-      this._schedule('changeMax', CHANGE_DEBOUNCE_MS * 4, () => this._flushChange())
+      this._schedule('changeMax', this.changeDebounceMs * 4, () => this._flushChange())
     }
-    this._schedule('change', CHANGE_DEBOUNCE_MS, () => this._flushChange())
+    this._schedule('change', this.changeDebounceMs, () => this._flushChange())
   }
 
   _flushChange() {
@@ -220,6 +298,7 @@ export class LiveTutorSession {
     this.pendingReset = false
     this._enqueue(async () => {
       let document
+      const startedAt = this.now()
       try {
         document = await this.getDocument()
       } catch {
@@ -230,6 +309,7 @@ export class LiveTutorSession {
       }
       if (reset || !this.index) return this._snapshot({ reset: true, document })
       const { index, patch } = diffBoardDocuments(this.index, document)
+      this._adaptDebounce(this.now() - startedAt)
       if (!index) return this._snapshot({ reset: true, document })
       if (!patch) return
       // Tell students which of their strokes are now on the board.
@@ -277,6 +357,13 @@ export class LiveTutorSession {
         this._end('This live session has ended.')
         return
       }
+      if (response?.status === 409) {
+        const body = await response.json().catch(() => null)
+        this._advanceSeq(body?.lastSeq)
+        this.pendingReset = true
+        this._schedule('change', UNSTABLE_RETRY_MS, () => this._flushChange())
+        return
+      }
       this.pendingReset = true
       this._schedule('change', 2000, () => this._flushChange())
       return
@@ -290,7 +377,7 @@ export class LiveTutorSession {
   /** Let students draw with the pen (or stop them). Takes effect at once. */
   setAllowDrawing(allowed) {
     this._setState({ allowDrawing: Boolean(allowed) })
-    if (this.ws?.readyState === 1 && this.state.status === 'live') {
+    if (this._open()) {
       this.ws.send(JSON.stringify({ type: 'allow-draw', allowed: Boolean(allowed) }))
     }
   }
@@ -337,16 +424,18 @@ export class LiveTutorSession {
   }
 
   _end(error) {
-    this.stopped = true
-    this._teardown()
-    this._setState({ status: 'ended', viewers: 0, error })
+    this._go(S.ENDED, { viewers: 0, error })
   }
 
-  _teardown() {
+  _disconnect(reason) {
     Object.keys(this.timers).forEach(name => this._clear(name))
     const ws = this.ws
     this.ws = null
-    try { ws?.close(1000, 'stopped') } catch { /* already closed */ }
+    try { ws?.close(1000, reason) } catch { /* already closed */ }
+  }
+
+  _teardown() {
+    this._disconnect('stopped')
     try { this.storage?.removeItem(LIVE_SESSION_STORAGE_KEY) } catch { /* private mode */ }
     this.session = null
     this.index = null
@@ -355,20 +444,23 @@ export class LiveTutorSession {
   /** Ends the session for everyone and deletes the relayed board. */
   async stop() {
     const session = this.session
-    this.stopped = true
-    this._teardown()
-    this._setState({ status: 'idle', viewers: 0, url: '', error: '', allowDrawing: false })
+    this._go(S.IDLE, { viewers: 0, url: '', error: '', allowDrawing: false })
     if (!session) return
     await this.fetchImpl(`${this.origin}${API_PATH}/${session.id}`, {
       method: 'DELETE', headers: { Authorization: `Bearer ${session.token}` },
     }).catch(() => null)
   }
 
+  /** Reconnect after detach() when the page comes back from the back/forward cache. */
+  reattach() {
+    if (this.state.status !== S.DETACHED || !this.session) return
+    this.reconnectDelay = 1000
+    this.index = null
+    this._begin()
+  }
+
   /** Disconnect without ending (page unload); a reload in the same tab resumes. */
   detach() {
-    this.stopped = true
-    Object.keys(this.timers).forEach(name => this._clear(name))
-    try { this.ws?.close(1000, 'detached') } catch { /* already closed */ }
-    this.ws = null
+    if (this.session) this._go(S.DETACHED)
   }
 }

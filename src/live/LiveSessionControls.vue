@@ -32,6 +32,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 </template>
 
 <script>
+import { isLiveActive } from './LiveTutorSession.js'
 export default {
   name: 'LiveSessionControls',
   props: {
@@ -40,7 +41,7 @@ export default {
   emits: ['start', 'stop', 'allow-drawing'],
   data() { return { copied: false } },
   computed: {
-    active() { return ['connecting', 'live', 'reconnecting'].includes(this.state.status) },
+    active() { return isLiveActive(this.state.status) },
     statusText() {
       if (this.state.status === 'connecting') return 'Connecting…'
       if (this.state.status === 'reconnecting') return 'Connection lost. Reconnecting…'

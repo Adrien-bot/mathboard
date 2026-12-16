@@ -99,3 +99,20 @@ test('a failed connection names where it went', async () => {
   const input = { strokes: [[{ x: 0, y: 0 }]], bounds: { left: 0, top: 0, width: 1, height: 1 } }
   await assert.rejects(engine.recognize(input), /Couldn't reach MyScript \(cloud\.myscript\.com\) \(NetworkError/)
 })
+
+test('passphrase guesses are rate-limited per client before the passphrase is checked', async () => {
+  const mock = upstream()
+  const keys = []
+  let allowed = 2
+  const env = { ...ENV, MYSCRIPT_RATE_LIMITER: { limit: async ({ key }) => { keys.push(key); return { success: allowed-- > 0 } } } }
+  const call = passphrase => {
+    const request = relayRequest({ passphrase })
+    request.headers.set('CF-Connecting-IP', '203.0.113.7')
+    return handleMyScriptRelay(request, env, { allowedOrigin, fetchImpl: mock.fetchImpl })
+  }
+  assert.equal((await call('wrong guess number one!')).status, 401)
+  assert.equal((await call('wrong guess number two!')).status, 401)
+  assert.equal((await call(PASSPHRASE)).status, 429, 'even the right passphrase waits once limited')
+  assert.deepEqual(keys, ['203.0.113.7', '203.0.113.7', '203.0.113.7'])
+  assert.equal(mock.calls.length, 0)
+})

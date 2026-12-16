@@ -197,3 +197,23 @@ test('X typed in a text box does not start Texify', async ({ page }) => {
   await page.keyboard.type('x')
   await expect(page.getByRole('button', { name: 'Texify', exact: true })).toHaveAttribute('aria-pressed', 'false')
 })
+
+test('a suggestion that cannot be placed keeps the review open with an error, and Edit can fix it', async ({ page }) => {
+  await gotoBoard(page)
+  await page.evaluate(() => { window.__MATHBOARD_E2E_TEXIFY__ = { candidates: ['\\frac{1}'] } })
+  await drawHandwriting(page)
+  const dialog = await texifyRegion(page)
+  await dialog.getByRole('button', { name: 'Accept' }).click()
+  await expect(dialog.getByRole('alert')).toContainText('could not be rendered')
+  let state = await getBoardState(page)
+  expect(paths(state)).toHaveLength(2)
+  expect(formulas(state)).toHaveLength(0)
+
+  await dialog.getByRole('button', { name: 'Edit' }).click()
+  const latexInput = page.getByLabel('LaTeX Formula:')
+  await latexInput.fill('\\frac{1}{2}')
+  await page.getByRole('button', { name: 'Insert', exact: true }).click()
+  state = await waitForState(page, (s) => formulas(s).length === 1, { timeout: 15000 })
+  expect(paths(state)).toHaveLength(0)
+  await expect(dialog).toHaveCount(0)
+})

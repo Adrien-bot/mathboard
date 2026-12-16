@@ -70,7 +70,7 @@ export function useTexify({ drawBoardRef, selectedTool, trackEvent, texifyServic
     const current = request
     const controller = new AbortController()
     abort = controller
-    texifyReview.value = { ...texifyReview.value, status: TEXIFY_STATUS.WORKING, anchor: anchor() }
+    texifyReview.value = { ...texifyReview.value, status: TEXIFY_STATUS.WORKING, failed: false, anchor: anchor() }
     drawBoardRef.value?.setTexifyBusy?.(true)
     try {
       const candidate = await current.session.next({
@@ -145,9 +145,29 @@ export function useTexify({ drawBoardRef, selectedTool, trackEvent, texifyServic
     const current = request
     if (!current || !latex) return false
     const engineId = current.candidate?.engineId
-    const formulaId = await drawBoardRef.value?.acceptTexify({ ids: current.ids, latex, bounds: current.bounds })
+    let formulaId = null
+    let failure = null
+    try {
+      formulaId = await drawBoardRef.value?.acceptTexify({ ids: current.ids, latex, bounds: current.bounds })
+    } catch (error) {
+      failure = error
+    }
+    if (!formulaId) {
+      // Keep the review open with the LaTeX that failed, so it can be edited or accepted again.
+      if (request === current) {
+        texifyReview.value = {
+          ...texifyReview.value,
+          status: TEXIFY_STATUS.READY,
+          latex,
+          editing: false,
+          failed: true,
+          message: failure?.message || 'The formula could not be placed. Try again.',
+          anchor: anchor(),
+        }
+      }
+      return false
+    }
     if (request === current) close()
-    if (!formulaId) return false
     trackEvent(ANALYTICS_EVENTS.TEXIFY_ACCEPTED, engineMetadata(engineId))
     remember(() => texifyCorrections.recordAccepted({
       formulaId, strokes: current.strokes, recognizedLatex: current.candidate?.latex, latex, engineId,

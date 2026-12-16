@@ -222,6 +222,7 @@ import { useBoardLibrary } from './composables/useBoardLibrary.js'
 import { useBoardLinkBootstrap } from './composables/useBoardLinkBootstrap.js'
 import { useBoardSharePanel } from './composables/useBoardSharePanel.js'
 import { useLiveSession } from './live/useLiveSession.js'
+import { isLiveActive } from './live/LiveTutorSession.js'
 import { usePlotEditor } from './composables/usePlotEditor.js'
 import { useTexify } from './composables/useTexify.js'
 import { getMathBoardObjectId } from './board/ids.js'
@@ -322,7 +323,7 @@ export default {
     } = useBoardSharePanel({ boardSessionReady, drawBoardRef, desktopRuntime, trackEvent })
     const { liveState, liveAvailable, startLive, stopLive, resumeLive, notifyLiveDocumentChanged, setLiveAllowDrawing } =
       useLiveSession({ drawBoardRef, desktopRuntime })
-    const liveActive = computed(() => ['connecting', 'live', 'reconnecting'].includes(liveState.value.status))
+    const liveActive = computed(() => isLiveActive(liveState.value.status))
     const showShareStampModal = ref(false)
     const shareStampUrl = ref('')
     const formulaPosition = ref({ x: 0, y: 0 })
