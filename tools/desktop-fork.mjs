@@ -18,17 +18,32 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 // cleanly. See docs/desktop/FORK.md.
 
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { dirname, join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { TEXO_MODEL_FILE_SIZES, TEXO_MODEL_REVISION } from '../src/texify/texoModelPatch.js'
 
 export const FORK_IDENTIFIER = 'io.github.adrien-bot.mathboard'
 /** The fork's Cloudflare Worker (wrangler.fork.json, deployed from main). A public URL. */
 export const FORK_SITE_ORIGIN = 'https://mathboard-live.cloudflare-unfair713.workers.dev'
 
 // Hosts Texify downloads its on-device model from (huggingface.co redirects to *.hf.co).
+// Only used when the model is not bundled (MATHBOARD_BUNDLE_MODEL=0).
 const MODEL_HOSTS = ['https://huggingface.co', 'https://*.hf.co']
+
+// Texify's on-device model ships inside the app, so it works offline from the first use.
+// Served from the app itself at /texify-model/<model>/resolve/<revision>/<file>
+// (the layout TexoEngine expects from VITE_TEXIFY_MODEL_HOST).
+export const BUNDLED_MODEL_HOST = '/texify-model/'
+const MODEL_ID = 'alephpi/FormulaNet'
+// What the app loads (fp32 encoder + merged decoder, configs, tokenizer): about 80 MB.
+export const BUNDLED_MODEL_FILES = Object.freeze([
+  'config.json', 'generation_config.json', 'special_tokens_map.json', 'tokenizer.json', 'tokenizer_config.json',
+  'onnx/encoder_model.onnx', 'onnx/decoder_model_merged.onnx',
+])
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
+const MODEL_CACHE = join(ROOT, 'node_modules', '.cache', 'mathboard-texify-model', TEXO_MODEL_REVISION)
 const MYSCRIPT_HOST = 'https://cloud.myscript.com'
 
 /** Same rule as src/platform/siteOrigin.js: https, or http on loopback for local testing. */
@@ -44,14 +59,17 @@ export function normalizeSiteOrigin(value) {
 }
 
 /** Tauri config overlay (JSON Merge Patch over tauri.conf.json). */
-export function forkDesktopConfig(siteOrigin, { modelHost = '' } = {}) {
+export function forkDesktopConfig(siteOrigin, { modelHost = '', bundleModel = true } = {}) {
   const origin = normalizeSiteOrigin(siteOrigin)
   if (!origin) throw new Error('MATHBOARD_SITE_ORIGIN must be an https:// origin, e.g. https://mathboard-live.example.workers.dev')
   const socketOrigin = origin.replace(/^http/, 'ws')
   const extraModelHost = normalizeSiteOrigin(modelHost)
-  const connect = ['ipc:', 'http://ipc.localhost', origin, socketOrigin, ...MODEL_HOSTS, MYSCRIPT_HOST]
-  if (extraModelHost && !connect.includes(extraModelHost)) connect.push(extraModelHost)
+  // 'self' = the app's own files (the bundled model is fetched by Texify's worker).
+  const connect = ["'self'", 'ipc:', 'http://ipc.localhost', origin, socketOrigin, ...(bundleModel ? [] : MODEL_HOSTS), MYSCRIPT_HOST]
+  if (!bundleModel && extraModelHost && !connect.includes(extraModelHost)) connect.push(extraModelHost)
   return {
+    // The web build, then the model copied next to it (see copyBundledModel).
+    ...(bundleModel ? { build: { beforeBuildCommand: 'npm run build && node tools/desktop-fork.mjs copy-model' } } : {}),
     // Own OS identity and data folder, so it never mixes boards or settings with an
     // upstream MathBoard install. Installer file names stay MathBoard_<version>_*.
     identifier: FORK_IDENTIFIER,
@@ -77,17 +95,52 @@ export function forkDesktopConfig(siteOrigin, { modelHost = '' } = {}) {
   }
 }
 
+/** Downloads the pinned model files once into node_modules/.cache, checking their exact sizes. */
+export async function fetchBundledModel({ cacheDir = MODEL_CACHE, fetchImpl = fetch, log = console.log } = {}) {
+  for (const file of BUNDLED_MODEL_FILES) {
+    const target = join(cacheDir, file)
+    const expected = TEXO_MODEL_FILE_SIZES[`${TEXO_MODEL_REVISION}/${file}`]
+    if (existsSync(target) && statSync(target).size === expected) continue
+    const url = `https://huggingface.co/${MODEL_ID}/resolve/${TEXO_MODEL_REVISION}/${file}`
+    log(`Downloading ${file} for Texify…`)
+    const response = await fetchImpl(url)
+    if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`)
+    const bytes = new Uint8Array(await response.arrayBuffer())
+    if (bytes.length !== expected) throw new Error(`${file}: got ${bytes.length} bytes, expected ${expected}`)
+    mkdirSync(dirname(target), { recursive: true })
+    writeFileSync(target + '.part', bytes)
+    renameSync(target + '.part', target)
+  }
+  return cacheDir
+}
+
+/** Copies the model into dist/ after the web build, where the desktop app serves it. */
+export async function copyBundledModel({ distDir = join(ROOT, 'dist'), cacheDir = MODEL_CACHE } = {}) {
+  await fetchBundledModel({ cacheDir })
+  const dest = join(distDir, BUNDLED_MODEL_HOST, MODEL_ID, 'resolve', TEXO_MODEL_REVISION)
+  for (const file of BUNDLED_MODEL_FILES) {
+    mkdirSync(dirname(join(dest, file)), { recursive: true })
+    copyFileSync(join(cacheDir, file), join(dest, file))
+  }
+  console.log(`Texify model bundled in ${dest}`)
+}
+
 function main(argv) {
   const [mode = 'build', ...rest] = argv
+  if (mode === 'copy-model') {
+    return copyBundledModel().then(() => 0, (error) => { console.error(error.message); return 1 })
+  }
   if (!['build', 'dev'].includes(mode)) {
-    console.error('Usage: node tools/desktop-fork.mjs <build|dev> [tauri args...]')
+    console.error('Usage: node tools/desktop-fork.mjs <build|dev|copy-model> [tauri args...]')
     return 2
   }
+  // `tauri dev` serves Vite's dev server, which has no bundled model: it downloads it as the website does.
+  const bundleModel = mode === 'build' && process.env.MATHBOARD_BUNDLE_MODEL !== '0'
   const args = rest[0] === '--' ? rest.slice(1) : rest
   const site = process.env.MATHBOARD_SITE_ORIGIN || FORK_SITE_ORIGIN
   let config
   try {
-    config = forkDesktopConfig(site, { modelHost: process.env.VITE_TEXIFY_MODEL_HOST })
+    config = forkDesktopConfig(site, { modelHost: process.env.VITE_TEXIFY_MODEL_HOST, bundleModel })
   } catch (error) {
     console.error(error.message)
     return 2
@@ -100,10 +153,16 @@ function main(argv) {
   const result = spawnSync('npx', ['tauri', mode, '--config', file, ...args], {
     stdio: 'inherit',
     // Read by Vite (beforeBuildCommand / beforeDevCommand) through src/platform/siteOrigin.js.
-    env: { ...process.env, VITE_DESKTOP_SITE_ORIGIN: origin },
+    env: {
+      ...process.env,
+      VITE_DESKTOP_SITE_ORIGIN: origin,
+      ...(bundleModel ? { VITE_TEXIFY_MODEL_HOST: BUNDLED_MODEL_HOST } : {}),
+    },
     shell: process.platform === 'win32',
   })
   return result.status ?? 1
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] || '').href) process.exit(main(process.argv.slice(2)))
+if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
+  Promise.resolve(main(process.argv.slice(2))).then((code) => process.exit(code))
+}

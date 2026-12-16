@@ -172,3 +172,20 @@ test('known model files must have their exact size; compressed unknown files are
   assert.equal((await (await unknown.match(other)).arrayBuffer()).byteLength, 3000)
   assert.equal(store.entries.has(other), false)
 })
+
+test('model files bundled with the desktop app are read from the app and never copied into the cache', async () => {
+  const store = memoryCache()
+  const urls = []
+  const cache = createPatchingCache({
+    openCache: async () => store,
+    bundledOrigin: 'tauri://localhost',
+    fetchFile: async (url) => { urls.push(url); return new Response('{"a":1}') },
+  })
+  const key = 'tauri://localhost/texify-model/alephpi/FormulaNet/resolve/rev/config.json'
+  assert.equal(await (await cache.match(key)).text(), '{"a":1}')
+  assert.deepEqual(urls, [key])
+  assert.equal(await store.match(key), undefined)
+  await cache.put(key, new Response('{"a":1}'))
+  assert.equal(await store.match(key), undefined)
+  assert.equal(await cache.match('/models/alephpi/FormulaNet/config.json'), undefined)
+})

@@ -19,7 +19,7 @@ so anything the website does through its own Worker must go to a real server:
 | Live viewing | `/api/live` + WebSocket (Durable Object) | the fork Worker; students open the link in a browser |
 | Texify, MyScript with site keys | `/api/myscript/*` relay | the fork Worker (passphrase stays in the app) |
 | Board sync, cloud storage manager | `/api/sync/*`, `/api/storage/*` | the fork Worker; see `docs/board-sync.md` |
-| Texify, on-device model | model files from `huggingface.co` / `*.hf.co` | Hugging Face directly (allowed in the CSP) |
+| Texify, on-device model | model files (about 80 MB) | nothing: they ship inside the app (see below) |
 | Texify, MyScript with own keys | `cloud.myscript.com` | MyScript directly |
 
 Upstream's `mathboard.app` has no live viewing or MyScript relay, and its Share
@@ -34,7 +34,16 @@ it over `src-tauri/tauri.conf.json`, which stays identical to upstream:
 - `identifier` `io.github.adrien-bot.mathboard`: its own data folder and OS
   identity, so boards and settings never mix with an upstream install.
   Installer names stay `MathBoard_<version>_*` (what the update check expects).
-- CSP `connect-src`: the Worker (`https` and `wss`), Hugging Face, MyScript.
+- Texify's on-device model (pinned `alephpi/FormulaNet` revision: configs,
+  tokenizer, fp32 encoder, merged decoder, about 80 MB) is downloaded once at
+  build time into `node_modules/.cache/mathboard-texify-model/`, checked against
+  its exact file sizes, and copied to `dist/texify-model/` after the web build.
+  The app reads it from there (`VITE_TEXIFY_MODEL_HOST=/texify-model/`), so
+  Texify works offline from the first use and never copies it into the
+  browser cache. The `.deb` grows from 16 MB to about 87 MB.
+  `MATHBOARD_BUNDLE_MODEL=0` builds without it (the app then downloads it).
+- CSP `connect-src`: the app itself, the Worker (`https` and `wss`), MyScript.
+  Hugging Face is only allowed in a build without the bundled model.
   `script-src` adds `'wasm-unsafe-eval'` for Texify's WebAssembly (no JS `eval`).
 - Headers `Cross-Origin-Opener-Policy: same-origin` and
   `Cross-Origin-Embedder-Policy: require-corp` (Tauri 2.1+ `app.security.headers`),
@@ -102,6 +111,15 @@ it for fork builds, it doesn't apply the overlay.
 
 The desktop app relies on `worker/desktopCors.js` being deployed. Deploying is
 just merging into `main` (see "Day to day" in `docs/live-viewing.md`).
+
+## Where the app keeps your data
+
+Boards, settings and MyScript keys live in the WebView's storage under
+`~/.local/share/io.github.adrien-bot.mathboard/` (Linux). It belongs to the
+app identifier, not to the installed version, so installing a newer `.deb` or
+AppImage keeps it; removing the package does too. Deleting that folder resets
+the app. With **Keys stored on this site (passphrase)** the MyScript keys stay
+in the Worker and the app only keeps the passphrase.
 
 ## Not covered
 
