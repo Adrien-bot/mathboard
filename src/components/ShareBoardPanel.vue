@@ -25,6 +25,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
         <textarea id="share-board-url" ref="urlInput" :value="url" rows="3" readonly @focus="$event.target.select()"></textarea>
         <button ref="primary" class="share-board-primary" type="button" @click="copyLink">{{ copied ? 'Copied!' : 'Copy link' }}</button>
         <p v-if="error" class="share-board-error" role="alert">{{ error }}</p>
+        <p v-if="warning" class="share-board-warning" role="status">{{ warning }}</p>
         <small>Link expires after 90 days.</small>
       </template>
       <slot />
@@ -39,6 +40,7 @@ export default {
     busy: { type: Boolean, default: false },
     url: { type: String, default: '' },
     error: { type: String, default: '' },
+    warning: { type: String, default: '' },
   },
   emits: ['close', 'request-link', 'copied', 'copy-failed'],
   data() { return { copied: false } },
@@ -81,4 +83,5 @@ export default {
 .share-board-primary:disabled { opacity: .65; cursor: wait; }
 .share-board-panel small { display: block; font-size: 12px; color: var(--text-muted); }
 .share-board-panel .share-board-error { color: var(--danger); }
+.share-board-panel .share-board-warning { color: var(--danger); font-weight: 600; }
 </style>

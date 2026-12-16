@@ -54,6 +54,13 @@ export async function createBoardShare(document, { desktop = false } = {}) {
       429: 'Too many sharing attempts. Please try again in a moment.',
       503: 'Sharing is temporarily unavailable. Please try again later.',
     }
+    if (response.status === 507) {
+      const body = await response.json().catch(() => ({}))
+      const limit = Number(body?.limitBytes)
+      const size = Number.isFinite(limit) && limit > 0 ? ` (${formatStorage(limit)} limit)` : ''
+      throw new BoardShareError('upload', `Share storage is full${size}. New links work again once old links `
+        + 'expire after 90 days. Export a file instead.')
+    }
     const message = messages[response.status]
       || (response.status >= 500
         ? 'Sharing is temporarily unavailable. Please try again later.'
@@ -70,7 +77,23 @@ export async function createBoardShare(document, { desktop = false } = {}) {
     throw new BoardShareError('upload', 'Could not create a share link right now. Please try again later.')
   }
   const pathname = desktop ? '/' : window.location.pathname
-  return { url: `${origin}${pathname}#b=${body.id},${key}`, expiresAt: body.expiresAt }
+  return {
+    url: `${origin}${pathname}#b=${body.id},${key}`,
+    expiresAt: body.expiresAt,
+    storageWarning: storageWarningText(body.storageWarning),
+  }
+}
+
+const GB = 1e9
+const formatStorage = bytes => bytes >= GB / 10 ? `${(bytes / GB).toFixed(1)} GB` : `${(bytes / 1e6).toFixed(1)} MB`
+
+/** Fork-only: text shown when the Share storage passed its warning level. */
+export function storageWarningText(warning) {
+  const used = Number(warning?.usedBytes)
+  const limit = Number(warning?.limitBytes)
+  if (!Number.isFinite(used) || !Number.isFinite(limit) || limit <= 0) return ''
+  return `Share storage is almost full: ${formatStorage(used)} of ${formatStorage(limit)} used. `
+    + 'New links stop working at the limit until old links expire.'
 }
 
 export async function downloadBoardShare({ id, key }, { desktop = false, includeSource = false } = {}) {

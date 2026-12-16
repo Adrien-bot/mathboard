@@ -93,6 +93,20 @@ allowance.
 Share links then work: **Share** → **Get shareable link**. Links expire after
 90 days.
 
+### Storage cap (fork-only)
+
+R2 has no per-bucket size quota
+([R2 limits](https://developers.cloudflare.com/r2/platform/limits/)), so the
+Worker enforces one. The `ShareQuota` Durable Object (`worker/shareQuota.js`,
+binding `SHARE_QUOTA`) keeps a byte total for the whole bucket and refuses an
+upload that would pass `SHARE_STORAGE_LIMIT_BYTES` (5 GB = 5,000,000,000 bytes)
+with `507 storage_full`. Once the total reaches `SHARE_STORAGE_WARN_BYTES`
+(4 GB), each new link shows a warning in the Share panel and Workers Logs get a
+`share_storage_warning` entry. The total is recounted from the bucket listing
+every hour, which picks up objects removed by the lifecycle rule; between
+recounts it can only overestimate. Change the two `vars` in
+`wrangler.fork.json` to move the limits.
+
 ## MyScript keys kept on the site (optional, fork-only)
 
 Texify's MyScript engine can use keys stored as Worker secrets instead of keys typed into each browser. The relay (`worker/myscriptRelay.js`, `POST /api/myscript/batch`) signs same-origin math requests with those keys, and only when the request carries the site passphrase, so visitors cannot spend your MyScript quota.

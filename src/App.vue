@@ -135,7 +135,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <PlotModal v-if="showPlotModal" :board-theme="boardTheme" :initial-spec="editingPlotSpec" :busy="plotBusy" :commit-error="plotError"
       @close="closePlotModal" @submit-plot="onSubmitPlot" />
     <ShareBoardPanel v-if="showBoardSharePanel" :busy="boardShareBusy" :url="boardShareUrl"
-      :error="boardShareError" @close="closeBoardSharePanel" @request-link="requestBoardShareLink"
+      :error="boardShareError" :warning="boardShareWarning" @close="closeBoardSharePanel" @request-link="requestBoardShareLink"
       @copied="onBoardShareCopied" @copy-failed="onBoardShareCopyFailed">
       <LiveSessionControls v-if="liveAvailable" :state="liveState" @start="startLive" @stop="stopLive"
         @allow-drawing="setLiveAllowDrawing" />
@@ -317,7 +317,7 @@ export default {
     const showFormulaModal = ref(false)
     const formulaModalMode = ref(ANALYTICS_FORMULA_MODES.CREATE)
     const {
-      showBoardSharePanel, boardShareBusy, boardShareUrl, boardShareError,
+      showBoardSharePanel, boardShareBusy, boardShareUrl, boardShareError, boardShareWarning,
       openBoardSharePanel, closeBoardSharePanel, requestBoardShareLink,
       onBoardShareCopied, onBoardShareCopyFailed,
     } = useBoardSharePanel({ boardSessionReady, drawBoardRef, desktopRuntime, trackEvent })
@@ -932,7 +932,7 @@ export default {
       showBoardSharePanel,
       boardShareBusy,
       boardShareUrl,
-      boardShareError,
+      boardShareError, boardShareWarning,
       openBoardSharePanel,
       closeBoardSharePanel,
       requestBoardShareLink,

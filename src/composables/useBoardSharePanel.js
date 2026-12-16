@@ -31,11 +31,13 @@ export function useBoardSharePanel({ boardSessionReady, drawBoardRef, desktopRun
   const boardShareBusy = ref(false)
   const boardShareUrl = ref('')
   const boardShareError = ref('')
+  const boardShareWarning = ref('')
 
   const openBoardSharePanel = () => {
     if (!boardSessionReady.value || showBoardSharePanel.value) return
     boardShareUrl.value = ''
     boardShareError.value = ''
+    boardShareWarning.value = ''
     showBoardSharePanel.value = true
     trackEvent(ANALYTICS_EVENTS.BOARD_SHARE_PANEL_OPENED)
   }
@@ -47,11 +49,13 @@ export function useBoardSharePanel({ boardSessionReady, drawBoardRef, desktopRun
     showBoardSharePanel.value = false
     boardShareUrl.value = ''
     boardShareError.value = ''
+    boardShareWarning.value = ''
   }
   const requestBoardShareLink = async () => {
     if (!showBoardSharePanel.value || boardShareBusy.value || boardShareUrl.value) return
     trackEvent(ANALYTICS_EVENTS.BOARD_SHARE_REQUESTED)
     boardShareError.value = ''
+    boardShareWarning.value = ''
     boardShareBusy.value = true
     try {
       let document
@@ -63,6 +67,7 @@ export function useBoardSharePanel({ boardSessionReady, drawBoardRef, desktopRun
       }
       const result = await createBoardShare(document, { desktop: desktopRuntime })
       boardShareUrl.value = result.url
+      boardShareWarning.value = result.storageWarning || ''
       trackEvent(ANALYTICS_EVENTS.BOARD_SHARE_CREATED)
     } catch (error) {
       trackEvent(ANALYTICS_EVENTS.BOARD_SHARE_FAILED, { stage: error?.stage || 'upload' })
@@ -76,7 +81,7 @@ export function useBoardSharePanel({ boardSessionReady, drawBoardRef, desktopRun
   }
 
   return {
-    showBoardSharePanel, boardShareBusy, boardShareUrl, boardShareError,
+    showBoardSharePanel, boardShareBusy, boardShareUrl, boardShareError, boardShareWarning,
     openBoardSharePanel, closeBoardSharePanel, requestBoardShareLink,
     onBoardShareCopied, onBoardShareCopyFailed,
   }

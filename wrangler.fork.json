@@ -16,6 +16,10 @@
       {
         "name": "LIVE_ROOMS",
         "class_name": "LiveRoom"
+      },
+      {
+        "name": "SHARE_QUOTA",
+        "class_name": "ShareQuota"
       }
     ]
   },
@@ -25,6 +29,12 @@
       "new_sqlite_classes": [
         "LiveRoom"
       ]
+    },
+    {
+      "tag": "share-quota-v1",
+      "new_sqlite_classes": [
+        "ShareQuota"
+      ]
     }
   ],
   "r2_buckets": [
@@ -33,6 +43,10 @@
       "bucket_name": "mathboard-board-shares"
     }
   ],
+  "vars": {
+    "SHARE_STORAGE_LIMIT_BYTES": "5000000000",
+    "SHARE_STORAGE_WARN_BYTES": "4000000000"
+  },
   "observability": {
     "enabled": true,
     "logs": {

@@ -8,7 +8,9 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 import { MAX_CIPHERTEXT_BYTES, SHARE_ID_PATTERN, storeShareCiphertext } from './shareStorage.js'
 import { handleLiveRequest } from './liveRoom.js'
 import { MYSCRIPT_RELAY_PATH, MYSCRIPT_RELAY_STATUS_PATH, handleMyScriptRelay, handleMyScriptRelayStatus } from './myscriptRelay.js'
+import { releaseShareBytes, reserveShareBytes, shareQuotaLimits } from './shareQuota.js'
 export { LiveRoom } from './liveRoom.js'
+export { ShareQuota } from './shareQuota.js'
 const KEY_PREFIX = 'boards/'
 const PERMANENT_KEY_PREFIX = 'permanent/'
 const ID_PATTERN = SHARE_ID_PATTERN
@@ -93,13 +95,30 @@ export async function handleShareRequest(request, env) {
     if (!ciphertext) return json({ error: 'too_large' }, 413, corsHeaders)
     if (ciphertext.byteLength < 29) return json({ error: 'invalid_payload' }, 400, corsHeaders)
 
+    // Fork-only storage cap (worker/shareQuota.js), active when SHARE_QUOTA is bound.
+    const limits = shareQuotaLimits(env)
+    let quota = null
+    if (limits) {
+      try { quota = await reserveShareBytes(env, ciphertext.byteLength, limits) }
+      catch {
+        logShareFailure('upload', 'storage_quota_failed')
+        return json({ error: 'unavailable' }, 503, corsHeaders)
+      }
+      if (!quota.ok) {
+        logShareFailure('upload', 'storage_full')
+        return json({ error: 'storage_full', usedBytes: quota.usedBytes, limitBytes: quota.limitBytes }, 507, corsHeaders)
+      }
+    }
+
     let share
     try {
       share = await storeShareCiphertext(env.BOARD_SHARES, ciphertext)
     } catch {
       logShareFailure('upload', 'storage_write_failed')
+      if (quota) await releaseShareBytes(env, ciphertext.byteLength).catch(() => {})
       return json({ error: 'unavailable' }, 503, corsHeaders)
     }
+    if (quota?.warn) share.storageWarning = { usedBytes: quota.usedBytes, limitBytes: quota.limitBytes }
     return json(share, 201, corsHeaders)
   }
 
