@@ -157,6 +157,8 @@ function main(argv) {
       ...process.env,
       VITE_DESKTOP_SITE_ORIGIN: origin,
       ...(bundleModel ? { VITE_TEXIFY_MODEL_HOST: BUNDLED_MODEL_HOST } : {}),
+      // Drop debug symbols from the shipped binary (~8 MB) without editing upstream's Cargo.toml.
+      ...(mode === 'build' && !process.env.CARGO_PROFILE_RELEASE_STRIP ? { CARGO_PROFILE_RELEASE_STRIP: 'symbols' } : {}),
     },
     shell: process.platform === 'win32',
   })
