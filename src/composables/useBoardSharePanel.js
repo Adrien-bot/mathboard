@@ -20,6 +20,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 import { ref } from 'vue'
 import { ANALYTICS_EVENTS } from '../analytics/events.js'
 import { createBoardShare } from '../share/boardShare.js'
+import { rememberShareLink } from '../sync/syncSettings.js'
 
 /**
  * Owns the explicit, two-step Share Board interaction and its analytics.
@@ -67,6 +68,8 @@ export function useBoardSharePanel({ boardSessionReady, drawBoardRef, desktopRun
       }
       const result = await createBoardShare(document, { desktop: desktopRuntime })
       boardShareUrl.value = result.url
+      // Fork-only: lets the Cloud storage list show which board a link holds.
+      rememberShareLink({ id: result.id, title: document.title })
       boardShareWarning.value = result.storageWarning || ''
       trackEvent(ANALYTICS_EVENTS.BOARD_SHARE_CREATED)
     } catch (error) {

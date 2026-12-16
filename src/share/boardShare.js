@@ -59,8 +59,8 @@ export async function createBoardShare(document, { desktop = false } = {}) {
       const body = await response.json().catch(() => ({}))
       const limit = Number(body?.limitBytes)
       const size = Number.isFinite(limit) && limit > 0 ? ` (${formatStorage(limit)} limit)` : ''
-      throw new BoardShareError('upload', `Share storage is full${size}. New links work again once old links `
-        + 'expire after 90 days. Export a file instead.')
+      throw new BoardShareError('upload', `Share storage is full${size}. Delete old boards or links under Cloud sync, `
+        + 'or wait for old links to expire after 90 days. Export a file instead.')
     }
     const message = messages[response.status]
       || (response.status >= 500
@@ -79,6 +79,7 @@ export async function createBoardShare(document, { desktop = false } = {}) {
   }
   const pathname = desktop ? '/' : window.location.pathname
   return {
+    id: body.id,
     url: `${origin}${pathname}#b=${body.id},${key}`,
     expiresAt: body.expiresAt,
     storageWarning: storageWarningText(body.storageWarning),
@@ -94,7 +95,7 @@ export function storageWarningText(warning) {
   const limit = Number(warning?.limitBytes)
   if (!Number.isFinite(used) || !Number.isFinite(limit) || limit <= 0) return ''
   return `Share storage is almost full: ${formatStorage(used)} of ${formatStorage(limit)} used. `
-    + 'New links stop working at the limit until old links expire.'
+    + 'New links and board sync stop at the limit. Free space under Cloud sync.'
 }
 
 export async function downloadBoardShare({ id, key }, { desktop = false, includeSource = false } = {}) {

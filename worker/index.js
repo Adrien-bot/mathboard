@@ -10,6 +10,7 @@ import { handleLiveRequest } from './liveRoom.js'
 import { MYSCRIPT_RELAY_PATH, MYSCRIPT_RELAY_STATUS_PATH, handleMyScriptRelay, handleMyScriptRelayStatus } from './myscriptRelay.js'
 import { withDesktopCors } from './desktopCors.js'
 import { releaseShareBytes, reserveShareBytes, shareQuotaLimits } from './shareQuota.js'
+import { handleSyncRequest, isSyncPath } from './boardSync.js'
 export { LiveRoom } from './liveRoom.js'
 export { ShareQuota } from './shareQuota.js'
 const KEY_PREFIX = 'boards/'
@@ -174,6 +175,15 @@ export default {
         try { return await handleLiveRequest(request, env, { allowedOrigin }) }
         catch {
           console.error(JSON.stringify({ event: 'live_view_failure', reason: 'unexpected_error' }))
+          return json({ error: 'unavailable' }, 503)
+        }
+      })
+    }
+    if (isSyncPath(pathname)) {
+      return withDesktopCors(request, async () => {
+        try { return await handleSyncRequest(request, env, { allowedOrigin }) }
+        catch {
+          console.error(JSON.stringify({ event: 'board_sync_failure', reason: 'unexpected_error' }))
           return json({ error: 'unavailable' }, 503)
         }
       })

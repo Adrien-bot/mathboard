@@ -18,6 +18,7 @@ so anything the website does through its own Worker must go to a real server:
 | Share links | `/api/shares` (R2) | the fork Worker; links it creates open on the fork site |
 | Live viewing | `/api/live` + WebSocket (Durable Object) | the fork Worker; students open the link in a browser |
 | Texify, MyScript with site keys | `/api/myscript/*` relay | the fork Worker (passphrase stays in the app) |
+| Board sync, cloud storage manager | `/api/sync/*`, `/api/storage/*` | the fork Worker; see `docs/board-sync.md` |
 | Texify, on-device model | model files from `huggingface.co` / `*.hf.co` | Hugging Face directly (allowed in the CSP) |
 | Texify, MyScript with own keys | `cloud.myscript.com` | MyScript directly |
 
@@ -47,7 +48,8 @@ Code changes outside the overlay:
 - `src/platform/siteOrigin.js`: one place that says where `/api` lives.
   Shares, stamps, live viewing and the MyScript relay use it.
 - `worker/desktopCors.js`: the Worker answers CORS preflights from the desktop
-  origins on `/api/live` and `/api/myscript/*` (Share routes already did).
+  origins on `/api/live`, `/api/myscript/*`, `/api/sync/*` and `/api/storage/*`
+  (Share routes already did).
   It goes live when merged into `main`, which deploys the Worker.
 - `src-tauri/src/desktop_updates.rs`: **Check for Updates** reads
   `Adrien-bot/mathboard` releases.
