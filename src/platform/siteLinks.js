@@ -17,13 +17,18 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-const PUBLIC_SITE_ORIGIN = 'https://mathboard.app'
+import { DESKTOP_FORK_SITE, DESKTOP_SITE_ORIGIN, FORK_RELEASES_URL } from './siteOrigin.js'
+
 const PUBLIC_SITE_PAGES = new Set(['/resources/', '/download/', '/privacy-policy.html', '/terms-of-service.html'])
 
-/** Resolve explicitly supported site pages for opening outside the desktop WebView. */
-export function publicSitePageUrl(path) {
+/**
+ * Resolve explicitly supported site pages for opening outside the desktop WebView.
+ * Fork desktop builds open the fork's own site, and its GitHub releases for downloads.
+ */
+export function publicSitePageUrl(path, { forkSite = DESKTOP_FORK_SITE, origin = DESKTOP_SITE_ORIGIN } = {}) {
   if (!PUBLIC_SITE_PAGES.has(path)) {
     throw new TypeError(`Unsupported public site page: ${path}`)
   }
-  return `${PUBLIC_SITE_ORIGIN}${path}`
+  if (forkSite && path === '/download/') return FORK_RELEASES_URL
+  return `${origin}${path}`
 }

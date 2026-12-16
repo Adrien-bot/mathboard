@@ -8,6 +8,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 import { MAX_CIPHERTEXT_BYTES, SHARE_ID_PATTERN, storeShareCiphertext } from './shareStorage.js'
 import { handleLiveRequest } from './liveRoom.js'
 import { MYSCRIPT_RELAY_PATH, MYSCRIPT_RELAY_STATUS_PATH, handleMyScriptRelay, handleMyScriptRelayStatus } from './myscriptRelay.js'
+import { withDesktopCors } from './desktopCors.js'
 import { releaseShareBytes, reserveShareBytes, shareQuotaLimits } from './shareQuota.js'
 export { LiveRoom } from './liveRoom.js'
 export { ShareQuota } from './shareQuota.js'
@@ -169,19 +170,23 @@ export default {
       }
     }
     if (pathname === '/api/live' || pathname.startsWith('/api/live/')) {
-      try { return await handleLiveRequest(request, env, { allowedOrigin }) }
-      catch {
-        console.error(JSON.stringify({ event: 'live_view_failure', reason: 'unexpected_error' }))
-        return json({ error: 'unavailable' }, 503)
-      }
+      return withDesktopCors(request, async () => {
+        try { return await handleLiveRequest(request, env, { allowedOrigin }) }
+        catch {
+          console.error(JSON.stringify({ event: 'live_view_failure', reason: 'unexpected_error' }))
+          return json({ error: 'unavailable' }, 503)
+        }
+      })
     }
-    if (pathname === MYSCRIPT_RELAY_STATUS_PATH) return handleMyScriptRelayStatus(request, env)
+    if (pathname === MYSCRIPT_RELAY_STATUS_PATH) return withDesktopCors(request, () => handleMyScriptRelayStatus(request, env))
     if (pathname === MYSCRIPT_RELAY_PATH) {
-      try { return await handleMyScriptRelay(request, env, { allowedOrigin }) }
-      catch {
-        console.error(JSON.stringify({ event: 'myscript_relay_failure', reason: 'unexpected_error' }))
-        return json({ error: 'unavailable' }, 503)
-      }
+      return withDesktopCors(request, async () => {
+        try { return await handleMyScriptRelay(request, env, { allowedOrigin }) }
+        catch {
+          console.error(JSON.stringify({ event: 'myscript_relay_failure', reason: 'unexpected_error' }))
+          return json({ error: 'unavailable' }, 503)
+        }
+      })
     }
     return env.ASSETS.fetch(request)
   },

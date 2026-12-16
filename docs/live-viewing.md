@@ -74,6 +74,18 @@ Every push to the production branch redeploys. Free-plan limits reset daily at
 00:00 UTC; going over them makes live sessions fail for the rest of the day, it
 never produces a bill.
 
+### Day to day: merge into `main`, nothing else
+
+After the setup above there is nothing to run by hand. Merging a pull request
+into `main` (or pushing to it) makes Cloudflare build and deploy once; the build
+log ends with the Worker URL. New bindings in `wrangler.fork.json` (an R2 bucket,
+a Durable Object) are created by that same deploy.
+
+Turn off preview builds: **Settings** → **Build** → **Branch control** → clear
+**Enable Preview Builds**. Previews of other branches run with upstream's
+`wrangler.json`, fail, and show up as a red "Workers Builds" check on pull
+requests; they add nothing for this fork.
+
 ## Turning on Share links (needs R2)
 
 `wrangler.fork.json` already binds `BOARD_SHARES` (bucket
@@ -87,7 +99,7 @@ allowance.
 2. Bucket **Settings** → **Object lifecycle rules** → add a rule for prefix
    `boards/` that deletes objects after 90 days. Or with Wrangler:
    `npx wrangler r2 bucket lifecycle add mathboard-board-shares expire-shares-90d boards/ --expire-days 90`
-3. Deploy: `npm run build && npx wrangler deploy --config wrangler.fork.json`.
+3. Deploy: push or merge into `main` (or run `npm run build && npx wrangler deploy --config wrangler.fork.json`).
    Deploying before the bucket exists fails with a missing-bucket error.
 
 Share links then work: **Share** → **Get shareable link**. Links expire after

@@ -20,6 +20,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import packageInfo from '../../package.json'
 import { ANALYTICS_EVENTS, ANALYTICS_MILESTONES } from './events.js'
 import { isDesktopRuntime } from '../platform/runtime.js'
+import { DESKTOP_FORK_SITE } from '../platform/siteOrigin.js'
 import { selectAnalyticsTransport } from './selectTransport.js'
 import { webAnalyticsTransport } from './transports/web.js'
 import { desktopAnalyticsTransport } from './transports/desktop.js'
@@ -30,7 +31,8 @@ const selectedTransport = typeof window === 'undefined' ? null : selectAnalytics
   desktop: isDesktopRuntime(),
   hostname: window.location.hostname,
   webTransport: webAnalyticsTransport,
-  desktopTransport: desktopAnalyticsTransport,
+  // Fork desktop builds send nothing to upstream's analytics account.
+  desktopTransport: DESKTOP_FORK_SITE ? null : desktopAnalyticsTransport,
 })
 
 let initialized = false

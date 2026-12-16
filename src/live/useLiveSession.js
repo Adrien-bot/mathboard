@@ -6,6 +6,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { onBeforeUnmount, ref } from 'vue'
 import { LIVE_STATUS, LiveTutorSession } from './LiveTutorSession.js'
+import { forkWorkerAvailable, siteOrigin } from '../platform/siteOrigin.js'
 
 /** Visible scene rectangle of a Fabric canvas: what the tutor currently sees. */
 export function visibleSceneRect(canvas) {
@@ -18,7 +19,8 @@ export function visibleSceneRect(canvas) {
 /** Tutor-side state for live viewing (fork feature). */
 export function useLiveSession({ drawBoardRef, desktopRuntime }) {
   const liveState = ref({ status: LIVE_STATUS.IDLE, viewers: 0, url: '', error: '' })
-  const liveAvailable = !desktopRuntime && typeof WebSocket !== 'undefined'
+  // The desktop app can go live only when it was built for the fork's Worker.
+  const liveAvailable = forkWorkerAvailable(desktopRuntime) && typeof WebSocket !== 'undefined'
   let session = null
   let canvas = null
 
@@ -34,6 +36,7 @@ export function useLiveSession({ drawBoardRef, desktopRuntime }) {
 
   const createSession = () => {
     session = new LiveTutorSession({
+      origin: siteOrigin(desktopRuntime),
       getDocument: async () => drawBoardRef.value.captureBoardDocument(),
       getViewRect: () => visibleSceneRect(drawBoardRef.value?.canvas),
       onStudentStroke: spec => drawBoardRef.value.addLiveStudentStroke(spec),

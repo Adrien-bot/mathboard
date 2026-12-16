@@ -18,6 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 import { TEXIFY_ENGINE_IDS, TEXIFY_ENGINE_LABELS } from '../texifySettings.js'
+import { forkWorkerAvailable, siteApiUrl } from '../../platform/siteOrigin.js'
 
 /**
  * MyScript Cloud math recognizer, using the person's own free developer keys.
@@ -35,7 +36,10 @@ let siteKeysCheck = null
 /** Whether this site's Worker holds MyScript keys (fork relay). Asked once per page. */
 export function hasSiteMyScriptKeys(fetchImpl = (...args) => globalThis.fetch(...args)) {
   siteKeysCheck ??= Promise.resolve()
-    .then(() => fetchImpl(MYSCRIPT_RELAY_STATUS_URL, { credentials: 'omit', cache: 'no-store' }))
+    // A desktop build without the fork's Worker has no relay to ask.
+    .then(() => (forkWorkerAvailable()
+      ? fetchImpl(siteApiUrl(MYSCRIPT_RELAY_STATUS_URL), { credentials: 'omit', cache: 'no-store' })
+      : { ok: false }))
     .then((response) => (response.ok ? response.json() : null))
     .then((status) => status?.configured === true)
     .catch(() => false)
@@ -137,7 +141,7 @@ export class MyScriptEngine {
   }
 
   async _recognizeThroughRelay(body, passphrase, signal) {
-    const response = await reach(this._fetch, MYSCRIPT_RELAY_URL, {
+    const response = await reach(this._fetch, siteApiUrl(MYSCRIPT_RELAY_URL), {
       method: 'POST',
       headers: {
         Accept: 'application/json,application/x-latex',

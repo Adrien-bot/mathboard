@@ -1,0 +1,108 @@
+# Fork desktop build (Adrien-bot/mathboard)
+
+Fork-only. Upstream MathBoard Desktop is a Tauri 2 app whose installers are
+built by `.github/workflows/release-desktop.yml` (tag `desktop-v*`, draft
+release, see [RELEASE.md](RELEASE.md)) and published as `vX.Y.Z` releases on
+`giacomobartoloni/mathboard`. This fork builds its own installers with the same
+Tauri setup, but they talk to the fork's Cloudflare Worker instead of
+`https://mathboard.app`.
+
+## Why the desktop app needs the Worker
+
+The desktop app loads its pages from inside the app (`tauri://localhost` on
+Linux and macOS, `http://tauri.localhost` on Windows). There is no `/api` there,
+so anything the website does through its own Worker must go to a real server:
+
+| Feature | Needs | Desktop build calls |
+| --- | --- | --- |
+| Share links | `/api/shares` (R2) | the fork Worker; links it creates open on the fork site |
+| Live viewing | `/api/live` + WebSocket (Durable Object) | the fork Worker; students open the link in a browser |
+| Texify, MyScript with site keys | `/api/myscript/*` relay | the fork Worker (passphrase stays in the app) |
+| Texify, on-device model | model files from `huggingface.co` / `*.hf.co` | Hugging Face directly (allowed in the CSP) |
+| Texify, MyScript with own keys | `cloud.myscript.com` | MyScript directly |
+
+Upstream's `mathboard.app` has no live viewing or MyScript relay, and its Share
+links would open the upstream site without the fork's tools, so the fork build
+points everything at the fork Worker.
+
+## What the fork build changes
+
+`tools/desktop-fork.mjs` runs `tauri build` with a config overlay. Tauri merges
+it over `src-tauri/tauri.conf.json`, which stays identical to upstream:
+
+- `identifier` `io.github.adrien-bot.mathboard`: its own data folder and OS
+  identity, so boards and settings never mix with an upstream install.
+  Installer names stay `MathBoard_<version>_*` (what the update check expects).
+- CSP `connect-src`: the Worker (`https` and `wss`), Hugging Face, MyScript.
+  `script-src` adds `'wasm-unsafe-eval'` for Texify's WebAssembly (no JS `eval`).
+- Headers `Cross-Origin-Opener-Policy: same-origin` and
+  `Cross-Origin-Embedder-Policy: require-corp` (Tauri 2.1+ `app.security.headers`),
+  matching `public/_headers` on the website.
+- No `desktop-analytics` capability, and the frontend turns desktop analytics
+  off, so the fork sends nothing to upstream's analytics account.
+- `VITE_DESKTOP_SITE_ORIGIN` for the frontend (`src/platform/siteOrigin.js`).
+
+Code changes outside the overlay:
+
+- `src/platform/siteOrigin.js`: one place that says where `/api` lives.
+  Shares, stamps, live viewing and the MyScript relay use it.
+- `worker/desktopCors.js`: the Worker answers CORS preflights from the desktop
+  origins on `/api/live` and `/api/myscript/*` (Share routes already did).
+  It goes live when merged into `main`, which deploys the Worker.
+- `src-tauri/src/desktop_updates.rs`: **Check for Updates** reads
+  `Adrien-bot/mathboard` releases.
+- Help links open the fork site; **Download** opens the fork's GitHub releases.
+
+A plain `npm run desktop:build` still makes an upstream-style build that uses
+`mathboard.app` and hides live viewing.
+
+## Build locally (Ubuntu)
+
+```sh
+sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file \
+  libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+# Rust from https://rustup.rs, Node 22
+npm ci
+npm run desktop:linux      # = desktop:build:fork -- --bundles deb,appimage
+```
+
+It uses the fork's Worker, `FORK_SITE_ORIGIN` in `tools/desktop-fork.mjs`
+(`https://mathboard-live.cloudflare-unfair713.workers.dev`). Set
+`MATHBOARD_SITE_ORIGIN` to use another one, e.g. `http://127.0.0.1:8787` for a
+local `wrangler dev`.
+
+Installers land in `src-tauri/target/release/bundle/deb/` and `.../appimage/`.
+Install with `sudo apt install ./MathBoard_<version>_amd64.deb`.
+
+## Releases (automatic)
+
+1. `npm run version:set -- 1.16.0` (updates package.json, Cargo.toml and both lockfiles), commit.
+2. Merge into `main`. That's all.
+
+`.github/workflows/release-desktop-fork.yml` sees a version with no `v1.16.0`
+tag yet, runs lint and unit tests, tags the commit, builds the Linux `.deb` and
+AppImage, the Windows and the macOS installers, adds `SHA256SUMS.txt` and
+publishes the release as a prerelease on
+https://github.com/Adrien-bot/mathboard/releases. The desktop app's
+**Check for Updates** then offers it. An upstream sync that bumps the version
+releases too. Pushes that don't change the version build nothing.
+
+- Test build without a release: Actions > **Fork Desktop Build** > Run
+  workflow. The installers are attached to the run for 14 days.
+- Pushing a `vX.Y.Z` tag by hand (equal to `package.json`) also works.
+- A published version can't be released twice; set a new version instead.
+- Optional repository variable `DESKTOP_SITE_ORIGIN` overrides the Worker.
+
+Upstream's `release-desktop.yml` (`desktop-v*` tags) is left as is; don't use
+it for fork builds, it doesn't apply the overlay.
+
+## Worker changes
+
+The desktop app relies on `worker/desktopCors.js` being deployed. Deploying is
+just merging into `main` (see "Day to day" in `docs/live-viewing.md`).
+
+## Not covered
+
+- Installers are unsigned, like upstream's beta.
+- The website's `/download/` pages still describe upstream's release.
+- No automatic updates (upstream has discovery only, too).

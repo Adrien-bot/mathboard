@@ -17,6 +17,8 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+import { DESKTOP_SITE_ORIGIN } from '../platform/siteOrigin.js'
+
 /**
  * Read stamp payload from the URL. Prefer `#s=...` (hash fragment).
  * Query `?s=` is accepted as a fallback for shared links.
@@ -91,7 +93,7 @@ export function buildStampShareUrl(payload, loc = typeof window !== 'undefined' 
   }
   // Tauri's internal origin is not a portable link. Desktop shares always
   // target the public web app; browser shares retain the current origin.
-  const origin = desktop ? 'https://mathboard.app' : (loc?.origin || '')
+  const origin = desktop ? DESKTOP_SITE_ORIGIN : (loc?.origin || '')
   const pathname = desktop ? '/' : (loc?.pathname || '/')
   return `${origin}${pathname}#s=${payload}`
 }
