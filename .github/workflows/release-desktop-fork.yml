@@ -1,0 +1,260 @@
+# MathBoard
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Fork-only (Adrien-bot/mathboard): unsigned desktop installers that use this
+# fork's Cloudflare Worker for Share links, live viewing and the MyScript relay.
+# Based on upstream's release-desktop.yml; see docs/desktop/FORK.md.
+#
+# - Run it by hand (Actions > Fork Desktop Build > Run workflow) to get the
+#   installers as a downloadable workflow artifact. Nothing is published.
+# - Push a tag vMAJOR.MINOR.PATCH (equal to package.json) to also create a
+#   DRAFT prerelease with the installers and SHA256SUMS.txt. Publishing the
+#   draft is a manual step; the app's "Check for Updates" only sees published
+#   releases.
+#
+# Needs the repository variable DESKTOP_SITE_ORIGIN (Settings > Secrets and
+# variables > Actions > Variables), e.g. https://mathboard-live.<subdomain>.workers.dev
+# It is a public URL, not a secret.
+name: Fork Desktop Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: 'Which installers to build'
+        required: true
+        type: choice
+        default: linux
+        options: [linux, all]
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-desktop-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify source
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: '.node-version'
+          cache: npm
+
+      - name: Check the Worker address
+        env:
+          DESKTOP_SITE_ORIGIN: ${{ vars.DESKTOP_SITE_ORIGIN }}
+        run: |
+          node --input-type=module -e "
+            const { normalizeSiteOrigin } = await import('./tools/desktop-fork.mjs')
+            if (!normalizeSiteOrigin(process.env.DESKTOP_SITE_ORIGIN) || !process.env.DESKTOP_SITE_ORIGIN.startsWith('https://')) {
+              console.error('::error::Set the repository variable DESKTOP_SITE_ORIGIN to your Worker, e.g. https://mathboard-live.<subdomain>.workers.dev')
+              process.exit(1)
+            }"
+
+      - name: Check tag, versions and main ancestry
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$RELEASE_TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "::error::Tag must match vMAJOR.MINOR.PATCH"
+            exit 1
+          fi
+          version="${BASH_REMATCH[1]}"
+          npm_version="$(node -p "require('./package.json').version")"
+          cargo_version="$(sed -n '/^\[package\]/,/^\[/{s/^version = "\(.*\)"$/\1/p;}' src-tauri/Cargo.toml | head -n 1)"
+          if [[ "$version" != "$npm_version" || "$version" != "$cargo_version" ]]; then
+            echo "::error::Tag, package.json and src-tauri/Cargo.toml versions must agree"
+            exit 1
+          fi
+          git fetch origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Release tag must point to a commit reachable from main"
+            exit 1
+          fi
+
+      - name: Choose platforms
+        id: matrix
+        shell: bash
+        env:
+          PLATFORMS: ${{ github.event_name == 'push' && 'all' || inputs.platforms }}
+        run: |
+          linux='{"os":"ubuntu-22.04","label":"Linux x64","args":"--bundles deb,appimage"}'
+          if [[ "$PLATFORMS" == "all" ]]; then
+            echo "matrix={\"include\":[$linux,{\"os\":\"windows-latest\",\"label\":\"Windows x64\",\"args\":\"--bundles nsis,msi\"},{\"os\":\"macos-latest\",\"label\":\"macOS Apple Silicon\",\"args\":\"--target aarch64-apple-darwin --bundles dmg\"},{\"os\":\"macos-latest\",\"label\":\"macOS Intel\",\"args\":\"--target x86_64-apple-darwin --bundles dmg\"}]}" >> "$GITHUB_OUTPUT"
+          else
+            echo "matrix={\"include\":[$linux]}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run test:unit
+      - run: npm run build
+      - run: npm run assert:no-e2e-hook
+
+  prepare_release:
+    name: Prepare one draft release
+    if: github.event_name == 'push'
+    needs: verify
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Create or reuse a unique draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          release="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -r --arg tag "$GITHUB_REF_NAME" \
+              '.[] | select(.tag_name == $tag) | "\(.id) \(.draft)"')"
+          if [[ "$release" == *$'\n'* ]]; then
+            echo "::error::Multiple releases exist for $GITHUB_REF_NAME."
+            exit 1
+          elif [[ "$release" == *' true' ]]; then
+            echo "Reusing existing draft release $release"
+          elif [[ -n "$release" ]]; then
+            echo "::error::Release $GITHUB_REF_NAME is already published."
+            exit 1
+          else
+            cat > release-notes.md <<'RELEASE_NOTES'
+          ## MathBoard Desktop (Adrien-bot fork), unsigned build
+
+          Built from https://github.com/Adrien-bot/mathboard, a fork of
+          MathBoard by Giacomo Bartoloni (https://github.com/giacomobartoloni/mathboard),
+          AGPL-3.0. It adds Texify, live viewing and the Matrix tool, and uses
+          this fork's own server for Share links and live viewing.
+
+          These installers are not signed or notarized. Your system may warn
+          about them. Check files against SHA256SUMS.txt before installing.
+          Do not disable system-wide security protections.
+          RELEASE_NOTES
+            gh release create "$GITHUB_REF_NAME" \
+              --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "MathBoard Desktop $GITHUB_REF_NAME (fork)" \
+              --notes-file release-notes.md --draft --prerelease
+          fi
+
+  package:
+    name: Package ${{ matrix.label }}
+    needs: [verify, prepare_release]
+    # prepare_release is skipped on manual runs.
+    if: ${{ !cancelled() && needs.verify.result == 'success' && (github.event_name != 'push' || needs.prepare_release.result == 'success') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.verify.outputs.matrix) }}
+    env:
+      MATHBOARD_SITE_ORIGIN: ${{ vars.DESKTOP_SITE_ORIGIN }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: '.node-version'
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf
+
+      - run: npm ci
+
+      - name: Build installers
+        shell: bash
+        env:
+          # An ad-hoc signature is not Developer ID signing or notarization.
+          APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && '-' || '' }}
+        run: npm run desktop:build:fork -- ${{ matrix.args }}
+
+      - name: Collect installers
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          find src-tauri/target -path '*/release/bundle/*' -type f \
+            \( -name '*.deb' -o -name '*.AppImage' -o -name '*.dmg' -o -name '*-setup.exe' -o -name '*.msi' \) \
+            -exec cp {} out/ \;
+          ls -l out
+          test -n "$(ls out)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ runner.os }}-${{ strategy.job-index }}
+          path: out/
+          retention-days: 14
+
+      - name: Upload to the draft release
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --clobber
+
+  checksums:
+    name: Release SHA-256 checksums
+    if: github.event_name == 'push'
+    needs: package
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download draft release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir downloaded --skip-existing
+
+      - name: Write SHA256SUMS.txt
+        working-directory: downloaded
+        run: |
+          rm -f SHA256SUMS.txt
+          ls *.deb *.AppImage > /dev/null
+          sha256sum * > ../SHA256SUMS.txt
+          cat ../SHA256SUMS.txt
+
+      - name: Attach checksums to the unpublished release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber

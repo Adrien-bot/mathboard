@@ -13,9 +13,10 @@ use tauri::menu::{Menu, MenuItem, Submenu};
 
 pub const CHECK_MENU_ID: &str = "mathboard-check-updates";
 pub const OPEN_MENU_ID: &str = "mathboard-open-update-release";
+// Fork: update discovery follows Adrien-bot/mathboard releases (see docs/desktop/FORK.md).
 const RELEASES_API: &str =
-    "https://api.github.com/repos/giacomobartoloni/mathboard/releases?per_page=100";
-const RELEASE_PAGE: &str = "https://github.com/giacomobartoloni/mathboard/releases/tag/";
+    "https://api.github.com/repos/Adrien-bot/mathboard/releases?per_page=100";
+const RELEASE_PAGE: &str = "https://github.com/Adrien-bot/mathboard/releases/tag/";
 const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
 struct UpdateMenu {
@@ -333,7 +334,7 @@ mod tests {
         assert_eq!(update.version, "2.2.0");
         assert_eq!(
             update.release_url,
-            "https://github.com/giacomobartoloni/mathboard/releases/tag/v2.2.0"
+            "https://github.com/Adrien-bot/mathboard/releases/tag/v2.2.0"
         );
         assert!(newest_release(&releases, "2.2.0", Platform::MacArm64).is_none());
     }

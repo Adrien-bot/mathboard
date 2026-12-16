@@ -38,6 +38,8 @@
     "tauri": "tauri",
     "desktop:dev": "tauri dev",
     "desktop:build": "tauri build",
+    "desktop:dev:fork": "node tools/desktop-fork.mjs dev",
+    "desktop:build:fork": "node tools/desktop-fork.mjs build",
     "desktop:info": "tauri info"
   },
   "dependencies": {

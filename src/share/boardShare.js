@@ -7,6 +7,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 import { BoardShareError, SHARE_MAX_CIPHERTEXT_BYTES, SHARE_KEY_PATTERN, boundedBytes,
   encryptSharedBoard, decryptSharedBoard } from './boardShareCrypto.js'
 export { BoardShareError, SHARE_MAX_CIPHERTEXT_BYTES, encryptSharedBoard, decryptSharedBoard } from './boardShareCrypto.js'
+import { siteOrigin } from '../platform/siteOrigin.js'
 
 const API_PATH = '/api/shares'
 const ID_PATTERN = /^[A-Za-z0-9_-]{22}$/
@@ -34,7 +35,7 @@ export function clearBoardShareFromLocation(location = window.location) {
 
 export async function createBoardShare(document, { desktop = false } = {}) {
   const { bytes, key } = await encryptSharedBoard(document)
-  const origin = desktop ? 'https://mathboard.app' : window.location.origin
+  const origin = siteOrigin(desktop)
   let response
   try {
     response = await fetch(origin + API_PATH, {
@@ -97,7 +98,7 @@ export function storageWarningText(warning) {
 }
 
 export async function downloadBoardShare({ id, key }, { desktop = false, includeSource = false } = {}) {
-  const origin = desktop ? 'https://mathboard.app' : window.location.origin
+  const origin = siteOrigin(desktop)
   let response
   try { response = await fetch(origin + API_PATH + '/' + id, { cache: 'no-store' }) }
   catch { throw new BoardShareError('download', 'Could not connect. Check your internet connection and try again.') }
