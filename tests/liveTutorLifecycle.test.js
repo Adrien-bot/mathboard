@@ -242,3 +242,17 @@ test('the wait between published changes grows with the cost of diffing the boar
   assert.equal(tutor.changeDebounceMs, 1000, 'capped')
   await tutor.stop()
 })
+
+test('a socket closed before it authenticated reconnects instead of ending the session', async () => {
+  const storage = memoryStorage({ [LIVE_SESSION_STORAGE_KEY]: JSON.stringify(savedSession()) })
+  const { tutor } = makeTutor({ storage, respond: () => ({ ok: false, status: 404 }) })
+  tutor.resume(savedSession())
+  const sockets = FakeSocket.all.length
+  FakeSocket.last.drop(LIVE_CLOSE_CODES.RETRY)
+  await settle(tutor)
+  assert.equal(tutor.state.status, LIVE_STATUS.RECONNECTING)
+  assert.ok(tutor.session)
+  assert.ok(storage.store.has(LIVE_SESSION_STORAGE_KEY))
+  assert.equal(FakeSocket.all.length, sockets + 1)
+  await tutor.stop()
+})

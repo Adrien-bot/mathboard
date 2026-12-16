@@ -10,7 +10,9 @@ import { diffBoardDocuments, indexBoardDocument } from './liveDiff.js'
 import { studentStrokeToSpec } from './liveStroke.js'
 
 export const LIVE_SESSION_STORAGE_KEY = 'mathboard.liveSession'
-export const LIVE_CLOSE_CODES = Object.freeze({ ENDED: 4001, REPLACED: 4002, REJECTED: 4003 })
+// RETRY: the socket was closed before it authenticated (too slow, or pushed out
+// by newer ones); the session is fine and the tutor should reconnect.
+export const LIVE_CLOSE_CODES = Object.freeze({ ENDED: 4001, REPLACED: 4002, REJECTED: 4003, RETRY: 4004 })
 const API_PATH = '/api/live'
 const CHANGE_DEBOUNCE_MS = 120
 // Serialising and diffing the board runs on the main thread (~30 ms per 300 long

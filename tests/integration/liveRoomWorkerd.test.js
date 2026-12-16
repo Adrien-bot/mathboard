@@ -277,8 +277,8 @@ test('unauthenticated tutor sockets are capped by closing the oldest', async () 
     await socket.opened
     idle.push(socket)
   }
-  // The fifth socket pushed out the oldest one.
-  assert.equal(await idle[0].closed, 4003)
+  // The fifth socket pushed out the oldest one, with the code that means "reconnect".
+  assert.equal(await idle[0].closed, 4004)
   // A newly opened tutor is never refused and can authenticate.
   const { tutor, ready } = await openTutor(room)
   assert.equal(ready.type, 'ready')

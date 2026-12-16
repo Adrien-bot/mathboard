@@ -25,7 +25,9 @@ export const LIVE_IDLE_TTL_MS = 12 * 60 * 60 * 1000
 // Tutor sockets must authenticate quickly; unauthenticated ones are few and short-lived.
 export const LIVE_MAX_PENDING_TUTORS = 4
 export const LIVE_AUTH_TIMEOUT_MS = 10 * 1000
-export const LIVE_CLOSE_CODES = Object.freeze({ ENDED: 4001, REPLACED: 4002, REJECTED: 4003 })
+// RETRY: the socket was closed before it authenticated (too slow, or pushed out
+// by newer ones); the session is fine and the tutor should reconnect.
+export const LIVE_CLOSE_CODES = Object.freeze({ ENDED: 4001, REPLACED: 4002, REJECTED: 4003, RETRY: 4004 })
 
 const SNAPSHOT_CHUNK_BYTES = 512 * 1024
 const STATIC_HEADERS = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }
@@ -182,7 +184,7 @@ export class LiveRoom {
     pending.forEach(({ ws, since }, index) => {
       if (index < keep && now - since < LIVE_AUTH_TIMEOUT_MS) return
       ws.serializeAttachment({ role: 'rejected' })
-      try { ws.close(LIVE_CLOSE_CODES.REJECTED, 'auth_timeout') } catch { /* already closing */ }
+      try { ws.close(LIVE_CLOSE_CODES.RETRY, 'auth_timeout') } catch { /* already closing */ }
     })
   }
 
@@ -190,7 +192,7 @@ export class LiveRoom {
     const attachment = ws.deserializeAttachment() || {}
     if (attachment.role === 'pending') {
       if (Date.now() - (attachment.since || 0) >= LIVE_AUTH_TIMEOUT_MS) {
-        ws.close(LIVE_CLOSE_CODES.REJECTED, 'auth_timeout')
+        ws.close(LIVE_CLOSE_CODES.RETRY, 'auth_timeout')
         return
       }
       let token = null
