@@ -51,6 +51,31 @@ export function disableCeilMode(bytes) {
   return changed
 }
 
+/** The model revision the app is pinned to (huggingface.co/alephpi/FormulaNet). */
+export const TEXO_MODEL_REVISION = 'b2668efe5112082846fde4d446b9bfaab3989533'
+
+/**
+ * Exact sizes of the files of the pinned revision (from the Hugging Face tree API).
+ * A download is only accepted, and cached, when it has exactly this many bytes,
+ * whatever Content-Length or Content-Encoding said.
+ */
+export const TEXO_MODEL_FILE_SIZES = Object.freeze(Object.fromEntries(Object.entries({
+  'config.json': 5014,
+  'generation_config.json': 213,
+  'special_tokens_map.json': 552,
+  'tokenizer.json': 17318,
+  'tokenizer_config.json': 936,
+  'onnx/config.json': 5065,
+  'onnx/generation_config.json': 213,
+  'onnx/special_tokens_map.json': 552,
+  'onnx/tokenizer.json': 17318,
+  'onnx/tokenizer_config.json': 936,
+  'onnx/encoder_model.onnx': 54168561,
+  'onnx/decoder_model.onnx': 25872372,
+  'onnx/decoder_model_merged.onnx': 25946299,
+  'onnx/decoder_with_past_model.onnx': 20337816,
+}).map(([path, size]) => [`${TEXO_MODEL_REVISION}/${path}`, size])))
+
 /** Files that need a fix, keyed by the end of their download URL. */
 export const TEXO_MODEL_PATCHES = Object.freeze([
   { suffix: '/onnx/encoder_model.onnx', apply: disableCeilMode },
@@ -65,6 +90,7 @@ export const TEXO_MODEL_PATCHES = Object.freeze([
  */
 export function createPatchingCache({
   openCache, fetchFile = (url) => fetch(url), patches = TEXO_MODEL_PATCHES, onProgress = () => {},
+  expectedSizes = TEXO_MODEL_FILE_SIZES,
   retries = 2, retryDelayMs = 1000, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 }) {
   let cachePromise = null
@@ -76,13 +102,22 @@ export function createPatchingCache({
   async function downloadOnce(url) {
     const response = await fetchFile(url)
     if (!response.ok) return { status: response.status }
-    const announced = Number(response.headers.get('content-length')) || 0
-    if (!response.body || !announced) return { bytes: new Uint8Array(await response.arrayBuffer()) }
+    const expected = expectedSizes[modelFileKey(url)]
+    // Known files must have exactly their size. Others are trusted unless the body
+    // was compressed, where fetch() cannot tell a clean cut from the real end.
+    const finish = (bytes, lengthChecked) => {
+      if (expected !== undefined && bytes.length !== expected) {
+        throw new Error(`got ${bytes.length} of ${expected} bytes`)
+      }
+      return { bytes, verified: expected !== undefined || lengthChecked }
+    }
     // fetch() hands back decoded bytes, while Content-Length counts the bytes on the
     // wire: with gzip/br (declared, or hidden from a cross-origin page) the body is
     // longer. The header then only sizes the first buffer and the progress bar.
     const encoding = (response.headers.get('content-encoding') || 'identity').trim().toLowerCase()
     let compressed = encoding !== 'identity'
+    const announced = Number(response.headers.get('content-length')) || 0
+    if (!response.body || !announced) return finish(new Uint8Array(await response.arrayBuffer()), !compressed)
     let bytes = new Uint8Array(announced)
     const reader = response.body.getReader()
     let loaded = 0
@@ -100,7 +135,7 @@ export function createPatchingCache({
       onProgress({ file: modelFilePath(url), loaded, total: Math.max(announced, loaded) })
     }
     if (!compressed && loaded !== announced) throw new Error('download ended early')
-    return { bytes: loaded === bytes.length ? bytes : bytes.slice(0, loaded) }
+    return finish(loaded === bytes.length ? bytes : bytes.slice(0, loaded), !compressed)
   }
 
   /** Network failures and cut-off transfers are retried; HTTP errors are answered at once. */
@@ -130,7 +165,8 @@ export function createPatchingCache({
         // Let transformers.js report HTTP errors (a missing optional file is normal).
         if (!result.bytes) return undefined
         bytes = result.bytes
-        await store?.put(key, new Response(bytes.slice(), { headers: { 'content-length': String(bytes.length) } })).catch(() => {})
+        // A file whose length could not be checked is used once but not kept.
+        if (result.verified) await store?.put(key, new Response(bytes.slice(), { headers: { 'content-length': String(bytes.length) } })).catch(() => {})
       }
       patch?.apply(bytes)
       return new Response(bytes, { headers: { 'content-length': String(bytes.length) } })
@@ -142,6 +178,13 @@ export function createPatchingCache({
       await store?.put(key, response)
     },
   }
+}
+
+/** "<revision>/onnx/encoder_model.onnx" from ".../resolve/<revision>/onnx/encoder_model.onnx". */
+export function modelFileKey(url) {
+  const path = new URL(url).pathname
+  const at = path.indexOf('/resolve/')
+  return at === -1 ? path.split('/').pop() : path.slice(at + '/resolve/'.length)
 }
 
 /** "onnx/encoder_model.onnx" from ".../resolve/<revision>/onnx/encoder_model.onnx". */

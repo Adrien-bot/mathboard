@@ -20,6 +20,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { prepareTexoInput } from '../texoPreprocess.js'
 import { createRasterCanvas, rasterizeStrokes } from '../rasterizeStrokes.js'
 import { WorkerClient } from '../workerProtocol.js'
+import { TEXO_MODEL_REVISION } from '../texoModelPatch.js'
 import { TEXIFY_ENGINE_IDS, TEXIFY_ENGINE_LABELS, TEXO_DEVICES } from '../texifySettings.js'
 
 /**
@@ -29,7 +30,7 @@ import { TEXIFY_ENGINE_IDS, TEXIFY_ENGINE_LABELS, TEXO_DEVICES } from '../texify
  */
 export const TEXO_MODEL_CONFIG = Object.freeze({
   model: 'alephpi/FormulaNet',
-  revision: 'b2668efe5112082846fde4d446b9bfaab3989533',
+  revision: TEXO_MODEL_REVISION,
   remoteHost: import.meta.env?.VITE_TEXIFY_MODEL_HOST || 'https://huggingface.co/',
   remotePathTemplate: '{model}/resolve/{revision}/',
 })

@@ -38,6 +38,7 @@ export class LiveViewerSession {
     this.strokeSeq = 0
     this.reconnectDelay = 1000
     this.viewSeq = 0
+    this.viewEpoch = 0
     this.closed = false
     this.timers = {}
   }
@@ -103,9 +104,12 @@ export class LiveViewerSession {
       let message
       try { message = JSON.parse(data) } catch { return }
       if (message.type === 'hello') {
+        this._resetViews()
         this._setStatus({ tutor: Boolean(message.tutor), draw: Boolean(message.draw) })
         this._enqueue(() => this._loadSnapshot())
       } else if (message.type === 'tutor') {
+        // A tutor tab that (re)connects counts its view frames from 1 again.
+        if (message.connected) this._resetViews()
         this._setStatus({ tutor: Boolean(message.connected), ...(message.connected ? {} : { draw: false }) })
       } else if (message.type === 'draw') {
         this._setStatus({ draw: Boolean(message.allowed) })
@@ -129,10 +133,16 @@ export class LiveViewerSession {
     this._enqueue(() => this._applyPatchFrame(header.seq, frame))
   }
 
+  _resetViews() {
+    this.viewSeq = 0
+    this.viewEpoch += 1
+  }
+
   async _applyView(frame, seq) {
+    const epoch = this.viewEpoch
     try {
       const { value } = await decryptLiveFrame(frame, this.link.key)
-      if (seq < this.viewSeq) return
+      if (epoch !== this.viewEpoch || seq < this.viewSeq) return
       this.viewSeq = seq
       this.onView(value)
     } catch {

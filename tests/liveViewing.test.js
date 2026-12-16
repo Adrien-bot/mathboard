@@ -275,3 +275,24 @@ test('tutor adds allowed student strokes and acknowledges them in the next patch
   await tutor.stop()
   assert.equal(tutor.state.allowDrawing, false)
 })
+
+test('viewer follows the tutor view again after the tutor reconnects and restarts its view count', async () => {
+  const key = generateLiveKey()
+  const snapshot = await encryptLiveFrame(doc([], 'S'), key, { type: LIVE_FRAME_TYPES.SNAPSHOT, seq: 1 })
+  const { session, events, socket } = makeViewer(key, [snapshot])
+  socket.receive(JSON.stringify({ type: 'hello', snapshotSeq: 1, tutor: true }))
+  await settle(session)
+  const view = (width, seq) => encryptLiveFrame({ width }, key, { type: LIVE_FRAME_TYPES.VIEW, seq })
+  socket.receive(bytes(await view(800, 3000)))
+  await settle(session)
+  // An older frame from the same tutor tab is still ignored.
+  socket.receive(bytes(await view(700, 2999)))
+  await settle(session)
+  // The tutor reloads: its new tab counts from 1.
+  socket.receive(JSON.stringify({ type: 'tutor', connected: false }))
+  socket.receive(JSON.stringify({ type: 'tutor', connected: true }))
+  socket.receive(bytes(await view(500, 1)))
+  socket.receive(bytes(await view(520, 2)))
+  await settle(session)
+  assert.deepEqual(events.filter(([kind]) => kind === 'view'), [['view', 800], ['view', 500], ['view', 520]])
+})

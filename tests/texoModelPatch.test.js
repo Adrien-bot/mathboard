@@ -140,3 +140,35 @@ test('compressed responses whose decoded body is longer than Content-Length down
   }
   assert.ok(progress.every(({ loaded, total }) => loaded <= total))
 })
+
+test('known model files must have their exact size; compressed unknown files are used but not cached', async () => {
+  const rev = 'b2668efe5112082846fde4d446b9bfaab3989533'
+  const known = `https://example.test/alephpi/FormulaNet/resolve/${rev}/tokenizer.json`
+  // Cut off mid-file behind gzip: refused (and retried), never cached.
+  const store = memoryCache()
+  let calls = 0
+  const cut = createPatchingCache({
+    openCache: async () => store, wait: async () => {}, retries: 1,
+    fetchFile: async () => { calls += 1; return new Response(encode('x'.repeat(5000)), { headers: { 'content-length': '900', 'content-encoding': 'gzip' } }) },
+  })
+  await assert.rejects(cut.match(known), /got 5000 of 17318 bytes/)
+  assert.equal(calls, 2)
+  assert.equal(store.entries.size, 0)
+
+  // The full file is accepted and cached even though Content-Length is the compressed size.
+  const full = createPatchingCache({
+    openCache: async () => store, wait: async () => {},
+    fetchFile: async () => new Response(encode('y'.repeat(17318)), { headers: { 'content-length': '900', 'content-encoding': 'br' } }),
+  })
+  assert.equal((await (await full.match(known)).arrayBuffer()).byteLength, 17318)
+  assert.ok(store.entries.has(known))
+
+  // A self-hosted file of unknown size sent compressed is served but not kept.
+  const other = 'https://example.test/m/resolve/other-rev/tokenizer.json'
+  const unknown = createPatchingCache({
+    openCache: async () => store, wait: async () => {},
+    fetchFile: async () => new Response(encode('z'.repeat(3000)), { headers: { 'content-length': '900', 'content-encoding': 'gzip' } }),
+  })
+  assert.equal((await (await unknown.match(other)).arrayBuffer()).byteLength, 3000)
+  assert.equal(store.entries.has(other), false)
+})
