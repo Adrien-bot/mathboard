@@ -5,12 +5,15 @@
 # fork's Cloudflare Worker for Share links, live viewing and the MyScript relay.
 # Based on upstream's release-desktop.yml; see docs/desktop/FORK.md.
 #
-# - Run it by hand (Actions > Fork Desktop Build > Run workflow) to get the
-#   installers as a downloadable workflow artifact. Nothing is published.
-# - Push a tag vMAJOR.MINOR.PATCH (equal to package.json) to also create a
-#   DRAFT prerelease with the installers and SHA256SUMS.txt. Publishing the
-#   draft is a manual step; the app's "Check for Updates" only sees published
-#   releases.
+# Releases are automatic: when main gets a package.json version that has no
+# vX.Y.Z tag yet (`npm run version:set -- X.Y.Z`, or an upstream sync that
+# bumps it), this workflow tests the commit, tags it vX.Y.Z, builds the
+# installers for Linux (.deb, AppImage), Windows and macOS, adds
+# SHA256SUMS.txt and publishes the GitHub release as a prerelease.
+# Pushing a vX.Y.Z tag by hand does the same.
+#
+# Run it by hand (Actions > Fork Desktop Build > Run workflow) for a test build:
+# the installers are attached to the run as an artifact and nothing is published.
 #
 # The installers use the Worker in tools/desktop-fork.mjs (FORK_SITE_ORIGIN).
 # To use another one, set the repository variable DESKTOP_SITE_ORIGIN.
@@ -26,14 +29,19 @@ on:
         default: linux
         options: [linux, all]
   push:
+    branches: [main]
+    paths:
+      - 'package.json'
     tags:
       - 'v*'
 
 permissions:
   contents: read
 
+# One release at a time; a main push and a hand-pushed tag for the same
+# version then reuse the same release instead of racing.
 concurrency:
-  group: fork-desktop-${{ github.ref }}
+  group: fork-desktop-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'release' }}
   cancel-in-progress: false
 
 jobs:
@@ -42,6 +50,8 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 25
     outputs:
+      release: ${{ steps.decide.outputs.release }}
+      tag: ${{ steps.decide.outputs.tag }}
       matrix: ${{ steps.matrix.outputs.matrix }}
     steps:
       - uses: actions/checkout@v5
@@ -53,35 +63,52 @@ jobs:
           node-version-file: '.node-version'
           cache: npm
 
-      - name: Check tag, versions and main ancestry
-        if: github.event_name == 'push'
+      - name: Decide whether this is a release
+        id: decide
         shell: bash
         env:
-          RELEASE_TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          if [[ ! "$RELEASE_TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
-            echo "::error::Tag must match vMAJOR.MINOR.PATCH"
-            exit 1
-          fi
-          version="${BASH_REMATCH[1]}"
           npm_version="$(node -p "require('./package.json').version")"
           cargo_version="$(sed -n '/^\[package\]/,/^\[/{s/^version = "\(.*\)"$/\1/p;}' src-tauri/Cargo.toml | head -n 1)"
-          if [[ "$version" != "$npm_version" || "$version" != "$cargo_version" ]]; then
-            echo "::error::Tag, package.json and src-tauri/Cargo.toml versions must agree"
+          if [[ "$npm_version" != "$cargo_version" ]]; then
+            echo "::error::package.json ($npm_version) and src-tauri/Cargo.toml ($cargo_version) differ. Use npm run version:set -- X.Y.Z"
             exit 1
           fi
-          git fetch origin main
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-            echo "::error::Release tag must point to a commit reachable from main"
-            exit 1
+          tag="v$npm_version"
+          release=false
+          if [[ "$EVENT" == "push" && "$REF_TYPE" == "tag" ]]; then
+            if [[ "$REF_NAME" != "$tag" ]]; then
+              echo "::error::Tag $REF_NAME does not match package.json version $npm_version"
+              exit 1
+            fi
+            git fetch origin main
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+              echo "::error::Release tag must point to a commit reachable from main"
+              exit 1
+            fi
+            release=true
+          elif [[ "$EVENT" == "push" ]]; then
+            # main: release only a version that has no tag yet.
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" > /dev/null 2>&1; then
+              echo "$tag already exists: package.json changed without a new version, nothing to release."
+            else
+              release=true
+            fi
           fi
+          echo "Release: $release ($tag)"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
       - name: Choose platforms
         id: matrix
         shell: bash
         env:
-          PLATFORMS: ${{ github.event_name == 'push' && 'all' || inputs.platforms }}
+          PLATFORMS: ${{ steps.decide.outputs.release == 'true' && 'all' || inputs.platforms || 'none' }}
         run: |
           linux='{"os":"ubuntu-22.04","label":"Linux x64","args":"--bundles deb,appimage"}'
           if [[ "$PLATFORMS" == "all" ]]; then
@@ -90,37 +117,40 @@ jobs:
             echo "matrix={\"include\":[$linux]}" >> "$GITHUB_OUTPUT"
           fi
 
-      - run: npm ci
-      - run: npm run lint
-      - run: npm run test:unit
-      - run: npm run build
-      - run: npm run assert:no-e2e-hook
+      - name: Install, lint, test and build the web app
+        if: steps.decide.outputs.release == 'true' || github.event_name == 'workflow_dispatch'
+        run: |
+          npm ci
+          npm run lint
+          npm run test:unit
+          npm run build
+          npm run assert:no-e2e-hook
 
   prepare_release:
-    name: Prepare one draft release
-    if: github.event_name == 'push'
+    name: Prepare the release
+    if: needs.verify.outputs.release == 'true'
     needs: verify
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
-      - name: Create or reuse a unique draft release
+      - name: Create (or reuse) one draft release and its tag
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.verify.outputs.tag }}
         run: |
           set -euo pipefail
-          release="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
-            jq -r --arg tag "$GITHUB_REF_NAME" \
-              '.[] | select(.tag_name == $tag) | "\(.id) \(.draft)"')"
+          release="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100&page=1" |
+            jq -r --arg tag "$TAG" '.[] | select(.tag_name == $tag) | "\(.id) \(.draft)"')"
           if [[ "$release" == *$'\n'* ]]; then
-            echo "::error::Multiple releases exist for $GITHUB_REF_NAME."
+            echo "::error::Multiple releases exist for $TAG."
             exit 1
           elif [[ "$release" == *' true' ]]; then
             echo "Reusing existing draft release $release"
           elif [[ -n "$release" ]]; then
-            echo "::error::Release $GITHUB_REF_NAME is already published."
+            echo "::error::Release $TAG is already published. Set a new version to release again."
             exit 1
           else
             cat > release-notes.md <<'RELEASE_NOTES'
@@ -131,21 +161,25 @@ jobs:
           AGPL-3.0. It adds Texify, live viewing and the Matrix tool, and uses
           this fork's own server for Share links and live viewing.
 
+          Ubuntu/Debian: `sudo apt install ./MathBoard_<version>_amd64.deb`
+          (or make the AppImage executable and run it).
+
           These installers are not signed or notarized. Your system may warn
           about them. Check files against SHA256SUMS.txt before installing.
           Do not disable system-wide security protections.
           RELEASE_NOTES
-            gh release create "$GITHUB_REF_NAME" \
-              --repo "$GITHUB_REPOSITORY" --verify-tag \
-              --title "MathBoard Desktop $GITHUB_REF_NAME (fork)" \
+            # --target creates the tag on this commit when it doesn't exist yet.
+            gh release create "$TAG" \
+              --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "MathBoard Desktop $TAG (fork)" \
               --notes-file release-notes.md --draft --prerelease
           fi
 
   package:
     name: Package ${{ matrix.label }}
     needs: [verify, prepare_release]
-    # prepare_release is skipped on manual runs.
-    if: ${{ !cancelled() && needs.verify.result == 'success' && (github.event_name != 'push' || needs.prepare_release.result == 'success') }}
+    # Manual runs build without a release; prepare_release is skipped then.
+    if: ${{ !cancelled() && needs.verify.result == 'success' && (needs.verify.outputs.release == 'true' && needs.prepare_release.result == 'success' || github.event_name == 'workflow_dispatch') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     permissions:
@@ -213,36 +247,42 @@ jobs:
           path: out/
           retention-days: 14
 
-      - name: Upload to the draft release
-        if: github.event_name == 'push'
+      - name: Upload to the release
+        if: needs.verify.outputs.release == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --clobber
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: gh release upload "$TAG" out/* --repo "$GITHUB_REPOSITORY" --clobber
 
-  checksums:
-    name: Release SHA-256 checksums
-    if: github.event_name == 'push'
-    needs: package
+  publish:
+    name: Checksums and publish
+    if: needs.verify.outputs.release == 'true'
+    needs: [verify, package]
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ needs.verify.outputs.tag }}
     steps:
-      - name: Download draft release assets
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir downloaded --skip-existing
+      - name: Download release assets
+        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir downloaded --skip-existing
 
-      - name: Write SHA256SUMS.txt
+      - name: Check every platform is there and write SHA256SUMS.txt
         working-directory: downloaded
+        shell: bash
         run: |
+          set -euo pipefail
           rm -f SHA256SUMS.txt
-          ls *.deb *.AppImage > /dev/null
+          for pattern in '*_amd64.deb' '*_amd64.AppImage' '*_x64-setup.exe' '*.msi' '*_aarch64.dmg' '*_x64.dmg'; do
+            compgen -G "$pattern" > /dev/null || { echo "::error::Missing installer $pattern"; exit 1; }
+          done
           sha256sum * > ../SHA256SUMS.txt
           cat ../SHA256SUMS.txt
 
-      - name: Attach checksums to the unpublished release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "$GITHUB_REF_NAME" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
+      - name: Attach checksums and publish as a prerelease
+        run: |
+          gh release upload "$TAG" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease

@@ -63,7 +63,7 @@ sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file \
   libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
 # Rust from https://rustup.rs, Node 22
 npm ci
-npm run desktop:build:fork -- --bundles deb,appimage
+npm run desktop:linux      # = desktop:build:fork -- --bundles deb,appimage
 ```
 
 It uses the fork's Worker, `FORK_SITE_ORIGIN` in `tools/desktop-fork.mjs`
@@ -74,14 +74,23 @@ local `wrangler dev`.
 Installers land in `src-tauri/target/release/bundle/deb/` and `.../appimage/`.
 Install with `sudo apt install ./MathBoard_<version>_amd64.deb`.
 
-## Build on GitHub
+## Releases (automatic)
 
-- Actions > **Fork Desktop Build** > Run workflow (Linux, or all platforms).
-  The installers are attached to the run as an artifact for 14 days.
-- For a release: push a tag `vX.Y.Z` equal to `package.json`'s version on a
-  commit in `main`. The workflow builds all four platforms into a **draft**
-  prerelease with `SHA256SUMS.txt`. Publish it by hand; only published
-  releases show up in **Check for Updates**.
+1. `npm run version:set -- 1.16.0` (updates package.json, Cargo.toml and both lockfiles), commit.
+2. Merge into `main`. That's all.
+
+`.github/workflows/release-desktop-fork.yml` sees a version with no `v1.16.0`
+tag yet, runs lint and unit tests, tags the commit, builds the Linux `.deb` and
+AppImage, the Windows and the macOS installers, adds `SHA256SUMS.txt` and
+publishes the release as a prerelease on
+https://github.com/Adrien-bot/mathboard/releases. The desktop app's
+**Check for Updates** then offers it. An upstream sync that bumps the version
+releases too. Pushes that don't change the version build nothing.
+
+- Test build without a release: Actions > **Fork Desktop Build** > Run
+  workflow. The installers are attached to the run for 14 days.
+- Pushing a `vX.Y.Z` tag by hand (equal to `package.json`) also works.
+- A published version can't be released twice; set a new version instead.
 - Optional repository variable `DESKTOP_SITE_ORIGIN` overrides the Worker.
 
 Upstream's `release-desktop.yml` (`desktop-v*` tags) is left as is; don't use
