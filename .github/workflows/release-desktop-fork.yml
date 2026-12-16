@@ -10,6 +10,8 @@
 # bumps it), this workflow tests the commit, tags it vX.Y.Z, builds the
 # installers for Linux (.deb, AppImage), Windows and macOS, adds
 # SHA256SUMS.txt and publishes the GitHub release as a prerelease.
+# Linux is required; a failed Windows or macOS build only leaves that
+# platform out (re-running the failed job adds it and refreshes the checksums).
 # Pushing a vX.Y.Z tag by hand does the same.
 #
 # Run it by hand (Actions > Fork Desktop Build > Run workflow) for a test build:
@@ -257,8 +259,10 @@ jobs:
 
   publish:
     name: Checksums and publish
-    if: needs.verify.outputs.release == 'true'
-    needs: [verify, package]
+    # Runs even if a Windows or macOS build failed (e.g. GitHub had no macOS
+    # runner free): the Linux installers are required, the others are optional.
+    if: ${{ !cancelled() && needs.verify.outputs.release == 'true' && needs.prepare_release.result == 'success' }}
+    needs: [verify, prepare_release, package]
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     permissions:
@@ -276,8 +280,11 @@ jobs:
         run: |
           set -euo pipefail
           rm -f SHA256SUMS.txt
-          for pattern in '*_amd64.deb' '*_amd64.AppImage' '*_x64-setup.exe' '*.msi' '*_aarch64.dmg' '*_x64.dmg'; do
-            compgen -G "$pattern" > /dev/null || { echo "::error::Missing installer $pattern"; exit 1; }
+          for pattern in '*_amd64.deb' '*_amd64.AppImage'; do
+            compgen -G "$pattern" > /dev/null || { echo "::error::Missing Linux installer $pattern"; exit 1; }
+          done
+          for pattern in '*_x64-setup.exe' '*.msi' '*_aarch64.dmg' '*_x64.dmg'; do
+            compgen -G "$pattern" > /dev/null || echo "::warning::No $pattern in this release (its build failed); re-run the failed job to add it."
           done
           sha256sum * > ../SHA256SUMS.txt
           cat ../SHA256SUMS.txt
