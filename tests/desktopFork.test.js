@@ -9,7 +9,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { normalizeSiteOrigin, siteApiUrl, siteOrigin, forkWorkerAvailable, DESKTOP_FORK_SITE } from '../src/platform/siteOrigin.js'
 import { publicSitePageUrl } from '../src/platform/siteLinks.js'
-import { forkDesktopConfig, normalizeSiteOrigin as toolNormalize, FORK_IDENTIFIER } from '../tools/desktop-fork.mjs'
+import { forkDesktopConfig, normalizeSiteOrigin as toolNormalize, FORK_IDENTIFIER, FORK_SITE_ORIGIN } from '../tools/desktop-fork.mjs'
 import { withDesktopCors } from '../worker/desktopCors.js'
 
 test('site origin accepts https origins and loopback http only', () => {
@@ -56,6 +56,7 @@ test('Tauri overlay allows the Worker, its WebSocket and the model hosts, and dr
   assert.deepEqual(capabilities, ['main', 'board-bridge', 'mcp-permissions'])
   assert.equal(headers['Cross-Origin-Embedder-Policy'], 'require-corp')
   assert.throws(() => forkDesktopConfig(''), /MATHBOARD_SITE_ORIGIN/)
+  assert.equal(toolNormalize(FORK_SITE_ORIGIN), FORK_SITE_ORIGIN)
   assert.throws(() => forkDesktopConfig('http://example.org'), /MATHBOARD_SITE_ORIGIN/)
   const local = forkDesktopConfig('http://127.0.0.1:8787', { modelHost: 'https://models.example.org' })
   assert.match(local.app.security.csp['connect-src'], /ws:\/\/127\.0\.0\.1:8787 .*https:\/\/models\.example\.org/)

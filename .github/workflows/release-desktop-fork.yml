@@ -12,9 +12,8 @@
 #   draft is a manual step; the app's "Check for Updates" only sees published
 #   releases.
 #
-# Needs the repository variable DESKTOP_SITE_ORIGIN (Settings > Secrets and
-# variables > Actions > Variables), e.g. https://mathboard-live.<subdomain>.workers.dev
-# It is a public URL, not a secret.
+# The installers use the Worker in tools/desktop-fork.mjs (FORK_SITE_ORIGIN).
+# To use another one, set the repository variable DESKTOP_SITE_ORIGIN.
 name: Fork Desktop Build
 
 on:
@@ -53,17 +52,6 @@ jobs:
         with:
           node-version-file: '.node-version'
           cache: npm
-
-      - name: Check the Worker address
-        env:
-          DESKTOP_SITE_ORIGIN: ${{ vars.DESKTOP_SITE_ORIGIN }}
-        run: |
-          node --input-type=module -e "
-            const { normalizeSiteOrigin } = await import('./tools/desktop-fork.mjs')
-            if (!normalizeSiteOrigin(process.env.DESKTOP_SITE_ORIGIN) || !process.env.DESKTOP_SITE_ORIGIN.startsWith('https://')) {
-              console.error('::error::Set the repository variable DESKTOP_SITE_ORIGIN to your Worker, e.g. https://mathboard-live.<subdomain>.workers.dev')
-              process.exit(1)
-            }"
 
       - name: Check tag, versions and main ancestry
         if: github.event_name == 'push'

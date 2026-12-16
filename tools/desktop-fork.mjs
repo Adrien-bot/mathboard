@@ -8,8 +8,10 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 // Fork-only desktop build. Runs `tauri build` (or `tauri dev`) with a config
 // overlay that points the app at the fork's Cloudflare Worker:
 //
-//   MATHBOARD_SITE_ORIGIN=https://mathboard-live.<subdomain>.workers.dev \
-//     npm run desktop:build:fork -- --bundles deb,appimage
+//   npm run desktop:build:fork -- --bundles deb,appimage
+//
+// It uses the fork's deployed Worker (FORK_SITE_ORIGIN). Set MATHBOARD_SITE_ORIGIN
+// to use another one, e.g. http://127.0.0.1:8787 for a local `wrangler dev`.
 //
 // The overlay (forkDesktopConfig below) is merged by Tauri over
 // src-tauri/tauri.conf.json, which stays identical to upstream so syncs merge
@@ -22,6 +24,8 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 export const FORK_IDENTIFIER = 'io.github.adrien-bot.mathboard'
+/** The fork's Cloudflare Worker (wrangler.fork.json, deployed from main). A public URL. */
+export const FORK_SITE_ORIGIN = 'https://mathboard-live.cloudflare-unfair713.workers.dev'
 
 // Hosts Texify downloads its on-device model from (huggingface.co redirects to *.hf.co).
 const MODEL_HOSTS = ['https://huggingface.co', 'https://*.hf.co']
@@ -80,9 +84,10 @@ function main(argv) {
     return 2
   }
   const args = rest[0] === '--' ? rest.slice(1) : rest
+  const site = process.env.MATHBOARD_SITE_ORIGIN || FORK_SITE_ORIGIN
   let config
   try {
-    config = forkDesktopConfig(process.env.MATHBOARD_SITE_ORIGIN, { modelHost: process.env.VITE_TEXIFY_MODEL_HOST })
+    config = forkDesktopConfig(site, { modelHost: process.env.VITE_TEXIFY_MODEL_HOST })
   } catch (error) {
     console.error(error.message)
     return 2
@@ -90,7 +95,7 @@ function main(argv) {
   const dir = mkdtempSync(join(tmpdir(), 'mathboard-fork-'))
   const file = join(dir, 'tauri.fork.conf.json')
   writeFileSync(file, JSON.stringify(config, null, 2))
-  const origin = normalizeSiteOrigin(process.env.MATHBOARD_SITE_ORIGIN)
+  const origin = normalizeSiteOrigin(site)
   console.log(`Fork desktop ${mode}: site ${origin}, identifier ${FORK_IDENTIFIER}`)
   const result = spawnSync('npx', ['tauri', mode, '--config', file, ...args], {
     stdio: 'inherit',

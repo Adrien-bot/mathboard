@@ -48,7 +48,7 @@ Code changes outside the overlay:
   Shares, stamps, live viewing and the MyScript relay use it.
 - `worker/desktopCors.js`: the Worker answers CORS preflights from the desktop
   origins on `/api/live` and `/api/myscript/*` (Share routes already did).
-  This needs a Worker deploy (pushing to fork `main` deploys it).
+  It goes live when merged into `main`, which deploys the Worker.
 - `src-tauri/src/desktop_updates.rs`: **Check for Updates** reads
   `Adrien-bot/mathboard` releases.
 - Help links open the fork site; **Download** opens the fork's GitHub releases.
@@ -63,28 +63,34 @@ sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file \
   libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
 # Rust from https://rustup.rs, Node 22
 npm ci
-MATHBOARD_SITE_ORIGIN=https://mathboard-live.<subdomain>.workers.dev \
-  npm run desktop:build:fork -- --bundles deb,appimage
+npm run desktop:build:fork -- --bundles deb,appimage
 ```
+
+It uses the fork's Worker, `FORK_SITE_ORIGIN` in `tools/desktop-fork.mjs`
+(`https://mathboard-live.cloudflare-unfair713.workers.dev`). Set
+`MATHBOARD_SITE_ORIGIN` to use another one, e.g. `http://127.0.0.1:8787` for a
+local `wrangler dev`.
 
 Installers land in `src-tauri/target/release/bundle/deb/` and `.../appimage/`.
 Install with `sudo apt install ./MathBoard_<version>_amd64.deb`.
 
-For a local test against `wrangler dev`, `http://127.0.0.1:8787` is accepted too.
-
 ## Build on GitHub
 
-1. Settings > Secrets and variables > Actions > **Variables**: add
-   `DESKTOP_SITE_ORIGIN` = your Worker address (public URL, not a secret).
-2. Actions > **Fork Desktop Build** > Run workflow (Linux, or all platforms).
-   The installers are attached to the run as an artifact for 14 days.
-3. For a release: push a tag `vX.Y.Z` equal to `package.json`'s version on a
-   commit in `main`. The workflow builds all four platforms into a **draft**
-   prerelease with `SHA256SUMS.txt`. Publish it by hand; only published
-   releases show up in **Check for Updates**.
+- Actions > **Fork Desktop Build** > Run workflow (Linux, or all platforms).
+  The installers are attached to the run as an artifact for 14 days.
+- For a release: push a tag `vX.Y.Z` equal to `package.json`'s version on a
+  commit in `main`. The workflow builds all four platforms into a **draft**
+  prerelease with `SHA256SUMS.txt`. Publish it by hand; only published
+  releases show up in **Check for Updates**.
+- Optional repository variable `DESKTOP_SITE_ORIGIN` overrides the Worker.
 
 Upstream's `release-desktop.yml` (`desktop-v*` tags) is left as is; don't use
 it for fork builds, it doesn't apply the overlay.
+
+## Worker changes
+
+The desktop app relies on `worker/desktopCors.js` being deployed. Deploying is
+just merging into `main` (see "Day to day" in `docs/live-viewing.md`).
 
 ## Not covered
 
