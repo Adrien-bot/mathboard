@@ -91,13 +91,21 @@ export const TEXO_MODEL_PATCHES = Object.freeze([
 export function createPatchingCache({
   openCache, fetchFile = (url) => fetch(url), patches = TEXO_MODEL_PATCHES, onProgress = () => {},
   expectedSizes = TEXO_MODEL_FILE_SIZES,
+  bundledOrigin = globalThis.location?.origin,
   retries = 2, retryDelayMs = 1000, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 }) {
   let cachePromise = null
   const cache = () => (cachePromise ??= openCache().catch(() => null))
   const patchFor = (key) => patches.find(({ suffix }) => String(key).endsWith(suffix))
   // transformers.js also probes a local path first; only absolute URLs can be downloaded.
-  const isRemote = (key) => /^https?:\/\//i.test(String(key))
+  // Any scheme with a host counts: the desktop app serves bundled files from tauri://localhost.
+  const isRemote = (key) => /^[a-z][a-z0-9+.-]*:\/\//i.test(String(key))
+  // Files shipped with the app (fork desktop build) are read in place, never copied into the cache.
+  const isBundled = (key) => {
+    if (!bundledOrigin || bundledOrigin === 'null') return false
+    // A prefix test: URL.origin is "null" for custom schemes such as tauri: in some engines.
+    return String(key).startsWith(bundledOrigin + '/')
+  }
 
   async function downloadOnce(url) {
     const response = await fetchFile(url)
@@ -166,14 +174,14 @@ export function createPatchingCache({
         if (!result.bytes) return undefined
         bytes = result.bytes
         // A file whose length could not be checked is used once but not kept.
-        if (result.verified) await store?.put(key, new Response(bytes.slice(), { headers: { 'content-length': String(bytes.length) } })).catch(() => {})
+        if (result.verified && !isBundled(key)) await store?.put(key, new Response(bytes.slice(), { headers: { 'content-length': String(bytes.length) } })).catch(() => {})
       }
       patch?.apply(bytes)
       return new Response(bytes, { headers: { 'content-length': String(bytes.length) } })
     },
     async put(key, response) {
       // Files downloaded by match() are already stored, unpatched.
-      if (isRemote(key) && (patchFor(key) || await (await cache())?.match(key))) return
+      if (isRemote(key) && (isBundled(key) || patchFor(key) || await (await cache())?.match(key))) return
       const store = await cache()
       await store?.put(key, response)
     },

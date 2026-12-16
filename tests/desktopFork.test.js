@@ -47,9 +47,15 @@ test('Tauri overlay allows the Worker, its WebSocket and the model hosts, and dr
   const { csp, capabilities, headers } = config.app.security
   const connect = csp['connect-src'].split(' ')
   for (const source of ['https://mathboard-live.example.workers.dev', 'wss://mathboard-live.example.workers.dev',
-    'https://huggingface.co', 'https://*.hf.co', 'https://cloud.myscript.com', 'ipc:']) {
+    "'self'", 'https://cloud.myscript.com', 'ipc:']) {
     assert.ok(connect.includes(source), source)
   }
+  // The model ships with the app, so Hugging Face is not reachable at all.
+  assert.ok(!connect.includes('https://huggingface.co'))
+  assert.match(config.build.beforeBuildCommand, /npm run build && node tools\/desktop-fork\.mjs copy-model/)
+  const download = forkDesktopConfig('https://x.example', { bundleModel: false })
+  assert.match(download.app.security.csp['connect-src'], /https:\/\/huggingface\.co https:\/\/\*\.hf\.co/)
+  assert.equal(download.build, undefined)
   assert.ok(!connect.includes('https://mathboard.app'))
   assert.match(csp['script-src'], /'wasm-unsafe-eval'/)
   assert.doesNotMatch(csp['script-src'], /'unsafe-eval'/)
@@ -58,7 +64,7 @@ test('Tauri overlay allows the Worker, its WebSocket and the model hosts, and dr
   assert.throws(() => forkDesktopConfig(''), /MATHBOARD_SITE_ORIGIN/)
   assert.equal(toolNormalize(FORK_SITE_ORIGIN), FORK_SITE_ORIGIN)
   assert.throws(() => forkDesktopConfig('http://example.org'), /MATHBOARD_SITE_ORIGIN/)
-  const local = forkDesktopConfig('http://127.0.0.1:8787', { modelHost: 'https://models.example.org' })
+  const local = forkDesktopConfig('http://127.0.0.1:8787', { modelHost: 'https://models.example.org', bundleModel: false })
   assert.match(local.app.security.csp['connect-src'], /ws:\/\/127\.0\.0\.1:8787 .*https:\/\/models\.example\.org/)
 })
 
@@ -87,4 +93,32 @@ test('Worker answers desktop preflights and tags desktop responses only', async 
     method: 'OPTIONS', headers: { Origin: 'https://evil.example' } }), async () => { called = true; return new Response(null, { status: 404 }) })
   assert.ok(called)
   assert.equal(otherPreflight.headers.get('Access-Control-Allow-Origin'), null)
+})
+
+test('bundled model files are fetched once with exact sizes and served from the app', async () => {
+  const { BUNDLED_MODEL_FILES, BUNDLED_MODEL_HOST, fetchBundledModel } = await import('../tools/desktop-fork.mjs')
+  const { TEXO_MODEL_FILE_SIZES, TEXO_MODEL_REVISION } = await import('../src/texify/texoModelPatch.js')
+  const { resolveModelHost } = await import('../src/texify/engines/TexoEngine.js')
+  for (const file of BUNDLED_MODEL_FILES) assert.ok(TEXO_MODEL_FILE_SIZES[`${TEXO_MODEL_REVISION}/${file}`] > 0, file)
+  assert.equal(resolveModelHost(BUNDLED_MODEL_HOST, 'tauri://localhost'), 'tauri://localhost/texify-model/')
+  assert.equal(resolveModelHost(undefined), 'https://huggingface.co/')
+  assert.equal(resolveModelHost('https://models.example.org/', 'tauri://localhost'), 'https://models.example.org/')
+
+  const { mkdtempSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = mkdtempSync(join(tmpdir(), 'model-'))
+  const urls = []
+  const fakeFetch = async (url) => {
+    urls.push(url)
+    const file = url.split(`/resolve/${TEXO_MODEL_REVISION}/`)[1]
+    return new Response(new Uint8Array(TEXO_MODEL_FILE_SIZES[`${TEXO_MODEL_REVISION}/${file}`]))
+  }
+  await fetchBundledModel({ cacheDir: dir, fetchImpl: fakeFetch, log: () => {} })
+  assert.equal(urls.length, BUNDLED_MODEL_FILES.length)
+  assert.ok(urls.every((url) => url.startsWith('https://huggingface.co/alephpi/FormulaNet/resolve/')))
+  await fetchBundledModel({ cacheDir: dir, fetchImpl: fakeFetch, log: () => {} })
+  assert.equal(urls.length, BUNDLED_MODEL_FILES.length, 'cached files are not downloaded again')
+  const short = async () => new Response(new Uint8Array(3))
+  await assert.rejects(fetchBundledModel({ cacheDir: mkdtempSync(join(tmpdir(), 'model-')), fetchImpl: short, log: () => {} }), /expected/)
 })

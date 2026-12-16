@@ -28,10 +28,23 @@ import { TEXIFY_ENGINE_IDS, TEXIFY_ENGINE_LABELS, TEXO_DEVICES } from '../texify
  * huggingface.co/alephpi/FormulaNet). Set VITE_TEXIFY_MODEL_HOST to self-host:
  * files are read from `${host}alephpi/FormulaNet/resolve/<revision>/…`.
  */
+/**
+ * A host starting with "/" is a folder of this app (the fork desktop build ships
+ * the model in /texify-model/): it becomes an absolute URL so the Worker can fetch it.
+ */
+export function resolveModelHost(host, origin = globalThis.location?.origin) {
+  if (!host) return 'https://huggingface.co/'
+  if (host.startsWith('/') && origin && origin !== 'null') return origin + host
+  return host
+}
+
+/** True when the model files ship with the app (no download on first use). */
+export const TEXO_MODEL_BUNDLED = Boolean(import.meta.env?.VITE_TEXIFY_MODEL_HOST?.startsWith('/'))
+
 export const TEXO_MODEL_CONFIG = Object.freeze({
   model: 'alephpi/FormulaNet',
   revision: TEXO_MODEL_REVISION,
-  remoteHost: import.meta.env?.VITE_TEXIFY_MODEL_HOST || 'https://huggingface.co/',
+  remoteHost: resolveModelHost(import.meta.env?.VITE_TEXIFY_MODEL_HOST),
   remotePathTemplate: '{model}/resolve/{revision}/',
 })
 

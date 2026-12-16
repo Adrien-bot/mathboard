@@ -33,7 +33,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <template v-else>
       <div class="texify-review-body" aria-live="polite">
         <template v-if="review.status === STATUS.LOADING">
-          <p class="texify-review-message">Loading the handwriting recognizer (once, about 80 MB)…</p>
+          <p class="texify-review-message">{{ modelBundled ? 'Starting the handwriting recognizer…' : 'Loading the handwriting recognizer (once, about 80 MB)…' }}</p>
           <progress :value="review.progress ?? undefined" max="1" aria-label="Recognizer download"></progress>
         </template>
         <p v-else-if="review.status === STATUS.WORKING" class="texify-review-message texify-review-working">
@@ -83,6 +83,7 @@ import { faCheck, faGear, faPenToSquare, faRotateRight, faXmark } from '@fortawe
 import TexifySettingsForm from './TexifySettingsForm.vue'
 import { TEXIFY_STATUS } from '../texify/reviewState.js'
 import { TEXIFY_ENGINE_LABELS } from '../texify/texifySettings.js'
+import { TEXO_MODEL_BUNDLED } from '../texify/engines/TexoEngine.js'
 
 const PANEL_WIDTH = 300
 const GAP = 10
@@ -98,7 +99,7 @@ export default {
   },
   emits: ['accept', 'retry', 'edit', 'cancel', 'recheck-device'],
   setup() {
-    return { PANEL_WIDTH, STATUS: TEXIFY_STATUS, icons: ICONS }
+    return { PANEL_WIDTH, STATUS: TEXIFY_STATUS, icons: ICONS, modelBundled: TEXO_MODEL_BUNDLED }
   },
   data() {
     return {
