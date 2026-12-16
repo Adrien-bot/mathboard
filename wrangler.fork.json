@@ -27,6 +27,12 @@
       ]
     }
   ],
+  "r2_buckets": [
+    {
+      "binding": "BOARD_SHARES",
+      "bucket_name": "mathboard-board-shares"
+    }
+  ],
   "observability": {
     "enabled": true,
     "logs": {
@@ -50,6 +56,14 @@
       "namespace_id": "24102",
       "simple": {
         "limit": 30,
+        "period": 60
+      }
+    },
+    {
+      "name": "SHARE_RATE_LIMITER",
+      "namespace_id": "24016",
+      "simple": {
+        "limit": 10,
         "period": 60
       }
     }

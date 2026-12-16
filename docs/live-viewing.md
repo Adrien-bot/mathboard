@@ -49,9 +49,10 @@ one-off snapshots and lists live collaboration outside that feature's scope.
 
 ## Deploying (one time, free plan, no card)
 
-`wrangler.fork.json` deploys the app and the relay as one Worker. It has no R2
-bucket, so the normal **Get shareable link** button reports that sharing is
-unavailable on this deployment; live viewing does not need it.
+`wrangler.fork.json` deploys the app and the relay as one Worker. It also binds
+the R2 bucket `mathboard-board-shares` for **Get shareable link**, so the bucket
+must exist before deploying (see "Turning on Share links" below). Live viewing
+itself does not need R2.
 
 1. Create a free Cloudflare account at dash.cloudflare.com (no payment method).
 2. **Workers & Pages** → **Create application** → **GitHub** (import a repository) →
@@ -73,24 +74,24 @@ Every push to the production branch redeploys. Free-plan limits reset daily at
 00:00 UTC; going over them makes live sessions fail for the rest of the day, it
 never produces a bill.
 
-## Turning on Share links (optional, needs R2)
+## Turning on Share links (needs R2)
 
-R2 needs a payment method on the account, even within its free allowance.
+`wrangler.fork.json` already binds `BOARD_SHARES` (bucket
+`mathboard-board-shares`) and `SHARE_RATE_LIMITER` (10 uploads per IP per
+minute). R2 needs a payment method on the account, even within its free
+allowance.
 
-1. In the dashboard, **R2** → create a bucket named `mathboard-board-shares`.
-   Optionally add a lifecycle rule deleting objects under `boards/` after 90 days.
-2. Add these two blocks to `wrangler.fork.json` (next to `durable_objects`) and push:
+1. Dashboard: **Storage & databases** → **R2** → subscribe (free allowance
+   applies) → **Create bucket** named `mathboard-board-shares`, location
+   Automatic, Standard storage. Keep it private (no public URL).
+2. Bucket **Settings** → **Object lifecycle rules** → add a rule for prefix
+   `boards/` that deletes objects after 90 days. Or with Wrangler:
+   `npx wrangler r2 bucket lifecycle add mathboard-board-shares expire-shares-90d boards/ --expire-days 90`
+3. Deploy: `npm run build && npx wrangler deploy --config wrangler.fork.json`.
+   Deploying before the bucket exists fails with a missing-bucket error.
 
-```json
-  "r2_buckets": [
-    { "binding": "BOARD_SHARES", "bucket_name": "mathboard-board-shares" }
-  ],
-  "ratelimits": [
-    { "name": "SHARE_RATE_LIMITER", "namespace_id": "24016", "simple": { "limit": 10, "period": 60 } }
-  ],
-```
-
-The next build deploys it and **Get shareable link** starts working.
+Share links then work: **Share** → **Get shareable link**. Links expire after
+90 days.
 
 ## MyScript keys kept on the site (optional, fork-only)
 
