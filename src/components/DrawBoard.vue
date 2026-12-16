@@ -131,6 +131,9 @@ import {
 import { resolveStampRoot } from "../stamps/resolveStampRoot.js";
 import { geometryControls, lineGeometryAdapter, isGeometryHandleTransform } from "../board/geometry/geometryHandles.js";
 import { arrowGeometryAdapter } from "../board/geometry/arrowGeometryAdapter.js";
+import { BoardSyncService } from "../sync/BoardSyncService.js";
+import { createSyncApi } from "../sync/syncApi.js";
+import { readSyncSettings } from "../sync/syncSettings.js";
 
 // Objects whose board ink lives on "stroke" (pencil strokes, shapes).
 // Prefer Fabric class names; isType() also accepts legacy lowercase aliases.
@@ -267,6 +270,7 @@ export default {
       lifecycle: this._boardLifecycle,
     });
     this._persistence = null;
+    this._boardSync = null;
     this._boardRepository = null;
     this._documentCommands = null;
     this._boardWorkspace = null;
@@ -328,10 +332,28 @@ export default {
         suspendHistory: (flag) => this._boardHistory.setSuspended(flag),
         isDocumentStable: () => this._isBoardInteractionStable(),
         onActiveBoardChanged: (board) => this.$emit('active-board-changed', board),
-        onStatusChanged: (status) => this.$emit('persistence-status', status),
+        onStatusChanged: (status) => {
+          this.$emit('persistence-status', status);
+          // Fork-only board sync: upload a little after each local save.
+          if (status?.state === 'clean') this._boardSync?.notifyLocalSave();
+        },
         lifecycle: this._boardLifecycle,
       });
       return this._persistence;
+    },
+    /** Fork-only: syncs boards with the cloud (src/sync/BoardSyncService.js). */
+    getBoardSync({ onStatusChanged, onBoardsChanged } = {}) {
+      if (this._boardSync) return this._boardSync;
+      const persistence = this._ensurePersistenceService();
+      this._boardSync = new BoardSyncService({
+        api: createSyncApi({ getAccessToken: () => readSyncSettings()?.accessToken || '' }),
+        repository: this._boardRepository,
+        persistence,
+        isDocumentStable: () => this._isBoardInteractionStable(),
+        onStatusChanged,
+        onBoardsChanged,
+      });
+      return this._boardSync;
     },
     getBoardController(context) {
       if (!context) return this._ensureBoardController('local_agent');
@@ -1808,6 +1830,7 @@ export default {
     this._panGesture?.dispose();
     this.$refs.boardRoot.removeEventListener('wheel', this.onWheelZoom);
     this._boardResizeObserver?.disconnect();
+    this._boardSync?.stop();
     this._persistence?.dispose();
     CANVAS_EVENTS.forEach((event) => {
       this.canvas.off(event);

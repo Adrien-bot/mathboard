@@ -1,0 +1,16 @@
+{
+  "name": "mathboard-sync-workerd-test",
+  "main": "../../worker/index.js",
+  "compatibility_date": "2026-02-13",
+  "send_metrics": false,
+  "durable_objects": {
+    "bindings": [{ "name": "SHARE_QUOTA", "class_name": "ShareQuota" }]
+  },
+  "migrations": [{ "tag": "share-quota-v1", "new_sqlite_classes": ["ShareQuota"] }],
+  "r2_buckets": [{ "binding": "BOARD_SHARES", "bucket_name": "mathboard-sync-workerd-test" }],
+  "vars": {
+    "SHARE_STORAGE_LIMIT_BYTES": "200000",
+    "SHARE_STORAGE_WARN_BYTES": "150000",
+    "SYNC_ACCESS_HASH": "8abc8af06bc3727625e7c0ee75464c4cdc9251e67747161a52bdff16ce688fb9"
+  }
+}

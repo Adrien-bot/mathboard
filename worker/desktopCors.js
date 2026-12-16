@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 */
 
 // Fork-only: lets the desktop app (served from tauri://localhost or
-// http://tauri.localhost) call the live-viewing and MyScript relay routes.
+// http://tauri.localhost) call the live-viewing, MyScript relay and sync routes.
 // Web pages on this site are same-origin and get no extra headers. Share routes
 // already answer the desktop app themselves (upstream code in index.js).
 
@@ -14,7 +14,8 @@ export const DESKTOP_ORIGINS = Object.freeze(['tauri://localhost', 'http://tauri
 const ALLOW_METHODS = 'GET, POST, PUT, DELETE, OPTIONS'
 // X-Live-Seq: snapshot sequence number sent with live snapshots (worker/liveRoom.js).
 const ALLOW_HEADERS = 'Content-Type, Authorization, Accept, X-Live-Seq'
-const EXPOSE_HEADERS = 'X-Live-Seq'
+// X-Sync-Etag / X-Sync-Deleted: version and tombstone flag of a synced board (worker/boardSync.js).
+const EXPOSE_HEADERS = 'X-Live-Seq, X-Sync-Etag, X-Sync-Deleted'
 
 export const isDesktopOrigin = origin => DESKTOP_ORIGINS.includes(origin)
 

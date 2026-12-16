@@ -24,7 +24,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :aria-busy="!boardSessionReady"
     :data-theme="uiTheme"
     :data-fullscreen="isFullscreen ? 'true' : 'false'"
-    :class="{ 'library-sidebar-pinned': librarySidebarMode === 'pinned', 'foreground-dialog-open': showFormulaModal || showShareStampModal || showBoardSharePanel }"
+    :class="{ 'library-sidebar-pinned': librarySidebarMode === 'pinned', 'foreground-dialog-open': showFormulaModal || showShareStampModal || showBoardSharePanel || showCloudPanel }"
     :style="{ '--library-sidebar-width': librarySidebarWidth + 'px' }"
   >
     <div class="board-topbar">
@@ -40,6 +40,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <button v-if="liveActive" class="board-live-pill" type="button" :disabled="!boardSessionReady || isLibrarySidebarOpen"
         :aria-label="`Live session: ${liveState.viewers} viewers. Open live controls`" @click="openBoardSharePanel">
         {{ liveState.status === 'live' ? `Live · ${liveState.viewers}` : 'Live…' }}
+      </button>
+      <button v-if="syncAvailable" class="board-share-trigger board-cloud-trigger" type="button"
+        :disabled="!boardSessionReady || isLibrarySidebarOpen" :aria-label="cloudTriggerLabel" :title="cloudTriggerLabel"
+        @click="openCloudPanel">
+        <!-- Lucide Cloud icon, ISC license: https://lucide.dev/icons/cloud -->
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>
+        </svg>
+        <span v-if="syncEnabled" class="board-cloud-dot" :class="'is-' + syncStatus.state" aria-hidden="true"></span>
       </button>
       <button ref="boardLibraryTriggerRef" class="board-library-trigger" type="button" :disabled="!boardSessionReady"
         aria-label="Open Board library" title="Open Board library"
@@ -57,7 +67,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
 
     <!-- <img alt="Vue logo" src="./assets/logo.png"> -->
-    <div :inert="!boardSessionReady || showFormulaModal || showShareStampModal || showBoardSharePanel || librarySidebarMode === 'overlay' || showPlotModal">
+    <div :inert="!boardSessionReady || showFormulaModal || showShareStampModal || showBoardSharePanel || showCloudPanel || librarySidebarMode === 'overlay' || showPlotModal">
       <DrawBoard
         :id="'board'"
         :selectedTool="selectedTool"
@@ -134,6 +144,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     <PlotModal v-if="showPlotModal" :board-theme="boardTheme" :initial-spec="editingPlotSpec" :busy="plotBusy" :commit-error="plotError"
       @close="closePlotModal" @submit-plot="onSubmitPlot" />
+    <CloudSyncPanel v-if="showCloudPanel" :enabled="syncEnabled" :status="syncStatus" :access-hash="accessHash"
+      :setup-busy="syncSetupBusy" :setup-error="syncSetupError" :site-configured="siteConfigured"
+      :storage="storageOverview" :storage-busy="storageBusy" :storage-error="storageError"
+      @close="closeCloudPanel" @enable="enableSync" @disable="disableSync" @sync-now="syncNow"
+      @refresh-storage="loadStorage" @delete-board="deleteCloudBoard" @delete-share="deleteShareLink" />
     <ShareBoardPanel v-if="showBoardSharePanel" :busy="boardShareBusy" :url="boardShareUrl"
       :error="boardShareError" :warning="boardShareWarning" @close="closeBoardSharePanel" @request-link="requestBoardShareLink"
       @copied="onBoardShareCopied" @copy-failed="onBoardShareCopyFailed">
@@ -181,6 +196,7 @@ const FormulaModal = defineAsyncComponent(() => import('./components/FormulaModa
 const PlotModal = defineAsyncComponent(() => import('./components/PlotModal.vue'))
 const ShareStampModal = defineAsyncComponent(() => import('./components/ShareStampModal.vue'))
 const ShareBoardPanel = defineAsyncComponent(() => import('./components/ShareBoardPanel.vue'))
+const CloudSyncPanel = defineAsyncComponent(() => import('./components/CloudSyncPanel.vue'))
 const LiveSessionControls = defineAsyncComponent(() => import('./live/LiveSessionControls.vue'))
 const TexifyReviewPanel = defineAsyncComponent(() => import('./components/TexifyReviewPanel.vue'))
 import SupportPanel from './components/SupportPanel.vue'
@@ -221,6 +237,7 @@ import { initializeAnalytics, trackEvent } from './analytics'
 import { useBoardLibrary } from './composables/useBoardLibrary.js'
 import { useBoardLinkBootstrap } from './composables/useBoardLinkBootstrap.js'
 import { useBoardSharePanel } from './composables/useBoardSharePanel.js'
+import { useBoardSync } from './composables/useBoardSync.js'
 import { useLiveSession } from './live/useLiveSession.js'
 import { isLiveActive } from './live/LiveTutorSession.js'
 import { usePlotEditor } from './composables/usePlotEditor.js'
@@ -257,6 +274,7 @@ export default {
     PlotModal,
     ShareStampModal,
     ShareBoardPanel,
+    CloudSyncPanel,
     LiveSessionControls,
     TexifyReviewPanel,
     SupportPanel,
@@ -362,6 +380,16 @@ export default {
       getSidebar: () => librarySidebar,
       resetSelectedTool: () => { selectedTool.value = 'select' },
       trackEvent,
+    })
+    const {
+      syncAvailable, showCloudPanel, syncStatus, syncEnabled, accessHash, syncSetupBusy, syncSetupError,
+      storageOverview, storageBusy, storageError, siteConfigured,
+      openCloudPanel, closeCloudPanel, enableSync, disableSync, syncNow, loadStorage, deleteCloudBoard, deleteShareLink,
+    } = useBoardSync({ boardSessionReady, drawBoardRef, desktopRuntime, onBoardsChanged: () => onActiveBoardChanged() })
+    const cloudTriggerLabel = computed(() => {
+      if (!syncEnabled.value) return 'Cloud sync (off)'
+      if (syncStatus.value.state === 'error') return 'Cloud sync paused: ' + (syncStatus.value.error || 'open for details')
+      return syncStatus.value.state === 'syncing' ? 'Cloud sync: syncing' : 'Cloud sync: on'
     })
     const librarySidebar = useLibrarySidebar({
       isBusy: () => boardLibraryBusy.value,
@@ -956,6 +984,9 @@ export default {
       saveConflict,
       recoveringConflict,
       onPersistenceStatus,
+      syncAvailable, showCloudPanel, syncStatus, syncEnabled, accessHash, syncSetupBusy, syncSetupError,
+      storageOverview, storageBusy, storageError, siteConfigured, cloudTriggerLabel,
+      openCloudPanel, closeCloudPanel, enableSync, disableSync, syncNow, loadStorage, deleteCloudBoard, deleteShareLink,
       recoverConflict,
       isLibrarySidebarOpen,
       librarySidebarMode,
@@ -1063,6 +1094,12 @@ body {
   cursor: pointer;
 }
 .board-share-trigger:disabled { opacity: .6; cursor: default; }
+.board-cloud-trigger { position: relative; }
+.board-cloud-dot { position: absolute; right: 5px; bottom: 5px; width: 8px; height: 8px; border-radius: 50%;
+  border: 1.5px solid var(--surface-secondary); background: var(--text-muted); }
+.board-cloud-dot.is-idle { background: #2e9d57; }
+.board-cloud-dot.is-syncing { background: #d9a21b; }
+.board-cloud-dot.is-error { background: var(--danger); }
 .board-live-pill {
   flex: 0 0 auto;
   height: 32px;

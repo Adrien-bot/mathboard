@@ -77,7 +77,7 @@ test('Worker answers desktop preflights and tags desktop responses only', async 
   assert.equal(desktop.status, 201)
   assert.equal(desktop.headers.get('Access-Control-Allow-Origin'), 'http://tauri.localhost')
   assert.equal(await desktop.text(), '{"ok":true}')
-  assert.equal(desktop.headers.get('Access-Control-Expose-Headers'), 'X-Live-Seq')
+  assert.equal(desktop.headers.get('Access-Control-Expose-Headers'), 'X-Live-Seq, X-Sync-Etag, X-Sync-Deleted')
 
   const other = await withDesktopCors(new Request('https://w.example/api/live', {
     method: 'POST', headers: { Origin: 'https://evil.example' } }), handler)
