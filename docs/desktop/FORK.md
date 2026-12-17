@@ -93,7 +93,10 @@ Code changes outside the overlay:
   - exports use the native Save dialog.
 - `worker/desktopUpdates.js`: `GET /desktop/latest.json` serves `latest.json`
   of the newest published release, prereleases included (GitHub's
-  `releases/latest` skips them). Cached 5 minutes.
+  `releases/latest` skips them). The release workflow copies it to the fixed
+  `update-feed` release, which the Worker downloads without the GitHub API
+  (Cloudflare's shared IPs often use up its 60-an-hour limit). The API is the
+  fallback, then the last good feed (kept a week). Cached 5 minutes.
 - Help links open the fork site; **Download** opens the fork's GitHub releases.
 
 A plain `npm run desktop:build` still makes an upstream-style build that uses
