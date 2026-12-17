@@ -37,6 +37,12 @@ hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["service", "tokio"] }
 http-body-util = "0.1"
 bytes = "1"
+# Fork-only desktop features (src/fork_desktop.rs, docs/desktop/FORK.md).
+tauri-plugin-updater = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-window-state = "2"
+tauri-plugin-dialog = "2"
+keyring = { version = "3.6", default-features = false, features = ["apple-native", "windows-native", "async-secret-service", "tokio", "crypto-rust"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

@@ -18,6 +18,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
 import { mountMathBoard } from './app-bootstrap.js'
+import { prepareDesktopSecrets } from './platform/desktopSecrets.js'
 import '@fontsource/satisfy/400.css'
 
-mountMathBoard()
+// Fork: the desktop app reads its keys from the system keyring before starting.
+prepareDesktopSecrets().catch(() => false).finally(() => mountMathBoard())
