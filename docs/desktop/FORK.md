@@ -129,11 +129,28 @@ a copy in a temporary folder.
 
 `.github/workflows/release-desktop-fork.yml` sees a version with no `v1.16.0`
 tag yet, runs lint and unit tests, tags the commit, builds the Linux `.deb` and
-AppImage, the Windows and the macOS installers, adds `SHA256SUMS.txt` and
+AppImage, adds `SHA256SUMS.txt` and
 publishes the release as a prerelease on
 https://github.com/Adrien-bot/mathboard/releases. The desktop app's
 **Check for Updates** then offers it. An upstream sync that bumps the version
 releases too. Pushes that don't change the version build nothing.
+
+### Windows and macOS (opt-in)
+
+Only Linux is compiled by default, in releases and in Desktop CI. To add them:
+
+- Releases: set the repository variable `DESKTOP_RELEASE_PLATFORMS` to `all`
+  (Settings > Secrets and variables > Actions > Variables). Releases then also
+  carry the Windows (`.exe`, `.msi`) and macOS (`.dmg`) installers; a failed
+  Windows or macOS build only leaves that platform out. Delete the variable to
+  go back to Linux only.
+- One-off test build: Actions > **Fork Desktop Build** > Run workflow, platforms `all`.
+- Desktop CI: Actions > **Desktop CI** > Run workflow, tick `all_platforms`, or
+  set the variable `DESKTOP_CI_PLATFORMS` to `all` for every PR and nightly run.
+
+`latest.json` lists only the platforms a release has, so Linux-only releases
+update Linux apps as usual. A Windows or macOS app installed from an older
+release finds no update for its platform in a Linux-only release.
 
 ### In-app updates (one-time setup)
 
