@@ -59,9 +59,9 @@ it over `src-tauri/tauri.conf.json`, which stays identical to upstream:
   (strip symbols, LTO, one codegen unit, `opt-level = "s"`, from
   [Tauri's size guide](https://v2.tauri.app/concept/size/)), so upstream's
   `Cargo.toml` profile stays as is. `panic = "abort"` is left out on purpose.
-- In-app updates (`plugins.updater`): the public update key and the feed
-  `<Worker>/desktop/latest.json`. `bundle.createUpdaterArtifacts` is on when
-  `TAURI_SIGNING_PRIVATE_KEY` is set.
+- In-app updates (`plugins.updater`, only when `MATHBOARD_UPDATER_PUBKEY` is
+  set): the public update key and the feed `<Worker>/desktop/latest.json`.
+  `bundle.createUpdaterArtifacts` is on when `TAURI_SIGNING_PRIVATE_KEY` is set too.
 - `.mathboard` file association: double-clicking a board opens it in the app.
 
 Code changes outside the overlay:
@@ -133,20 +133,30 @@ releases too. Pushes that don't change the version build nothing.
 ### In-app updates (one-time setup)
 
 Updates are signed with a Tauri key pair (free; not Apple or Windows code
-signing). The public key is `FORK_UPDATER_PUBKEY` in `tools/desktop-fork.mjs`.
-Add the private key as repository secrets (Settings > Secrets and variables >
-Actions > New repository secret):
+signing). Make it once on your own computer, in the repository folder:
 
-- `TAURI_SIGNING_PRIVATE_KEY`: the whole content of the private key file;
-- `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: its password.
+```sh
+npx tauri signer generate -w ~/.tauri/mathboard-updater.key
+```
+
+It asks for a password and writes the private key and
+`~/.tauri/mathboard-updater.key.pub`. Then, in GitHub (Settings > Secrets and
+variables > Actions):
+
+- **Secrets** tab: `TAURI_SIGNING_PRIVATE_KEY` = the content of
+  `~/.tauri/mathboard-updater.key`; `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` = its password.
+- **Variables** tab: `DESKTOP_UPDATER_PUBKEY` = the content of
+  `~/.tauri/mathboard-updater.key.pub`.
 
 Releases then carry a `.sig` per installer and `latest.json`
-(`tools/updater-manifest.mjs`), and installed apps update themselves: an
-AppImage replaces itself, a `.deb` asks for your password once (pkexec), a
-Windows installer runs with a progress bar. Keep a backup of the private key:
-without it, installed apps can't update in-app any more (only by a manual
-install). Without the secrets, releases still build and the app falls back to
-opening the release page.
+(`tools/updater-manifest.mjs`), and apps installed from those releases update
+themselves: an AppImage replaces itself, a `.deb` asks for your password once
+(pkexec), a Windows installer runs with a progress bar. The first release built
+with the key is installed by hand once; every later one arrives in the app.
+Keep a backup of the private key: without it, installed apps can't update
+in-app any more. Without the key, releases still build and the app points to
+the release page. Local builds: set `MATHBOARD_UPDATER_PUBKEY` (and the two
+`TAURI_SIGNING_*` variables to sign).
 
 - Test build without a release: Actions > **Fork Desktop Build** > Run
   workflow. The installers are attached to the run for 14 days.

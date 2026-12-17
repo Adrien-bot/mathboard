@@ -48,12 +48,13 @@ const MYSCRIPT_HOST = 'https://cloud.myscript.com'
 
 /**
  * Public half of the key that signs in-app updates (minisign, made with
- * `npx tauri signer generate`). The private half is the GitHub secret
- * TAURI_SIGNING_PRIVATE_KEY (+ _PASSWORD); without it builds still work but
- * carry no update signatures. Changing this key strands installed apps on
- * their version: they can only update by a manual install.
+ * `npx tauri signer generate`), from the repository variable
+ * DESKTOP_UPDATER_PUBKEY (env MATHBOARD_UPDATER_PUBKEY). The private half is
+ * the secret TAURI_SIGNING_PRIVATE_KEY (+ _PASSWORD). Without a public key the
+ * app has no in-app updates and points to the release page instead. Changing
+ * the key later strands installed apps on their version until a manual install.
  */
-export const FORK_UPDATER_PUBKEY = 'dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEU5N0Q4RUY2RUM3QzU0RkUKUldUK1ZIenM5bzU5NmJTOTltWGxIcjIvZUthL0hiMjMzWTJaU0JiZFpwUVNXMDVhaUxybFVRUjQK'
+export const updaterPubkey = (env = process.env) => (env.MATHBOARD_UPDATER_PUBKEY || '').trim()
 
 /**
  * The page's own window permissions, instead of upstream's broad
@@ -107,7 +108,7 @@ export function normalizeSiteOrigin(value) {
 }
 
 /** Tauri config overlay (JSON Merge Patch over tauri.conf.json). */
-export function forkDesktopConfig(siteOrigin, { modelHost = '', bundleModel = true, signUpdates = false } = {}) {
+export function forkDesktopConfig(siteOrigin, { modelHost = '', bundleModel = true, signUpdates = false, updaterKey = '' } = {}) {
   const origin = normalizeSiteOrigin(siteOrigin)
   if (!origin) throw new Error('MATHBOARD_SITE_ORIGIN must be an https:// origin, e.g. https://mathboard-live.example.workers.dev')
   const socketOrigin = origin.replace(/^http/, 'ws')
@@ -124,7 +125,7 @@ export function forkDesktopConfig(siteOrigin, { modelHost = '', bundleModel = tr
     },
     bundle: {
       // Signed update files (.sig) next to the installers, when the signing key is set.
-      createUpdaterArtifacts: signUpdates,
+      createUpdaterArtifacts: Boolean(signUpdates && updaterKey),
       linux: {
         deb: {
           // Upstream's .desktop file plus %F, so a double-clicked board reaches the app,
@@ -142,17 +143,19 @@ export function forkDesktopConfig(siteOrigin, { modelHost = '', bundleModel = tr
         role: 'Editor',
       }],
     },
-    plugins: {
-      // In-app updates from the fork's own feed (worker/desktopUpdates.js), which
-      // finds the newest release, prereleases included.
-      updater: {
-        pubkey: FORK_UPDATER_PUBKEY,
-        endpoints: [`${origin}/desktop/latest.json`],
-        windows: { installMode: 'passive' },
-        // Only a local test Worker (http on loopback) is reached without https.
-        ...(origin.startsWith('http:') ? { dangerousInsecureTransportProtocol: true } : {}),
+    // In-app updates from the fork's own feed (worker/desktopUpdates.js), which
+    // finds the newest release, prereleases included. Only with an update key.
+    ...(updaterKey ? {
+      plugins: {
+        updater: {
+          pubkey: updaterKey,
+          endpoints: [`${origin}/desktop/latest.json`],
+          windows: { installMode: 'passive' },
+          // Only a local test Worker (http on loopback) is reached without https.
+          ...(origin.startsWith('http:') ? { dangerousInsecureTransportProtocol: true } : {}),
+        },
       },
-    },
+    } : {}),
     // Own OS identity and data folder, so it never mixes boards or settings with an
     // upstream MathBoard install. Installer file names stay MathBoard_<version>_*.
     identifier: FORK_IDENTIFIER,
@@ -228,6 +231,7 @@ function main(argv) {
       modelHost: process.env.VITE_TEXIFY_MODEL_HOST,
       bundleModel,
       signUpdates: mode === 'build' && Boolean(process.env.TAURI_SIGNING_PRIVATE_KEY),
+      updaterKey: updaterPubkey(),
     })
   } catch (error) {
     console.error(error.message)
@@ -237,7 +241,7 @@ function main(argv) {
   const file = join(dir, 'tauri.fork.conf.json')
   writeFileSync(file, JSON.stringify(config, null, 2))
   const origin = normalizeSiteOrigin(site)
-  console.log(`Fork desktop ${mode}: site ${origin}, identifier ${FORK_IDENTIFIER}`)
+  console.log(`Fork desktop ${mode}: site ${origin}, identifier ${FORK_IDENTIFIER}, in-app updates ${config.plugins?.updater ? 'on' : 'off (no MATHBOARD_UPDATER_PUBKEY)'}`)
   const result = spawnSync('npx', ['tauri', mode, '--config', file, ...args], {
     stdio: 'inherit',
     // Read by Vite (beforeBuildCommand / beforeDevCommand) through src/platform/siteOrigin.js.

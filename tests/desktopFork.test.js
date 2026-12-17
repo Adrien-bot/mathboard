@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs'
 import { normalizeSiteOrigin, siteApiUrl, siteOrigin, forkWorkerAvailable, DESKTOP_FORK_SITE } from '../src/platform/siteOrigin.js'
 import { publicSitePageUrl } from '../src/platform/siteLinks.js'
 import {
-  forkDesktopConfig, normalizeSiteOrigin as toolNormalize, FORK_IDENTIFIER, FORK_SITE_ORIGIN, FORK_MAIN_CAPABILITY, RELEASE_PROFILE_ENV,
+  forkDesktopConfig, normalizeSiteOrigin as toolNormalize, FORK_IDENTIFIER, FORK_SITE_ORIGIN, FORK_MAIN_CAPABILITY, RELEASE_PROFILE_ENV, updaterPubkey,
 } from '../tools/desktop-fork.mjs'
 import { withDesktopCors } from '../worker/desktopCors.js'
 
@@ -142,17 +142,23 @@ test('fork main window gets only the permissions the page uses, not core:default
   }
 })
 
-test('fork overlay: updater feed on the Worker, signed artifacts only with a key, smaller release binary', () => {
-  const config = forkDesktopConfig('https://mathboard-live.example.workers.dev')
+test('fork overlay: updater only with a key, feed on the Worker, signed artifacts only with both keys, smaller binary', () => {
+  const key = Buffer.from('untrusted comment: minisign public key: TEST\nRWTEST\n').toString('base64')
+  const off = forkDesktopConfig('https://mathboard-live.example.workers.dev', { signUpdates: true })
+  assert.equal(off.plugins, undefined)
+  assert.equal(off.bundle.createUpdaterArtifacts, false)
+  const config = forkDesktopConfig('https://mathboard-live.example.workers.dev', { updaterKey: key })
   assert.deepEqual(config.plugins.updater.endpoints, ['https://mathboard-live.example.workers.dev/desktop/latest.json'])
-  assert.match(config.plugins.updater.pubkey, /^[A-Za-z0-9+/=]{100,}$/)
-  assert.equal(Buffer.from(config.plugins.updater.pubkey, 'base64').toString('utf8').startsWith('untrusted comment: minisign public key'), true)
+  assert.equal(config.plugins.updater.pubkey, key)
   assert.equal(config.bundle.createUpdaterArtifacts, false)
-  assert.equal(forkDesktopConfig('https://x.example', { signUpdates: true }).bundle.createUpdaterArtifacts, true)
+  assert.equal(forkDesktopConfig('https://x.example', { signUpdates: true, updaterKey: key }).bundle.createUpdaterArtifacts, true)
+  assert.equal(updaterPubkey({ MATHBOARD_UPDATER_PUBKEY: ` ${key}\n` }), key)
+  assert.equal(updaterPubkey({}), '')
   assert.equal(config.build.removeUnusedCommands, true)
   assert.equal(config.plugins.updater.dangerousInsecureTransportProtocol, undefined)
-  assert.equal(forkDesktopConfig('http://127.0.0.1:8787').plugins.updater.dangerousInsecureTransportProtocol, true)
+  assert.equal(forkDesktopConfig('http://127.0.0.1:8787', { updaterKey: key }).plugins.updater.dangerousInsecureTransportProtocol, true)
   assert.deepEqual(config.bundle.fileAssociations[0].ext, ['mathboard'])
+  assert.match(config.bundle.linux.deb.desktopTemplate, /tools\/desktop-fork\/mathboard\.desktop$/)
   assert.equal(RELEASE_PROFILE_ENV.CARGO_PROFILE_RELEASE_LTO, 'true')
   assert.equal(RELEASE_PROFILE_ENV.CARGO_PROFILE_RELEASE_STRIP, 'symbols')
   assert.equal(RELEASE_PROFILE_ENV.CARGO_PROFILE_RELEASE_PANIC, undefined)
