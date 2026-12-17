@@ -115,3 +115,18 @@ test('modular parser preserves full-engine numeric boxing and domain-sensitive M
     assert.deepEqual(actual.mathJson, ce.parse(latex, { canonical: false }).json, latex)
   }
 })
+
+test('decimals a double holds exactly are unboxed, longer literals stay rejected', () => {
+  for (const [latex, value] of [['1.0x', 3], ['2.50x', 7.5], ['0.000001x', 3e-6], ['1.5e-3x', 0.0045]]) {
+    close(parsePlotExpression(latex).evaluate(3), value)
+  }
+  assert.throws(() => parsePlotExpression('12345678901234567x'), PlotError)
+  assert.throws(() => parsePlotExpression('0.12345678901234567x'), PlotError)
+})
+
+test('the plot parser does not bundle the symbolic Compute Engine', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const source = await readFile(new URL('../src/plots/PlotExpression.js', import.meta.url), 'utf8')
+  const imports = [...source.matchAll(/from '(@cortex-js\/[^']+)'/g)].map(m => m[1])
+  assert.deepEqual(imports, ['@cortex-js/compute-engine/latex-syntax'])
+})
