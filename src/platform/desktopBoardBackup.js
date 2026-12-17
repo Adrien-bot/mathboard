@@ -108,7 +108,8 @@ export class BackedUpBoardRepository {
   async updateIfRevisionMatches(boardId, expectedRevision, buildNextRecordFromCurrent) {
     await this._whenReady()
     const record = await this._repository.updateIfRevisionMatches(boardId, expectedRevision, buildNextRecordFromCurrent)
-    this._schedule(boardId)
+    // An update that changed nothing keeps its revision: nothing to back up.
+    if (record?.revision !== expectedRevision) this._schedule(boardId)
     return record
   }
 

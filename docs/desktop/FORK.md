@@ -51,6 +51,18 @@ it over `src-tauri/tauri.conf.json`, which stays identical to upstream:
 - No `desktop-analytics` capability, and the frontend turns desktop analytics
   off, so the fork sends nothing to upstream's analytics account.
 - `VITE_DESKTOP_SITE_ORIGIN` for the frontend (`src/platform/siteOrigin.js`).
+- Main window capability `fork-main` instead of upstream's `main`: only the
+  APIs the page uses (events, window, fullscreen, opening links, the fork
+  commands below), not `core:default`. `build.removeUnusedCommands` then drops
+  native commands no capability allows.
+- Smaller release binary: `CARGO_PROFILE_RELEASE_*` environment variables
+  (strip symbols, LTO, one codegen unit, `opt-level = "s"`, from
+  [Tauri's size guide](https://v2.tauri.app/concept/size/)), so upstream's
+  `Cargo.toml` profile stays as is. `panic = "abort"` is left out on purpose.
+- In-app updates (`plugins.updater`): the public update key and the feed
+  `<Worker>/desktop/latest.json`. `bundle.createUpdaterArtifacts` is on when
+  `TAURI_SIGNING_PRIVATE_KEY` is set.
+- `.mathboard` file association: double-clicking a board opens it in the app.
 
 Code changes outside the overlay:
 
@@ -60,8 +72,28 @@ Code changes outside the overlay:
   origins on `/api/live`, `/api/myscript/*`, `/api/sync/*` and `/api/storage/*`
   (Share routes already did).
   It goes live when merged into `main`, which deploys the Worker.
-- `src-tauri/src/desktop_updates.rs`: **Check for Updates** reads
+- `src-tauri/src/desktop_updates.rs`: **Check for Updates** reads the signed
+  update feed first and offers **Install version X and restart**; the daily
+  check asks once per version. Builds without an update key, or when the feed
+  can't be reached, fall back to upstream's release-page discovery of
   `Adrien-bot/mathboard` releases.
+- `src-tauri/src/fork_desktop.rs` (with `src/platform/desktopFork.js`,
+  `desktopSecrets.js`, `desktopBoardBackup.js`):
+  - one running app: a second launch focuses the window and opens its files;
+  - window size and position remembered (tauri-plugin-window-state);
+  - before the window closes, the app quits or restarts for an update, the
+    board is saved, backups are written and changed boards are synced (up to
+    8 s; the website's `keepalive` upload is limited to 60 KB);
+  - a backup file per board in `<app data>/board-backups/<id>.json`, restored
+    if the app ever starts with an empty library while backups exist;
+  - the sync key, sync token and MyScript keys in the system keyring
+    (GNOME Keyring / Secret Service, macOS Keychain, Windows Credential
+    Manager), moved there from localStorage on first launch; without a
+    keyring they stay in app storage as before;
+  - exports use the native Save dialog.
+- `worker/desktopUpdates.js`: `GET /desktop/latest.json` serves `latest.json`
+  of the newest published release, prereleases included (GitHub's
+  `releases/latest` skips them). Cached 5 minutes.
 - Help links open the fork site; **Download** opens the fork's GitHub releases.
 
 A plain `npm run desktop:build` still makes an upstream-style build that uses
@@ -98,6 +130,24 @@ https://github.com/Adrien-bot/mathboard/releases. The desktop app's
 **Check for Updates** then offers it. An upstream sync that bumps the version
 releases too. Pushes that don't change the version build nothing.
 
+### In-app updates (one-time setup)
+
+Updates are signed with a Tauri key pair (free; not Apple or Windows code
+signing). The public key is `FORK_UPDATER_PUBKEY` in `tools/desktop-fork.mjs`.
+Add the private key as repository secrets (Settings > Secrets and variables >
+Actions > New repository secret):
+
+- `TAURI_SIGNING_PRIVATE_KEY`: the whole content of the private key file;
+- `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: its password.
+
+Releases then carry a `.sig` per installer and `latest.json`
+(`tools/updater-manifest.mjs`), and installed apps update themselves: an
+AppImage replaces itself, a `.deb` asks for your password once (pkexec), a
+Windows installer runs with a progress bar. Keep a backup of the private key:
+without it, installed apps can't update in-app any more (only by a manual
+install). Without the secrets, releases still build and the app falls back to
+opening the release page.
+
 - Test build without a release: Actions > **Fork Desktop Build** > Run
   workflow. The installers are attached to the run for 14 days.
 - Pushing a `vX.Y.Z` tag by hand (equal to `package.json`) also works.
@@ -114,8 +164,10 @@ just merging into `main` (see "Day to day" in `docs/live-viewing.md`).
 
 ## Where the app keeps your data
 
-Boards, settings and MyScript keys live in the WebView's storage under
-`~/.local/share/io.github.adrien-bot.mathboard/` (Linux). It belongs to the
+Boards and settings live in the WebView's storage under
+`~/.local/share/io.github.adrien-bot.mathboard/` (Linux), with a backup file
+per board in its `board-backups/` folder. The sync key and MyScript keys are in
+the system keyring (entry `io.github.adrien-bot.mathboard` / `app-secrets`). It belongs to the
 app identifier, not to the installed version, so installing a newer `.deb` or
 AppImage keeps it; removing the package does too. Deleting that folder resets
 the app. With **Keys stored on this site (passphrase)** the MyScript keys stay
@@ -125,4 +177,6 @@ in the Worker and the app only keeps the passphrase.
 
 - Installers are unsigned, like upstream's beta.
 - The website's `/download/` pages still describe upstream's release.
-- No automatic updates (upstream has discovery only, too).
+- Texify still runs on one thread in WebKitGTK (no cross-origin isolation).
+  Running it natively (ONNX Runtime in Rust) would use every core but is a
+  large port; benchmark first.

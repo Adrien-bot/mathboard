@@ -150,6 +150,8 @@ test('fork overlay: updater feed on the Worker, signed artifacts only with a key
   assert.equal(config.bundle.createUpdaterArtifacts, false)
   assert.equal(forkDesktopConfig('https://x.example', { signUpdates: true }).bundle.createUpdaterArtifacts, true)
   assert.equal(config.build.removeUnusedCommands, true)
+  assert.equal(config.plugins.updater.dangerousInsecureTransportProtocol, undefined)
+  assert.equal(forkDesktopConfig('http://127.0.0.1:8787').plugins.updater.dangerousInsecureTransportProtocol, true)
   assert.deepEqual(config.bundle.fileAssociations[0].ext, ['mathboard'])
   assert.equal(RELEASE_PROFILE_ENV.CARGO_PROFILE_RELEASE_LTO, 'true')
   assert.equal(RELEASE_PROFILE_ENV.CARGO_PROFILE_RELEASE_STRIP, 'symbols')

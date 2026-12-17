@@ -125,6 +125,14 @@ export function forkDesktopConfig(siteOrigin, { modelHost = '', bundleModel = tr
     bundle: {
       // Signed update files (.sig) next to the installers, when the signing key is set.
       createUpdaterArtifacts: signUpdates,
+      linux: {
+        deb: {
+          // Upstream's .desktop file plus %F, so a double-clicked board reaches the app,
+          // and the MIME type that maps *.mathboard to it.
+          desktopTemplate: join(ROOT, 'tools', 'desktop-fork', 'mathboard.desktop'),
+          files: { [`/usr/share/mime/packages/${FORK_IDENTIFIER}.xml`]: join(ROOT, 'tools', 'desktop-fork', 'mathboard-mime.xml') },
+        },
+      },
       // Double-clicking a .mathboard file opens it in the app (src-tauri/src/fork_desktop.rs).
       fileAssociations: [{
         ext: ['mathboard'],
@@ -141,6 +149,8 @@ export function forkDesktopConfig(siteOrigin, { modelHost = '', bundleModel = tr
         pubkey: FORK_UPDATER_PUBKEY,
         endpoints: [`${origin}/desktop/latest.json`],
         windows: { installMode: 'passive' },
+        // Only a local test Worker (http on loopback) is reached without https.
+        ...(origin.startsWith('http:') ? { dangerousInsecureTransportProtocol: true } : {}),
       },
     },
     // Own OS identity and data folder, so it never mixes boards or settings with an

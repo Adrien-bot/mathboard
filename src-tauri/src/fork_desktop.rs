@@ -81,8 +81,11 @@ pub fn setup<R: Runtime>(app: &mut tauri::App<R>) -> Result<(), Box<dyn std::err
         .and_then(|value| value.as_str())
         .is_some_and(|key| !key.trim().is_empty());
     if has_updater_config {
-        app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
-        app.state::<ForkState>().updater_enabled.store(true, Ordering::Release);
+        // A bad updater config only costs in-app updates, never the app.
+        match app.handle().plugin(tauri_plugin_updater::Builder::new().build()) {
+            Ok(()) => app.state::<ForkState>().updater_enabled.store(true, Ordering::Release),
+            Err(error) => eprintln!("In-app updates unavailable: {error}"),
+        }
     }
     Ok(())
 }
