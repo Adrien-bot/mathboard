@@ -38,6 +38,8 @@ import {
 
 export const ACTIVE_BOARD_ID_KEY = 'mathboard.activeBoardId'
 export const RECOVERY_BOARD_ID_KEY = 'mathboard.recoveryBoardId'
+/** Edits not yet in IndexedDB when the page was hidden, per board (see saveBeforePageHide). */
+export const PENDING_SAVE_KEY_PREFIX = 'mathboard.pendingSave.v1:'
 export const BOARD_PERSISTENCE_ERROR_CODES = Object.freeze({
   BOARD_NOT_FOUND: 'board_not_found',
   BOARD_RESTORE_FAILED: 'board_restore_failed',
@@ -92,12 +94,14 @@ export class BoardPersistenceService {
     getTitle = () => 'Untitled board',
     isDocumentStable = () => true,
     sessionStorage = globalThis.sessionStorage,
+    localStorage = globalThis.localStorage,
     now = () => new Date().toISOString(),
     idleDebounceMs = IDLE_DEBOUNCE_MS,
     maxWaitMs = MAX_WAIT_MS,
     onActiveBoardChanged = () => {},
     onStatusChanged = () => {},
     lifecycle = null,
+    pageLifecycle = globalThis.window,
   }) {
     this._repository = repository
     this._boardObjectPolicy = boardObjectPolicy
@@ -108,6 +112,7 @@ export class BoardPersistenceService {
     this._getTitle = getTitle
     this._isDocumentStable = isDocumentStable
     this._sessionStorage = sessionStorage
+    this._localStorage = localStorage
     this._now = now
     this._onActiveBoardChanged = onActiveBoardChanged
     this._onStatusChanged = onStatusChanged
@@ -130,6 +135,83 @@ export class BoardPersistenceService {
       error: null,
       errorCode: null,
       recoveryFailure: null,
+    }
+    this._detachPageLifecycle = this._attachPageLifecycle(pageLifecycle)
+  }
+
+  /**
+   * Autosave waits for an idle gap, so a reload or tab close right after an
+   * edit would drop it. Save as soon as the page is hidden instead.
+   */
+  _attachPageLifecycle(target) {
+    if (typeof target?.addEventListener !== 'function') return () => {}
+    const onVisibilityChange = () => {
+      if (target.document?.visibilityState === 'hidden') this.saveBeforePageHide()
+    }
+    const onPageHide = () => this.saveBeforePageHide()
+    target.addEventListener('pagehide', onPageHide)
+    target.document?.addEventListener?.('visibilitychange', onVisibilityChange)
+    return () => {
+      target.removeEventListener('pagehide', onPageHide)
+      target.document?.removeEventListener?.('visibilitychange', onVisibilityChange)
+    }
+  }
+
+  /**
+   * Saves pending edits now instead of after the autosave delay. An unloading
+   * page cannot finish the read-check-write IndexedDB save, so the document is
+   * also kept synchronously in localStorage; opening the board restores it if
+   * nothing else saved the board in between.
+   */
+  saveBeforePageHide() {
+    if (this._conflicted || !this.boardId) return
+    if (this.status.state !== SAVE_STATES.DIRTY) return
+    this._writePendingSave()
+    this._runScheduledFlush()
+  }
+
+  _writePendingSave() {
+    if (!this._isDocumentStable()) return
+    try {
+      const pending = {
+        baseRevision: this.revision ?? 0,
+        changeVersion: this.changeVersion,
+        document: this.serializeCurrent(),
+      }
+      this._localStorage?.setItem?.(PENDING_SAVE_KEY_PREFIX + this.boardId, JSON.stringify(pending))
+    } catch (error) {
+      console.warn('Could not keep unsaved edits for the next visit.', error)
+    }
+  }
+
+  /** Reads the page-hide copy without removing it; it is removed once it is on the canvas. */
+  _readPendingSave(boardId) {
+    try {
+      const raw = this._localStorage?.getItem?.(PENDING_SAVE_KEY_PREFIX + boardId)
+      if (!raw) return null
+      const pending = JSON.parse(raw)
+      if (pending?.document && Number.isSafeInteger(pending.baseRevision)) return pending
+    } catch {
+      /* unreadable: dropped below */
+    }
+    this._discardPendingSave(boardId)
+    return null
+  }
+
+  _discardPendingSave(boardId) {
+    try { this._localStorage?.removeItem?.(PENDING_SAVE_KEY_PREFIX + boardId) } catch { /* best effort */ }
+  }
+
+  _clearPendingSave(boardId, changeVersion) {
+    const key = PENDING_SAVE_KEY_PREFIX + boardId
+    try {
+      const raw = this._localStorage?.getItem?.(key)
+      if (!raw) return
+      // A later page-hide snapshot holds newer edits than this save.
+      if (JSON.parse(raw)?.changeVersion > changeVersion) return
+      this._localStorage.removeItem(key)
+    } catch {
+      /* Storage is best effort. */
     }
   }
 
@@ -227,6 +309,7 @@ export class BoardPersistenceService {
 
   dispose() {
     this._clearTimers()
+    this._detachPageLifecycle()
   }
 
   _withTransition(operation) {
@@ -298,6 +381,7 @@ export class BoardPersistenceService {
         assertSavingBoard()
         this.revision = boardRevision(record)
         this._persistedChangeVersion = savingVersion
+        this._clearPendingSave(savingBoardId, savingVersion)
 
         if (this.changeVersion === savingVersion) {
           this._setStatus({
@@ -727,15 +811,38 @@ export class BoardPersistenceService {
       throw new BoardPersistenceError(BOARD_PERSISTENCE_ERROR_CODES.BOARD_ARCHIVED, 'Unarchive this board before opening it.')
     }
 
+    // Edits kept when the page was hidden apply only to the revision they were
+    // made on; if another tab saved since, the stored board wins.
+    const pending = this._readPendingSave(boardId)
+    let restorePending = pending?.baseRevision === boardRevision(record)
+    if (pending && !restorePending) this._discardPendingSave(boardId)
+    const install = document => replaceBoardFromDocument({
+      canvas: this._getCanvas(),
+      document,
+      buildFormula: this._buildFormula,
+      resetHistory: this._resetHistory,
+      suspendHistory: this._suspendHistory,
+      beforeInstall: () => { if (token) this._assertTransition(token) },
+    })
     try {
-      await replaceBoardFromDocument({
-        canvas: this._getCanvas(),
-        document: record.document,
-        buildFormula: this._buildFormula,
-        resetHistory: this._resetHistory,
-        suspendHistory: this._suspendHistory,
-        beforeInstall: () => { if (token) this._assertTransition(token) },
-      })
+      if (restorePending) {
+        try {
+          await install(pending.document)
+        } catch (error) {
+          // Interrupted (another board was opened meanwhile) or the canvas is broken:
+          // keep the copy for the next open and let the caller handle it.
+          const interrupted = Boolean(token && this._lifecycle && !this._lifecycle.assertTransition(token))
+          if (interrupted || error instanceof BoardReplacementRollbackError || error instanceof BoardReplacementCommitError) throw error
+          // The copy itself cannot be built: open the stored board instead of failing.
+          console.warn('Unsaved edits from the last visit could not be restored.', error)
+          this._discardPendingSave(boardId)
+          restorePending = false
+          await install(record.document)
+        }
+        if (restorePending) this._discardPendingSave(boardId)
+      } else {
+        await install(record.document)
+      }
     } catch (error) {
       if (error instanceof BoardReplacementRollbackError || error instanceof BoardReplacementCommitError) {
         this._lifecycle?.dispose()
@@ -753,6 +860,7 @@ export class BoardPersistenceService {
       lastSavedAt: record.updatedAt || null,
       error: null,
     })
+    if (restorePending) this.notifyDocumentChanged()
     this._reportActiveBoard()
     return record
   }

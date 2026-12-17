@@ -123,6 +123,23 @@ test('E2E persistence: autosave reload preserves a pen stroke and starts a fresh
   expect(state.objects.some((o) => o.mathboardId === pathId)).toBe(true)
 })
 
+test('E2E persistence: a reload right after drawing keeps the stroke', async ({ page }) => {
+  await gotoBoard(page)
+  await selectTool(page, 'Pen')
+  await dragOnCanvas(page, safeDrag())
+  let state = await waitForState(page, (s) => s.objects.some((o) => o.type === 'Path'))
+  const pathId = state.objects.find((o) => o.type === 'Path').mathboardId
+  // Reload before the autosave delay has passed.
+  expect(state.persistence.state).toBe('dirty')
+  await reloadBoard(page)
+
+  state = await waitForState(page, (s) => s.objects.some((o) => o.mathboardId === pathId)
+    && s.persistence?.state === 'clean')
+  expect(state.objects.filter((o) => o.type === 'Path')).toHaveLength(1)
+  expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('mathboard.pendingSave'))))
+    .toEqual([])
+})
+
 test('E2E persistence: zoom does not dirty the document', async ({ page }) => {
   await gotoBoard(page)
   const before = await getBoardState(page)
