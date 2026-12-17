@@ -144,6 +144,8 @@ function prepareStandaloneSvg(adaptor, container) {
     adaptor.node('style', {}, [adaptor.text(SVG_CSS)], SVG_NS),
   )
 
+  inlineTableLineStyles(adaptor, svg)
+
   adaptor.removeAttribute(svg, 'role')
   adaptor.removeAttribute(svg, 'focusable')
   adaptor.removeAttribute(svg, 'aria-hidden')
@@ -155,4 +157,25 @@ function prepareStandaloneSvg(adaptor, container) {
   }
 
   return adaptor.serializeXML(svg)
+}
+
+/**
+ * Array rules (\\hline, column bars, frames) are styled only through the CSS
+ * above. Fabric's SVG parser does not apply those attribute selectors, so a
+ * frame rect would fall back to a solid black fill. Inline the same paint.
+ */
+function inlineTableLineStyles(adaptor, svg) {
+  for (const tag of ['rect', 'line']) {
+    for (const node of adaptor.tags(svg, tag)) {
+      if (!adaptor.getAttribute(node, 'data-frame') && !adaptor.getAttribute(node, 'data-line')) continue
+      adaptor.setAttribute(node, 'fill', 'none')
+      adaptor.setAttribute(node, 'stroke-width', '70')
+      const classes = adaptor.getAttribute(node, 'class') || ''
+      if (classes.includes('mjx-dashed')) adaptor.setAttribute(node, 'stroke-dasharray', '140')
+      if (classes.includes('mjx-dotted')) {
+        adaptor.setAttribute(node, 'stroke-linecap', 'round')
+        adaptor.setAttribute(node, 'stroke-dasharray', '0,140')
+      }
+    }
+  }
 }

@@ -201,3 +201,11 @@ test('MathJaxRuntime isolates newcommand macros across formulas', async () => {
   // Fresh TeX per conversion: prior \\newcommand must not make \\foo equal "z".
   assert.notEqual(alone, asZ)
 })
+
+test('array rules render as strokes, not filled boxes', async () => {
+  const engine = createMathJaxEngine(liteAdaptor())
+  const svg = await engine.renderSvg(String.raw`\begin{array}{|c|c|} \hline 1 & 2 \\ \hline 3 & 4 \\ \hline \end{array}`)
+  const rules = svg.match(/<(rect|line) data-(frame|line)[^>]*>/g) || []
+  assert.ok(rules.length >= 3)
+  assert.ok(rules.every((rule) => rule.includes('fill="none"') && rule.includes('stroke-width="70"')))
+})
