@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # Keep native compilation off routine web-only PRs. GitHub schedules only
-# workflows on the default branch, so the nightly run checks out develop.
+# workflows on the default branch, so the nightly run checks out develop
+# (upstream only: forks without a develop branch build their default branch).
 name: Desktop CI
 
 on:
@@ -92,7 +93,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.event_name == 'schedule' && 'develop' || github.ref }}
+          ref: ${{ github.event_name == 'schedule' && github.repository == 'giacomobartoloni/mathboard' && 'develop' || github.ref }}
 
       - uses: actions/setup-node@v5
         with:
