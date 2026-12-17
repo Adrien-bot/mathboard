@@ -1,0 +1,58 @@
+# MathBoard
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Fork-only (Adrien-bot/mathboard): publishes the wiki/ folder (setup guide)
+# to the repository's GitHub Wiki on every push to main that changes it.
+# The wiki is its own git repository (<repo>.wiki.git); this replaces its
+# content with wiki/, so edit the pages here, not in the wiki editor.
+#
+# One-time setup: Settings > General > Features > tick Wikis, then open the
+# Wiki tab and save any first page (GitHub creates the wiki repository only
+# then). Run this workflow once by hand afterwards (Actions > Publish wiki >
+# Run workflow).
+
+name: Publish wiki
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'wiki/**'
+      - '.github/workflows/publish-wiki.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-wiki
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    if: github.repository == 'Adrien-bot/mathboard'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: repo
+      - uses: actions/checkout@v5
+        with:
+          repository: ${{ github.repository }}.wiki
+          path: wiki
+      - name: Replace wiki pages with wiki/
+        run: |
+          find wiki -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp -r repo/wiki/. wiki/
+          cd wiki
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Wiki already up to date."
+            exit 0
+          fi
+          git commit -m "Publish wiki from ${GITHUB_REPOSITORY}@${GITHUB_SHA::7}"
+          git push
