@@ -1,3 +1,9 @@
+<!--
+MathBoard
+Copyright (C) 2026 Giacomo Bartoloni
+SPDX-License-Identifier: AGPL-3.0-or-later
+-->
+
 # agent/ — AI-assistant (MCP) toolset
 
 Everything that lets an AI assistant drive MathBoard lives here, apart from the
