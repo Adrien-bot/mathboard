@@ -197,9 +197,9 @@ jobs:
 
           ### Signing
 
-          - **Updates are signed.** Every installer in this release has a .sig
-            file made with this fork's own updater key, and the app refuses any
-            in-app update whose signature does not match that key.
+          - **Updates are signed.** Each in-app update file in this release has
+            a .sig file made with this fork's own updater key, and the app
+            refuses any update whose signature does not match that key.
           - **The installers are not code-signed by Apple or Microsoft** (that
             needs paid certificates). On Ubuntu this changes nothing. Windows
             and macOS, when their installers are included, may show a warning.
