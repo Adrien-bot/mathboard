@@ -177,20 +177,37 @@ jobs:
             exit 1
           else
             cat > release-notes.md <<'RELEASE_NOTES'
-          ## MathBoard Desktop (Adrien-bot fork), unsigned build
+          ## MathBoard Desktop (Adrien-bot fork)
 
           Built from https://github.com/Adrien-bot/mathboard, a fork of
           MathBoard by Giacomo Bartoloni (https://github.com/giacomobartoloni/mathboard),
           AGPL-3.0. It adds Texify, live viewing and the Matrix tool, and uses
           this fork's own server for Share links and live viewing.
 
-          Ubuntu/Debian: `sudo apt install ./MathBoard_<version>_amd64.deb`
-          (or make the AppImage executable and run it).
+          ### Install on Ubuntu/Debian
 
-          These installers are not signed or notarized. Your system may warn
-          about them. Check files against SHA256SUMS.txt before installing.
-          Do not disable system-wide security protections.
+          Copy the .deb to /tmp first, so apt's sandbox user can read it, then:
+
+          ```sh
+          cp ~/Downloads/MathBoard_<version>_amd64.deb /tmp/
+          sudo apt install /tmp/MathBoard_<version>_amd64.deb
+          ```
+
+          Or make the AppImage executable and run it.
+
+          ### Signing
+
+          - **Updates are signed.** Every installer in this release has a .sig
+            file made with this fork's own updater key, and the app refuses any
+            in-app update whose signature does not match that key.
+          - **The installers are not code-signed by Apple or Microsoft** (that
+            needs paid certificates). On Ubuntu this changes nothing. Windows
+            and macOS, when their installers are included, may show a warning.
+            Do not disable system-wide security protections.
+
+          Check files against SHA256SUMS.txt before installing.
           RELEASE_NOTES
+            sed -i "s/<version>/${TAG#v}/g" release-notes.md
             # --target creates the tag on this commit when it doesn't exist yet.
             gh release create "$TAG" \
               --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
