@@ -49,7 +49,7 @@ export function getToolShortcutHint(toolId) {
  * the arrow uses `vector-arrow`. */
 export const SHAPE_SHORTCUTS = {
   r: 'rectangle',
-  c: 'circle',
+  c: 'ellipse',
   l: 'arrow',
   a: 'vector-arrow',
 }
@@ -201,7 +201,7 @@ export const SHORTCUT_HELP = [
       { id: 'matrix', label: 'Matrix / table', keys: 'M' },
       { id: 'shapes', label: 'Shapes', keys: 'S' },
       { id: 'rectangle', label: 'Rectangle', keys: 'R' },
-      { id: 'circle', label: 'Circle', keys: 'C' },
+      { id: 'ellipse', label: 'Ellipse', keys: 'C' },
       { id: 'line', label: 'Line', keys: 'L' },
       { id: 'arrow', label: 'Arrow', keys: 'A' },
     ],

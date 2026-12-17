@@ -115,7 +115,12 @@ It uses the fork's Worker, `FORK_SITE_ORIGIN` in `tools/desktop-fork.mjs`
 local `wrangler dev`.
 
 Installers land in `src-tauri/target/release/bundle/deb/` and `.../appimage/`.
-Install with `sudo apt install ./MathBoard_<version>_amd64.deb`.
+Install with `sudo apt install ./MathBoard_<version>_amd64.deb`, from a folder
+apt's sandbox user `_apt` can read, such as `/tmp` (copy the .deb there first).
+From a home folder apt prints "Download is performed unsandboxed as root ...
+couldn't be accessed by user '_apt'" and installs as root anyway; it is only a
+notice. In-app updates don't hit this: the updater runs `dpkg -i` (pkexec) on
+a copy in a temporary folder.
 
 ## Releases (automatic)
 

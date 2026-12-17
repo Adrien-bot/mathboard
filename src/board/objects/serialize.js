@@ -181,6 +181,7 @@ export function readSemanticBoardObject(object, options = {}) {
     return withId({
       type: 'circle',
       radius: object.radius,
+      ...(object.strokeUniform && { strokeUniform: true }),
       ...commonProps(object),
     })
   }
@@ -190,7 +191,8 @@ export function readSemanticBoardObject(object, options = {}) {
   }
 
   if (isType(object, 'Ellipse')) {
-    return withId({ type: 'ellipse', rx: object.rx, ry: object.ry, ...commonProps(object) })
+    return withId({ type: 'ellipse', rx: object.rx, ry: object.ry,
+      ...(object.strokeUniform && { strokeUniform: true }), ...commonProps(object) })
   }
 
   if (isType(object, 'Line', 'line')) {
