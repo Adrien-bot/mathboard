@@ -183,6 +183,30 @@ AppImage keeps it; removing the package does too. Deleting that folder resets
 the app. With **Keys stored on this site (passphrase)** the MyScript keys stay
 in the Worker and the app only keeps the passphrase.
 
+## Where the AI-assistant (MCP) code lives
+
+This is upstream code, not fork code. It lets an AI assistant drive the board:
+the desktop app's Local MCP server (off by default, see "Local assistants >
+Local MCP settings") and upstream's remote MCP for mathboard.app, which the
+fork's Worker does not serve. You can ignore all of it when working on boards,
+Texify, live viewing or sync.
+
+It is gathered in two places (see `agent/README.md`):
+
+| Where | What |
+|---|---|
+| `agent/` | Everything else of the toolset: browser agent mode (`dev/`), MCP Apps viewer (`mcp-app/`), the Local MCP settings window (`settings/`), remote MCP Worker (`worker/`), runners and generators (`tools/`), tests (`e2e/local/`, `e2e/remote/`) and their Playwright configs. |
+| `src-tauri/src/mcp/` | Desktop Local MCP server: loopback HTTP listener, tool contract, bridge to the board page, `--mathboard-mcp-http` launch flag. |
+
+Kept elsewhere on purpose: `mcp/*.html` and `wrangler.mcp.json` (public URLs
+and deploy config), `src-tauri/capabilities/board-bridge.json` and
+`mcp-permissions.json`, `src-tauri/resources/mcp-tool-schemas.json`, and the
+hooks the app itself loads: `src/board/agent/`,
+`src/platform/desktopBoardBridge.js`, `src/analytics/mcp.js`.
+
+npm scripts: `dev:agent`, `build:mcp`, `build:mcp-local`, `mcp:dev`,
+`test:integration:mcp*`, `test:e2e:mcp`, `test:agent-bridge`.
+
 ## Not covered
 
 - Installers are unsigned, like upstream's beta.
