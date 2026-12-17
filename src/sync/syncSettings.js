@@ -8,6 +8,9 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 // The passphrase itself is never stored, only the keys derived from it
 // (src/sync/syncCrypto.js). Boards themselves are already in this browser's
 // storage unencrypted, so keeping the key next to them adds no exposure.
+// In the desktop app the keys go to the system keyring (src/platform/desktopSecrets.js).
+
+import { appStorage } from '../platform/desktopSecrets.js'
 
 export const SYNC_SETTINGS_KEY = 'mathboard.sync.v1.settings'
 export const SYNC_STATE_KEY = 'mathboard.sync.v1.boards'
@@ -31,18 +34,18 @@ function write(storage, key, value) {
 }
 
 /** Returns { encryptionKey, accessToken, accessHash, enabledAt } or null. */
-export function readSyncSettings(storage = globalThis.localStorage) {
+export function readSyncSettings(storage = appStorage()) {
   const settings = read(storage, SYNC_SETTINGS_KEY, null)
   if (!settings || typeof settings.encryptionKey !== 'string' || typeof settings.accessToken !== 'string') return null
   return settings
 }
 
-export function writeSyncSettings(settings, storage = globalThis.localStorage) {
+export function writeSyncSettings(settings, storage = appStorage()) {
   return write(storage, SYNC_SETTINGS_KEY, settings)
 }
 
 /** Forgets the passphrase keys and the sync bookkeeping; local boards stay. */
-export function clearSyncSettings(storage = globalThis.localStorage) {
+export function clearSyncSettings(storage = appStorage()) {
   try {
     storage?.removeItem?.(SYNC_SETTINGS_KEY)
     storage?.removeItem?.(SYNC_STATE_KEY)
@@ -54,20 +57,20 @@ export function clearSyncSettings(storage = globalThis.localStorage) {
  * the local revision that matched it. A different local revision means the
  * board changed here since the last sync.
  */
-export function readSyncState(storage = globalThis.localStorage) {
+export function readSyncState(storage = appStorage()) {
   return read(storage, SYNC_STATE_KEY, {})
 }
 
-export function writeSyncState(state, storage = globalThis.localStorage) {
+export function writeSyncState(state, storage = appStorage()) {
   return write(storage, SYNC_STATE_KEY, state)
 }
 
 /** Share links made on this device, so the storage manager can show their board titles. */
-export function readShareHistory(storage = globalThis.localStorage) {
+export function readShareHistory(storage = appStorage()) {
   return read(storage, SHARE_HISTORY_KEY, {})
 }
 
-export function rememberShareLink({ id, title, createdAt = new Date().toISOString() }, storage = globalThis.localStorage) {
+export function rememberShareLink({ id, title, createdAt = new Date().toISOString() }, storage = appStorage()) {
   if (typeof id !== 'string' || !id) return
   const history = readShareHistory(storage)
   history[id] = { title: typeof title === 'string' ? title.slice(0, 120) : '', createdAt }
@@ -79,7 +82,7 @@ export function rememberShareLink({ id, title, createdAt = new Date().toISOStrin
   write(storage, SHARE_HISTORY_KEY, history)
 }
 
-export function forgetShareLink(id, storage = globalThis.localStorage) {
+export function forgetShareLink(id, storage = appStorage()) {
   const history = readShareHistory(storage)
   if (!(id in history)) return
   delete history[id]

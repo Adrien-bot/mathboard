@@ -78,7 +78,7 @@ import {
 } from "../board/ids.js";
 import { BoardPersistenceService } from "../board/persistence/BoardPersistenceService.js";
 import { BoardWorkspaceService } from "../board/BoardWorkspaceService.js";
-import { IndexedDbBoardRepository } from "../storage/local/IndexedDbBoardRepository.js";
+import { createLocalBoardRepository, flushBoardBackups } from "../platform/desktopBoardBackup.js";
 import {
   applySelectionObjectChrome,
   selectionChromeForBoard,
@@ -320,7 +320,8 @@ export default {
     _ensurePersistenceService() {
       if (this._persistence) return this._persistence;
       this._persistence = new BoardPersistenceService({
-        repository: this._boardRepository = new IndexedDbBoardRepository(),
+        // Fork: the desktop app also keeps a backup file of each board.
+        repository: this._boardRepository = createLocalBoardRepository(),
         boardObjectPolicy: this._boardObjectPolicy,
         getCanvas: () => this.canvas,
         buildFormula: (spec) => this._buildFormulaFromSemanticSpec(spec),
@@ -340,6 +341,16 @@ export default {
         lifecycle: this._boardLifecycle,
       });
       return this._persistence;
+    },
+    /**
+     * Fork-only, desktop app: called before the app closes, quits or restarts.
+     * Saves pending edits, writes board backups and uploads changed boards.
+     */
+    async flushForDesktopExit() {
+      try { await this._persistence?.flush(); } catch (error) { console.warn('Save before closing failed:', error); }
+      await flushBoardBackups();
+      await this._boardSync?.flushBeforeExit();
+      await flushBoardBackups();
     },
     /** Fork-only: syncs boards with the cloud (src/sync/BoardSyncService.js). */
     getBoardSync({ onStatusChanged, onBoardsChanged } = {}) {

@@ -43,6 +43,16 @@ fn main() {
             "mcp_grant_read",
             "mcp_grant_screenshot",
             "mcp_revoke_all",
+            // Fork-only (src/fork_desktop.rs).
+            "desktop_flush_ready",
+            "desktop_flush_done",
+            "desktop_take_opened_files",
+            "desktop_save_text_file",
+            "board_backup_write",
+            "board_backup_delete",
+            "board_backup_list",
+            "desktop_secrets_load",
+            "desktop_secrets_store",
         ]),
     ))
     .expect("Tauri build configuration failed");

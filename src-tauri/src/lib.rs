@@ -19,6 +19,7 @@ mod analytics;
 pub mod board_bridge;
 pub mod companion;
 mod desktop_updates;
+mod fork_desktop;
 pub mod mcp_contract;
 mod mcp_http;
 pub mod mcp_ipc_client;
@@ -37,7 +38,8 @@ mod native_smoke;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let enable_http_at_start = companion::http_startup_requested();
-    let builder = tauri::Builder::default()
+    // Fork: single-instance (not for the MCP HTTP companion launch), window state, dialogs.
+    let builder = fork_desktop::plugins(tauri::Builder::default(), !enable_http_at_start)
         .plugin(tauri_plugin_opener::init())
         .manage(board_bridge::BoardRequestBroker::new(
             &uuid::Uuid::new_v4().to_string(),
@@ -48,10 +50,20 @@ pub fn run() {
             board_bridge::board_bridge_reply,
             board_bridge::mcp_permission_status,
             board_bridge::mcp_set_enabled,
+            fork_desktop::desktop_flush_ready,
+            fork_desktop::desktop_flush_done,
+            fork_desktop::desktop_take_opened_files,
+            fork_desktop::desktop_save_text_file,
+            fork_desktop::board_backup_write,
+            fork_desktop::board_backup_delete,
+            fork_desktop::board_backup_list,
+            fork_desktop::desktop_secrets_load,
+            fork_desktop::desktop_secrets_store,
         ]);
 
     let builder = builder.setup(move |app| {
         use tauri::Manager;
+        fork_desktop::setup(app)?;
         // Unless explicitly requested by the CLI, no socket is bound at startup.
         app.manage(mcp_http::LocalMcpHttpServer::new(app.handle().clone()));
         if enable_http_at_start {
@@ -187,6 +199,7 @@ pub fn run() {
     // the in-window Close button. Closing a live WKWebView can race WebKit's
     // asynchronous obscured-content-insets dispatch on macOS.
     let builder = builder.on_window_event(|window, event| {
+        fork_desktop::on_window_event(window, event);
         if window.label() == mcp_settings::WINDOW_LABEL {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
@@ -202,6 +215,7 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
+            fork_desktop::on_run_event(app, &event);
             if matches!(event, tauri::RunEvent::Exit) {
                 use tauri::Manager;
                 let broker = app.state::<board_bridge::BoardRequestBroker>();

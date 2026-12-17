@@ -186,7 +186,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script>
-import { computed, defineAsyncComponent, inject, markRaw, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref } from 'vue'
+import { computed, defineAsyncComponent, inject, markRaw, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
 import DrawBoard from './components/DrawBoard.vue'
 import MathBoardWordmark from './components/MathBoardWordmark.vue'
 import LibrarySidebar from './components/LibrarySidebar.vue'
@@ -233,6 +233,7 @@ import {
 import { createTemporaryPanController } from './board/interactions/TemporaryPanController.js'
 import { isDesktopRuntime } from './platform/runtime'
 import { connectDesktopWindow, toggleDesktopFullscreen } from './platform/nativeDesktop'
+import { connectDesktopFlush, connectDesktopOpenFiles } from './platform/desktopFork.js'
 import { initializeAnalytics, trackEvent } from './analytics'
 import { useBoardLibrary } from './composables/useBoardLibrary.js'
 import { useBoardLinkBootstrap } from './composables/useBoardLinkBootstrap.js'
@@ -413,6 +414,8 @@ export default {
     let fullscreenInitialized = false
     let previousFullscreen = false
     let disconnectDesktopWindow = null
+    // Fork-only desktop wiring (src/platform/desktopFork.js).
+    const disconnectDesktopFork = []
     let disconnectDesktopBoardBridge = null
     let componentUnmounted = false
 
@@ -513,6 +516,22 @@ export default {
         } catch (error) {
           console.warn('Desktop window integration failed:', error)
         }
+        // Fork: save and sync before the app closes, and open .mathboard files
+        // double-clicked in the file manager.
+        const whenBoardReady = () => boardSessionReady.value ? Promise.resolve() : new Promise((resolve) => {
+          const stop = watch(boardSessionReady, (ready) => { if (ready) { stop(); resolve() } })
+        })
+        try {
+          disconnectDesktopFork.push(await connectDesktopFlush(() => drawBoardRef.value?.flushForDesktopExit()))
+          disconnectDesktopFork.push(await connectDesktopOpenFiles(async (file) => {
+            await whenBoardReady()
+            await onBoardLibraryAction({ action: 'import', files: [file] })
+            if (boardLibraryError.value) await openBoardLibrary()
+          }))
+          if (componentUnmounted) disconnectDesktopFork.splice(0).forEach((disconnect) => disconnect())
+        } catch (error) {
+          console.warn('Desktop app integration failed:', error)
+        }
       } else {
         document.addEventListener('fullscreenchange', syncWebFullscreenState)
         syncWebFullscreenState()
@@ -557,6 +576,7 @@ export default {
       if (desktopRuntime) {
         disconnectDesktopWindow?.()
         disconnectDesktopBoardBridge?.()
+        disconnectDesktopFork.splice(0).forEach((disconnect) => disconnect())
       } else document.removeEventListener('fullscreenchange', syncWebFullscreenState)
     })
 

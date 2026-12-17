@@ -7,9 +7,12 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 // Fork-only desktop build: site origin, Tauri overlay and Worker CORS for the desktop app.
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { normalizeSiteOrigin, siteApiUrl, siteOrigin, forkWorkerAvailable, DESKTOP_FORK_SITE } from '../src/platform/siteOrigin.js'
 import { publicSitePageUrl } from '../src/platform/siteLinks.js'
-import { forkDesktopConfig, normalizeSiteOrigin as toolNormalize, FORK_IDENTIFIER, FORK_SITE_ORIGIN } from '../tools/desktop-fork.mjs'
+import {
+  forkDesktopConfig, normalizeSiteOrigin as toolNormalize, FORK_IDENTIFIER, FORK_SITE_ORIGIN, FORK_MAIN_CAPABILITY, RELEASE_PROFILE_ENV, updaterPubkey,
+} from '../tools/desktop-fork.mjs'
 import { withDesktopCors } from '../worker/desktopCors.js'
 
 test('site origin accepts https origins and loopback http only', () => {
@@ -55,11 +58,11 @@ test('Tauri overlay allows the Worker, its WebSocket and the model hosts, and dr
   assert.match(config.build.beforeBuildCommand, /npm run build && node tools\/desktop-fork\.mjs copy-model/)
   const download = forkDesktopConfig('https://x.example', { bundleModel: false })
   assert.match(download.app.security.csp['connect-src'], /https:\/\/huggingface\.co https:\/\/\*\.hf\.co/)
-  assert.equal(download.build, undefined)
+  assert.equal(download.build.beforeBuildCommand, undefined)
   assert.ok(!connect.includes('https://mathboard.app'))
   assert.match(csp['script-src'], /'wasm-unsafe-eval'/)
   assert.doesNotMatch(csp['script-src'], /'unsafe-eval'/)
-  assert.deepEqual(capabilities, ['main', 'board-bridge', 'mcp-permissions'])
+  assert.deepEqual(capabilities, [FORK_MAIN_CAPABILITY, 'board-bridge', 'mcp-permissions'])
   assert.equal(headers['Cross-Origin-Embedder-Policy'], 'require-corp')
   assert.throws(() => forkDesktopConfig(''), /MATHBOARD_SITE_ORIGIN/)
   assert.equal(toolNormalize(FORK_SITE_ORIGIN), FORK_SITE_ORIGIN)
@@ -121,4 +124,42 @@ test('bundled model files are fetched once with exact sizes and served from the 
   assert.equal(urls.length, BUNDLED_MODEL_FILES.length, 'cached files are not downloaded again')
   const short = async () => new Response(new Uint8Array(3))
   await assert.rejects(fetchBundledModel({ cacheDir: mkdtempSync(join(tmpdir(), 'model-')), fetchImpl: short, log: () => {} }), /expected/)
+})
+
+test('fork main window gets only the permissions the page uses, not core:default', () => {
+  const permissions = FORK_MAIN_CAPABILITY.permissions.map(item => typeof item === 'string' ? item : item.identifier)
+  assert.deepEqual(FORK_MAIN_CAPABILITY.windows, ['main'])
+  assert.ok(!permissions.includes('core:default'))
+  for (const needed of ['core:event:default', 'core:window:allow-set-fullscreen', 'opener:allow-open-url',
+    'allow-desktop-flush-ready', 'allow-board-backup-write', 'allow-desktop-secrets-load']) {
+    assert.ok(permissions.includes(needed), needed)
+  }
+  // Every fork command the page calls has a permission, and build.rs declares it.
+  const buildRs = readFileSync(new URL('../src-tauri/build.rs', import.meta.url), 'utf8')
+  for (const permission of permissions.filter(name => name.startsWith('allow-'))) {
+    const command = permission.slice('allow-'.length).replaceAll('-', '_')
+    assert.match(buildRs, new RegExp(`"${command}"`), command)
+  }
+})
+
+test('fork overlay: updater only with a key, feed on the Worker, signed artifacts only with both keys, smaller binary', () => {
+  const key = Buffer.from('untrusted comment: minisign public key: TEST\nRWTEST\n').toString('base64')
+  const off = forkDesktopConfig('https://mathboard-live.example.workers.dev', { signUpdates: true })
+  assert.equal(off.plugins, undefined)
+  assert.equal(off.bundle.createUpdaterArtifacts, false)
+  const config = forkDesktopConfig('https://mathboard-live.example.workers.dev', { updaterKey: key })
+  assert.deepEqual(config.plugins.updater.endpoints, ['https://mathboard-live.example.workers.dev/desktop/latest.json'])
+  assert.equal(config.plugins.updater.pubkey, key)
+  assert.equal(config.bundle.createUpdaterArtifacts, false)
+  assert.equal(forkDesktopConfig('https://x.example', { signUpdates: true, updaterKey: key }).bundle.createUpdaterArtifacts, true)
+  assert.equal(updaterPubkey({ MATHBOARD_UPDATER_PUBKEY: ` ${key}\n` }), key)
+  assert.equal(updaterPubkey({}), '')
+  assert.equal(config.build.removeUnusedCommands, true)
+  assert.equal(config.plugins.updater.dangerousInsecureTransportProtocol, undefined)
+  assert.equal(forkDesktopConfig('http://127.0.0.1:8787', { updaterKey: key }).plugins.updater.dangerousInsecureTransportProtocol, true)
+  assert.deepEqual(config.bundle.fileAssociations[0].ext, ['mathboard'])
+  assert.match(config.bundle.linux.deb.desktopTemplate, /tools\/desktop-fork\/mathboard\.desktop$/)
+  assert.equal(RELEASE_PROFILE_ENV.CARGO_PROFILE_RELEASE_LTO, 'true')
+  assert.equal(RELEASE_PROFILE_ENV.CARGO_PROFILE_RELEASE_STRIP, 'symbols')
+  assert.equal(RELEASE_PROFILE_ENV.CARGO_PROFILE_RELEASE_PANIC, undefined)
 })

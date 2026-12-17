@@ -24,6 +24,9 @@ struct UpdateMenu {
     release: MenuItem<tauri::Wry>,
     release_url: Mutex<Option<String>>,
     checking: AtomicBool,
+    // Fork: signed in-app updates (src/fork_desktop.rs).
+    installing: AtomicBool,
+    prompted_version: Mutex<Option<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -205,15 +208,17 @@ pub fn install_menu(handle: &tauri::AppHandle, menu: &Menu<tauri::Wry>) -> tauri
         release,
         release_url: Mutex::new(None),
         checking: AtomicBool::new(false),
+        installing: AtomicBool::new(false),
+        prompted_version: Mutex::new(None),
     });
     Ok(())
 }
 
-async fn check_updates(app: &tauri::AppHandle) {
+async fn check_updates(app: &tauri::AppHandle, automatic: bool) {
     let Some(menu) = app.try_state::<UpdateMenu>() else {
         return;
     };
-    if menu.checking.swap(true, Ordering::AcqRel) {
+    if menu.installing.load(Ordering::Acquire) || menu.checking.swap(true, Ordering::AcqRel) {
         return;
     }
     let _ = menu.check.set_enabled(false);
@@ -221,34 +226,123 @@ async fn check_updates(app: &tauri::AppHandle) {
     let _ = menu.release.set_enabled(false);
 
     let version = app.package_info().version.to_string();
-    let result = find_update(&version).await;
-    let (label, url) = match result {
-        Ok(Some(update)) => (
-            format!("Version {} available — View release…", update.version),
-            Some(update.release_url),
-        ),
-        Ok(None) => ("Up to date".to_owned(), None),
-        Err(()) => ("Could not check updates".to_owned(), None),
+    // Fork: the signed update feed first. Builds without an update key, or a
+    // feed that can't be reached, fall back to upstream's release-page discovery.
+    let mut installable = None;
+    let (label, url) = match crate::fork_desktop::check_update(app).await {
+        Some(Ok(Some(new_version))) => {
+            let label = format!("Install version {new_version} and restart…");
+            installable = Some(new_version);
+            (label, None)
+        }
+        Some(Ok(None)) => ("Up to date".to_owned(), None),
+        _ => match find_update(&version).await {
+            Ok(Some(update)) => (
+                format!("Version {} available — View release…", update.version),
+                Some(update.release_url),
+            ),
+            Ok(None) => ("Up to date".to_owned(), None),
+            Err(()) => ("Could not check updates".to_owned(), None),
+        },
     };
     if let Ok(mut release_url) = menu.release_url.lock() {
         *release_url = url.clone();
     }
     let _ = menu.release.set_text(label);
-    let _ = menu.release.set_enabled(url.is_some());
+    let _ = menu
+        .release
+        .set_enabled(url.is_some() || installable.is_some());
     let _ = menu.check.set_enabled(true);
     menu.checking.store(false, Ordering::Release);
+
+    if let Some(new_version) = installable {
+        // The daily check asks once per version; a manual check always asks.
+        let already_asked = menu
+            .prompted_version
+            .lock()
+            .map(|mut asked| {
+                asked.replace(new_version.clone()).as_deref() == Some(new_version.as_str())
+            })
+            .unwrap_or(false);
+        if !automatic || !already_asked {
+            ask_to_install(app, &new_version);
+        }
+    }
+}
+
+/// Fork: asks whether to install the update now.
+fn ask_to_install(app: &tauri::AppHandle, new_version: &str) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+
+    let handle = app.clone();
+    let mut dialog = app
+        .dialog()
+        .message(format!(
+            "MathBoard {new_version} is available. Install it now?\n\nYour board is saved first, then MathBoard restarts."
+        ))
+        .title("Update available")
+        .kind(MessageDialogKind::Info)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "Install and restart".to_owned(),
+            "Later".to_owned(),
+        ));
+    if let Some(window) = app.get_webview_window("main") {
+        dialog = dialog.parent(&window);
+    }
+    dialog.show(move |install| {
+        if install {
+            install_now(&handle);
+        }
+    });
+}
+
+/// Fork: downloads and installs the pending signed update, then restarts.
+fn install_now(app: &tauri::AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let Some(menu) = app.try_state::<UpdateMenu>() else {
+            return;
+        };
+        if menu.installing.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let _ = menu.check.set_enabled(false);
+        let _ = menu.release.set_enabled(false);
+        let _ = menu.release.set_text("Downloading update…");
+        let release = menu.release.clone();
+        let mut shown = None;
+        let result = crate::fork_desktop::install_update(&app, move |percent| {
+            if percent.is_some() && percent != shown {
+                shown = percent;
+                let _ = release.set_text(format!("Downloading update… {}%", percent.unwrap_or(0)));
+            }
+        })
+        .await;
+        // Only reached when installing failed (success restarts the app).
+        if let Err(error) = result {
+            eprintln!("MathBoard update failed: {error}");
+            let _ = menu.release.set_text("Update failed — Try again…");
+            let _ = menu.release.set_enabled(true);
+            let _ = menu.check.set_enabled(true);
+        }
+        menu.installing.store(false, Ordering::Release);
+    });
 }
 
 pub fn check_now(app: &tauri::AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        check_updates(&app).await;
+        check_updates(&app, false).await;
     });
 }
 
 pub fn open_release(app: &tauri::AppHandle) {
     use tauri_plugin_opener::OpenerExt;
 
+    if crate::fork_desktop::has_pending_update(app) {
+        install_now(app);
+        return;
+    }
     let Some(menu) = app.try_state::<UpdateMenu>() else {
         return;
     };
@@ -263,12 +357,12 @@ pub fn open_release(app: &tauri::AppHandle) {
 pub fn start(app: &tauri::AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        check_updates(&app).await;
+        check_updates(&app, true).await;
         let mut interval = tokio::time::interval(CHECK_INTERVAL);
         interval.tick().await;
         loop {
             interval.tick().await;
-            check_updates(&app).await;
+            check_updates(&app, true).await;
         }
     });
 }

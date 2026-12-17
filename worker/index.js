@@ -11,6 +11,7 @@ import { MYSCRIPT_RELAY_PATH, MYSCRIPT_RELAY_STATUS_PATH, handleMyScriptRelay, h
 import { withDesktopCors } from './desktopCors.js'
 import { releaseShareBytes, reserveShareBytes, shareQuotaLimits } from './shareQuota.js'
 import { handleSyncRequest, isSyncPath } from './boardSync.js'
+import { DESKTOP_UPDATE_FEED_PATH, handleDesktopUpdateFeed } from './desktopUpdates.js'
 export { LiveRoom } from './liveRoom.js'
 export { ShareQuota } from './shareQuota.js'
 const KEY_PREFIX = 'boards/'
@@ -198,6 +199,8 @@ export default {
         }
       })
     }
+    // Fork: in-app update feed of the desktop app (called from Rust, so no CORS).
+    if (pathname === DESKTOP_UPDATE_FEED_PATH) return handleDesktopUpdateFeed(request, env)
     return env.ASSETS.fetch(request)
   },
 }

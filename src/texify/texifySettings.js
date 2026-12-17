@@ -19,6 +19,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 /** Texify preferences kept in this browser only. */
 
+import { appStorage } from '../platform/desktopSecrets.js'
+
 const STORAGE_KEY = 'mathboard.texify'
 
 export const TEXIFY_ENGINE_IDS = Object.freeze({ TEXO: 'texo', MYSCRIPT: 'myscript' })
@@ -35,7 +37,8 @@ export const TEXIFY_ENGINE_LABELS = Object.freeze({
 /** Where the MyScript keys are: in this browser, or in this site's Worker secrets (fork relay). */
 export const MYSCRIPT_KEY_SOURCES = Object.freeze({ BROWSER: 'browser', SITE: 'site' })
 
-export function createTexifySettings(storage = globalThis.localStorage) {
+// The desktop app keeps the MyScript keys in the system keyring (src/platform/desktopSecrets.js).
+export function createTexifySettings(storage = appStorage()) {
   const read = () => {
     try { return JSON.parse(storage?.getItem(STORAGE_KEY) || '{}') || {} } catch { return {} }
   }

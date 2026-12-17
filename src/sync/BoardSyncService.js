@@ -20,6 +20,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 import { createBoardId } from '../storage/local/IndexedDbBoardRepository.js'
 import { decryptSyncRecord, encryptSyncRecord, syncFingerprint } from './syncCrypto.js'
 import { readSyncSettings, readSyncState, writeSyncState } from './syncSettings.js'
+import { appStorage } from '../platform/desktopSecrets.js'
 import { SyncApiError, syncErrorMessage } from './syncApi.js'
 
 export const SYNC_INTERVAL_MS = 60 * 1000
@@ -48,7 +49,7 @@ export class BoardSyncService {
     repository,
     persistence,
     isDocumentStable = () => true,
-    storage = globalThis.localStorage,
+    storage = appStorage(),
     now = () => new Date().toISOString(),
     onStatusChanged = () => {},
     onBoardsChanged = () => {},
@@ -325,6 +326,16 @@ export class BoardSyncService {
       await persistence.openBoard(localRecord.id)
     }
     return updated.revision
+  }
+
+  /**
+   * Desktop app closing or restarting: lets a running pass finish, then uploads
+   * every changed board (any size, no keepalive limit).
+   */
+  async flushBeforeExit() {
+    if (!this.enabled) return
+    try { await this._running } catch { /* reported by the pass */ }
+    await this.pushPendingChanges()
   }
 
   /**

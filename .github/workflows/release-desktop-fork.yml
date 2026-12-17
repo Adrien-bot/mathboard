@@ -19,6 +19,13 @@
 #
 # The installers use the Worker in tools/desktop-fork.mjs (FORK_SITE_ORIGIN).
 # To use another one, set the repository variable DESKTOP_SITE_ORIGIN.
+#
+# In-app updates: with the repository variable DESKTOP_UPDATER_PUBKEY and the
+# secrets TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD set,
+# each installer gets a .sig file and
+# the release gets latest.json (tools/updater-manifest.mjs), which the app
+# reads through the Worker (worker/desktopUpdates.js). Without the secrets the
+# release still builds, and the app only points to the release page.
 name: Fork Desktop Build
 
 on:
@@ -191,6 +198,8 @@ jobs:
       matrix: ${{ fromJSON(needs.verify.outputs.matrix) }}
     env:
       MATHBOARD_SITE_ORIGIN: ${{ vars.DESKTOP_SITE_ORIGIN }}
+      # Public update key (repository variable); see docs/desktop/FORK.md.
+      MATHBOARD_UPDATER_PUBKEY: ${{ vars.DESKTOP_UPDATER_PUBKEY }}
     steps:
       - uses: actions/checkout@v5
 
@@ -230,6 +239,9 @@ jobs:
         env:
           # An ad-hoc signature is not Developer ID signing or notarization.
           APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && '-' || '' }}
+          # Signs the in-app update files (not OS code signing); optional.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npm run desktop:build:fork -- ${{ matrix.args }}
 
       - name: Collect installers
@@ -238,8 +250,17 @@ jobs:
           set -euo pipefail
           mkdir -p out
           find src-tauri/target -path '*/release/bundle/*' -type f \
-            \( -name '*.deb' -o -name '*.AppImage' -o -name '*.dmg' -o -name '*-setup.exe' -o -name '*.msi' \) \
+            \( -name '*.deb' -o -name '*.AppImage' -o -name '*.dmg' -o -name '*-setup.exe' -o -name '*.msi' \
+               -o -name '*.deb.sig' -o -name '*.AppImage.sig' -o -name '*-setup.exe.sig' -o -name '*.msi.sig' \) \
             -exec cp {} out/ \;
+          # macOS update archives are all called MathBoard.app.tar.gz: name them per version and chip.
+          version="$(node -p "require('./package.json').version")"
+          while IFS= read -r file; do
+            arch=x64
+            [[ "$file" == *aarch64-apple-darwin* ]] && arch=aarch64
+            name="$(basename "$file")"
+            cp "$file" "out/${name/MathBoard.app/MathBoard_${version}_${arch}.app}"
+          done < <(find src-tauri/target -path '*/release/bundle/macos/*' -type f \( -name '*.app.tar.gz' -o -name '*.app.tar.gz.sig' \))
           ls -l out
           test -n "$(ls out)"
 
@@ -271,6 +292,8 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TAG: ${{ needs.verify.outputs.tag }}
     steps:
+      - uses: actions/checkout@v5
+
       - name: Download release assets
         run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir downloaded --skip-existing
 
@@ -279,7 +302,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          rm -f SHA256SUMS.txt
+          rm -f SHA256SUMS.txt latest.json
           for pattern in '*_amd64.deb' '*_amd64.AppImage'; do
             compgen -G "$pattern" > /dev/null || { echo "::error::Missing Linux installer $pattern"; exit 1; }
           done
@@ -289,7 +312,19 @@ jobs:
           sha256sum * > ../SHA256SUMS.txt
           cat ../SHA256SUMS.txt
 
+      - name: Write the in-app update manifest (latest.json)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if compgen -G 'downloaded/*.sig' > /dev/null; then
+            node tools/updater-manifest.mjs downloaded "$TAG" "$GITHUB_REPOSITORY" > latest.json
+            cat latest.json
+          else
+            echo "::warning::No .sig files: set the DESKTOP_UPDATER_PUBKEY variable and the TAURI_SIGNING_PRIVATE_KEY (+ _PASSWORD) secrets to offer releases as in-app updates."
+          fi
+
       - name: Attach checksums and publish as a prerelease
         run: |
           gh release upload "$TAG" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
+          if [[ -f latest.json ]]; then gh release upload "$TAG" latest.json --repo "$GITHUB_REPOSITORY" --clobber; fi
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease

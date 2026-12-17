@@ -46,6 +46,55 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const MODEL_CACHE = join(ROOT, 'node_modules', '.cache', 'mathboard-texify-model', TEXO_MODEL_REVISION)
 const MYSCRIPT_HOST = 'https://cloud.myscript.com'
 
+/**
+ * Public half of the key that signs in-app updates (minisign, made with
+ * `npx tauri signer generate`), from the repository variable
+ * DESKTOP_UPDATER_PUBKEY (env MATHBOARD_UPDATER_PUBKEY). The private half is
+ * the secret TAURI_SIGNING_PRIVATE_KEY (+ _PASSWORD). Without a public key the
+ * app has no in-app updates and points to the release page instead. Changing
+ * the key later strands installed apps on their version until a manual install.
+ */
+export const updaterPubkey = (env = process.env) => (env.MATHBOARD_UPDATER_PUBKEY || '').trim()
+
+/**
+ * The page's own window permissions, instead of upstream's broad
+ * `core:default` (capabilities/main.json). Only what src/platform uses.
+ */
+export const FORK_MAIN_CAPABILITY = Object.freeze({
+  identifier: 'fork-main',
+  description: 'Fork: the main MathBoard window (only the APIs the page uses)',
+  windows: ['main'],
+  permissions: [
+    'core:event:default',
+    'core:window:default',
+    'core:window:allow-set-fullscreen',
+    { identifier: 'opener:allow-open-url', allow: [{ url: 'https://*' }, { url: 'mailto:*' }] },
+    // src-tauri/src/fork_desktop.rs
+    'allow-desktop-flush-ready',
+    'allow-desktop-flush-done',
+    'allow-desktop-take-opened-files',
+    'allow-desktop-save-text-file',
+    'allow-board-backup-write',
+    'allow-board-backup-delete',
+    'allow-board-backup-list',
+    'allow-desktop-secrets-load',
+    'allow-desktop-secrets-store',
+  ],
+})
+
+/**
+ * Release-build settings from Tauri's size guide (v2.tauri.app/concept/size),
+ * as environment variables so upstream's Cargo.toml stays untouched.
+ * panic = "abort" is left out: a panic in one background task (the MCP
+ * server) would then close the whole app.
+ */
+export const RELEASE_PROFILE_ENV = Object.freeze({
+  CARGO_PROFILE_RELEASE_STRIP: 'symbols',
+  CARGO_PROFILE_RELEASE_LTO: 'true',
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '1',
+  CARGO_PROFILE_RELEASE_OPT_LEVEL: 's',
+})
+
 /** Same rule as src/platform/siteOrigin.js: https, or http on loopback for local testing. */
 export function normalizeSiteOrigin(value) {
   if (typeof value !== 'string' || !value.trim()) return ''
@@ -59,7 +108,7 @@ export function normalizeSiteOrigin(value) {
 }
 
 /** Tauri config overlay (JSON Merge Patch over tauri.conf.json). */
-export function forkDesktopConfig(siteOrigin, { modelHost = '', bundleModel = true } = {}) {
+export function forkDesktopConfig(siteOrigin, { modelHost = '', bundleModel = true, signUpdates = false, updaterKey = '' } = {}) {
   const origin = normalizeSiteOrigin(siteOrigin)
   if (!origin) throw new Error('MATHBOARD_SITE_ORIGIN must be an https:// origin, e.g. https://mathboard-live.example.workers.dev')
   const socketOrigin = origin.replace(/^http/, 'ws')
@@ -68,15 +117,53 @@ export function forkDesktopConfig(siteOrigin, { modelHost = '', bundleModel = tr
   const connect = ["'self'", 'ipc:', 'http://ipc.localhost', origin, socketOrigin, ...(bundleModel ? [] : MODEL_HOSTS), MYSCRIPT_HOST]
   if (!bundleModel && extraModelHost && !connect.includes(extraModelHost)) connect.push(extraModelHost)
   return {
-    // The web build, then the model copied next to it (see copyBundledModel).
-    ...(bundleModel ? { build: { beforeBuildCommand: 'npm run build && node tools/desktop-fork.mjs copy-model' } } : {}),
+    build: {
+      // Drops native commands no capability allows (v2.tauri.app/concept/size).
+      removeUnusedCommands: true,
+      // The web build, then the model copied next to it (see copyBundledModel).
+      ...(bundleModel ? { beforeBuildCommand: 'npm run build && node tools/desktop-fork.mjs copy-model' } : {}),
+    },
+    bundle: {
+      // Signed update files (.sig) next to the installers, when the signing key is set.
+      createUpdaterArtifacts: Boolean(signUpdates && updaterKey),
+      linux: {
+        deb: {
+          // Upstream's .desktop file plus %F, so a double-clicked board reaches the app,
+          // and the MIME type that maps *.mathboard to it.
+          desktopTemplate: join(ROOT, 'tools', 'desktop-fork', 'mathboard.desktop'),
+          files: { [`/usr/share/mime/packages/${FORK_IDENTIFIER}.xml`]: join(ROOT, 'tools', 'desktop-fork', 'mathboard-mime.xml') },
+        },
+      },
+      // Double-clicking a .mathboard file opens it in the app (src-tauri/src/fork_desktop.rs).
+      fileAssociations: [{
+        ext: ['mathboard'],
+        name: 'MathBoard board',
+        description: 'MathBoard board',
+        mimeType: 'application/x-mathboard',
+        role: 'Editor',
+      }],
+    },
+    // In-app updates from the fork's own feed (worker/desktopUpdates.js), which
+    // finds the newest release, prereleases included. Only with an update key.
+    ...(updaterKey ? {
+      plugins: {
+        updater: {
+          pubkey: updaterKey,
+          endpoints: [`${origin}/desktop/latest.json`],
+          windows: { installMode: 'passive' },
+          // Only a local test Worker (http on loopback) is reached without https.
+          ...(origin.startsWith('http:') ? { dangerousInsecureTransportProtocol: true } : {}),
+        },
+      },
+    } : {}),
     // Own OS identity and data folder, so it never mixes boards or settings with an
     // upstream MathBoard install. Installer file names stay MathBoard_<version>_*.
     identifier: FORK_IDENTIFIER,
     app: {
       security: {
-        // Upstream's list without "desktop-analytics": the fork sends no usage events.
-        capabilities: ['main', 'board-bridge', 'mcp-permissions'],
+        // Upstream's list without "desktop-analytics" (the fork sends no usage
+        // events), and a narrower main-window capability than upstream's "main".
+        capabilities: [FORK_MAIN_CAPABILITY, 'board-bridge', 'mcp-permissions'],
         // Same cross-origin isolation as public/_headers on the fork's site, so
         // Texify's ONNX Runtime may use several threads where the WebView allows it.
         // WebKit has no "credentialless", and every cross-origin load is a CORS fetch.
@@ -140,7 +227,12 @@ function main(argv) {
   const site = process.env.MATHBOARD_SITE_ORIGIN || FORK_SITE_ORIGIN
   let config
   try {
-    config = forkDesktopConfig(site, { modelHost: process.env.VITE_TEXIFY_MODEL_HOST, bundleModel })
+    config = forkDesktopConfig(site, {
+      modelHost: process.env.VITE_TEXIFY_MODEL_HOST,
+      bundleModel,
+      signUpdates: mode === 'build' && Boolean(process.env.TAURI_SIGNING_PRIVATE_KEY),
+      updaterKey: updaterPubkey(),
+    })
   } catch (error) {
     console.error(error.message)
     return 2
@@ -149,7 +241,7 @@ function main(argv) {
   const file = join(dir, 'tauri.fork.conf.json')
   writeFileSync(file, JSON.stringify(config, null, 2))
   const origin = normalizeSiteOrigin(site)
-  console.log(`Fork desktop ${mode}: site ${origin}, identifier ${FORK_IDENTIFIER}`)
+  console.log(`Fork desktop ${mode}: site ${origin}, identifier ${FORK_IDENTIFIER}, in-app updates ${config.plugins?.updater ? 'on' : 'off (no MATHBOARD_UPDATER_PUBKEY)'}`)
   const result = spawnSync('npx', ['tauri', mode, '--config', file, ...args], {
     stdio: 'inherit',
     // Read by Vite (beforeBuildCommand / beforeDevCommand) through src/platform/siteOrigin.js.
@@ -157,8 +249,8 @@ function main(argv) {
       ...process.env,
       VITE_DESKTOP_SITE_ORIGIN: origin,
       ...(bundleModel ? { VITE_TEXIFY_MODEL_HOST: BUNDLED_MODEL_HOST } : {}),
-      // Drop debug symbols from the shipped binary (~8 MB) without editing upstream's Cargo.toml.
-      ...(mode === 'build' && !process.env.CARGO_PROFILE_RELEASE_STRIP ? { CARGO_PROFILE_RELEASE_STRIP: 'symbols' } : {}),
+      // Smaller release binary without editing upstream's Cargo.toml (set any of these to override).
+      ...(mode === 'build' ? Object.fromEntries(Object.entries(RELEASE_PROFILE_ENV).filter(([key]) => !process.env[key])) : {}),
     },
     shell: process.platform === 'win32',
   })

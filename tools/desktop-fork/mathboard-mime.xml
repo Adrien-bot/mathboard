@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Fork: teaches Linux desktops that *.mathboard files are MathBoard boards
+     (installed by the .deb, see tools/desktop-fork.mjs). -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-mathboard">
+    <sub-class-of type="application/json"/>
+    <comment>MathBoard board</comment>
+    <glob pattern="*.mathboard"/>
+    <glob pattern="*.mathboard.json" weight="60"/>
+  </mime-type>
+</mime-info>
