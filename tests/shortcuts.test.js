@@ -183,6 +183,8 @@ test('plain shape keys map to shape ids', () => {
   assert.equal(isPlainShapeKey({ key: 'R' }), 'rectangle')
   assert.equal(isPlainShapeKey({ key: 'c' }), 'ellipse')
   assert.equal(isPlainShapeKey({ key: 'l' }), 'arrow')
+  assert.equal(isPlainShapeKey({ key: 'a' }), 'vector-arrow')
+  assert.equal(isPlainShapeKey({ key: 'a', ctrlKey: true }), null)
   assert.equal(isPlainShapeKey({ key: 'r', shiftKey: true }), null)
   assert.equal(isPlainShapeKey({ key: 'r', ctrlKey: true }), null)
   assert.equal(isPlainShapeKey({ key: 'r', repeat: true }), null)

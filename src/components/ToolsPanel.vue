@@ -156,7 +156,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :class="{ 'selected-shape': selectedShape === 'vector-arrow' }"
               :aria-pressed="selectedShape === 'vector-arrow'"
               aria-label="Arrow"
-              title="Arrow"
+              title="Arrow (A)"
               @click="selectShape('vector-arrow')"
             >
               <font-awesome-icon :icon="['fas', 'arrow-right']" />
