@@ -971,6 +971,10 @@ body {
   align-items: center;
   gap: 8px;
 }
+/* The row spans the full width; only its controls take the pointer, so
+   selections and pen strokes can start anywhere along the top of the board. */
+.board-topbar { pointer-events: none; }
+.board-topbar > * { pointer-events: auto; }
 .board-share-trigger {
   flex: 0 0 44px;
   width: 44px;
