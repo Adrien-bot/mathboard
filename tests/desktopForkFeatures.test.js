@@ -180,6 +180,21 @@ test('update manifest maps each signed installer to its updater keys', () => {
   assert.throws(() => buildUpdaterManifest({ tag: 'nightly', repo: 'a/b', files: [] }), /release tag/)
 })
 
+test('update manifest of a Linux-only release lists only Linux', () => {
+  const manifest = buildUpdaterManifest({
+    tag: 'v1.18.0',
+    repo: 'Adrien-bot/mathboard',
+    files: [
+      { name: 'MathBoard_1.18.0_amd64.deb', signature: 'DEB' },
+      { name: 'MathBoard_1.18.0_amd64.AppImage', signature: 'APPIMAGE' },
+    ],
+  })
+  assert.deepEqual(Object.keys(manifest.platforms).sort(),
+    ['linux-x86_64', 'linux-x86_64-appimage', 'linux-x86_64-deb'])
+  assert.equal(manifest.platforms['linux-x86_64-deb'].url,
+    'https://github.com/Adrien-bot/mathboard/releases/download/v1.18.0/MathBoard_1.18.0_amd64.deb')
+})
+
 test('Worker update feed serves latest.json of the newest published release, prereleases included', async () => {
   const releases = [
     { tag_name: 'v1.17.0', draft: true, published_at: null, assets: [{ name: 'latest.json', browser_download_url: 'https://x/draft' }] },

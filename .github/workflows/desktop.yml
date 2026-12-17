@@ -18,6 +18,11 @@ on:
         required: false
         type: boolean
         default: false
+      all_platforms:
+        description: 'Also compile Windows and macOS (forks build Linux only by default)'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -51,7 +56,7 @@ jobs:
           set -euo pipefail
 
           if [[ "$EVENT_NAME" != "pull_request" ]]; then
-            echo "Scheduled and manual runs always build all desktop platforms."
+            echo "Scheduled and manual runs always build the desktop matrix."
             echo "build=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -87,7 +92,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest, macos-latest]
+        # Upstream compiles all three. Forks compile Linux only unless a manual
+        # run ticks "all_platforms" or the repository variable
+        # DESKTOP_CI_PLATFORMS is `all`.
+        os: ${{ fromJSON((github.repository == 'giacomobartoloni/mathboard' || inputs.all_platforms || vars.DESKTOP_CI_PLATFORMS == 'all') && '["ubuntu-22.04","windows-latest","macos-latest"]' || '["ubuntu-22.04"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
