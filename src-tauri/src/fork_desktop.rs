@@ -63,7 +63,7 @@ pub fn plugins<R: Runtime>(builder: tauri::Builder<R>, single_instance: bool) ->
         .manage(ForkState::default())
         .plugin(
             tauri_plugin_window_state::Builder::default()
-                .with_denylist(&[crate::mcp_settings::WINDOW_LABEL])
+                .with_denylist(&[crate::mcp::settings::WINDOW_LABEL])
                 .build(),
         )
         .plugin(tauri_plugin_dialog::init())
