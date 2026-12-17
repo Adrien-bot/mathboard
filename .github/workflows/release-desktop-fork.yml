@@ -324,6 +324,7 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TAG: ${{ needs.verify.outputs.tag }}
       PLATFORMS: ${{ needs.verify.outputs.platforms }}
+      FEED_TAG: update-feed
     steps:
       - uses: actions/checkout@v5
 
@@ -363,3 +364,29 @@ jobs:
           gh release upload "$TAG" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
           if [[ -f latest.json ]]; then gh release upload "$TAG" latest.json --repo "$GITHUB_REPOSITORY" --clobber; fi
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
+
+      # The Worker's /desktop/latest.json reads this fixed download URL first:
+      # release downloads aren't subject to GitHub's API rate limit, which
+      # Cloudflare's shared outgoing IPs often exhaust (the feed then answered
+      # releases_unavailable). Never moves the feed back to an older version.
+      - name: Point the update feed (update-feed release) at this version
+        if: ${{ hashFiles('latest.json') != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          if ! gh release view "$FEED_TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release create "$FEED_TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+              --title 'Desktop update feed (not a release)' \
+              --notes 'Holds latest.json of the newest MathBoard Desktop release for the in-app updater. Download installers from the vX.Y.Z releases.'
+          fi
+          current=""
+          if gh release download "$FEED_TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.json --dir feed-current 2> /dev/null; then
+            current="$(jq -r '.version // ""' feed-current/latest.json)"
+          fi
+          if [[ -n "$current" && "$(printf '%s\n%s\n' "$current" "$version" | sort -V | tail -n 1)" != "$version" ]]; then
+            echo "Update feed already at $current, newer than $version; left as is."
+            exit 0
+          fi
+          gh release upload "$FEED_TAG" latest.json --repo "$GITHUB_REPOSITORY" --clobber
+          echo "Update feed now at $version (was ${current:-empty})."

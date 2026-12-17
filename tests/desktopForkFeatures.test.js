@@ -206,6 +206,7 @@ test('Worker update feed serves latest.json of the newest published release, pre
   const fetched = []
   const fetchImpl = async (url) => {
     fetched.push(url)
+    if (url.includes('/releases/download/update-feed/')) return new Response('Not Found', { status: 404 })
     if (url.startsWith('https://api.github.com/')) return Response.json(releases)
     return new Response('{"version":"1.16.0","platforms":{}}')
   }
@@ -215,11 +216,47 @@ test('Worker update feed serves latest.json of the newest published release, pre
   const response = await handleDesktopUpdateFeed(request, {}, { fetchImpl, cache })
   assert.equal(response.status, 200)
   assert.equal((await response.json()).version, '1.16.0')
-  assert.match(fetched[0], /repos\/Adrien-bot\/mathboard\/releases/)
+  assert.equal(fetched[0], 'https://github.com/Adrien-bot/mathboard/releases/download/update-feed/latest.json')
+  assert.match(fetched[1], /api\.github\.com\/repos\/Adrien-bot\/mathboard\/releases/)
   await handleDesktopUpdateFeed(request, {}, { fetchImpl, cache })
-  assert.equal(fetched.length, 2, 'second request comes from the cache')
-  const none = await handleDesktopUpdateFeed(request, {}, { fetchImpl: async () => Response.json([]), cache: null })
+  assert.equal(fetched.length, 3, 'second request comes from the cache')
+  const none = await handleDesktopUpdateFeed(request, {}, {
+    fetchImpl: async (url) => url.startsWith('https://api.github.com/') ? Response.json([]) : new Response('', { status: 404 }),
+    cache: null,
+  })
   assert.equal(none.status, 404)
   const post = await handleDesktopUpdateFeed(new Request(request, { method: 'POST' }), {}, { fetchImpl, cache: null })
   assert.equal(post.status, 405)
+})
+
+test('Worker update feed reads the update-feed release without the GitHub API, and keeps the last good feed', async () => {
+  const fetched = []
+  let rateLimited = false
+  const fetchImpl = async (url) => {
+    fetched.push(url)
+    if (rateLimited) return new Response('{"message":"API rate limit exceeded"}', { status: 403 })
+    return new Response('{"version":"1.17.0","platforms":{"linux-x86_64-deb":{}}}')
+  }
+  const stored = new Map()
+  const cache = {
+    match: async (key) => stored.get(key.url)?.clone(),
+    put: async (key, response) => { stored.set(key.url, response) },
+  }
+  const request = new Request('https://w.example/desktop/latest.json')
+  const first = await handleDesktopUpdateFeed(request, {}, { fetchImpl, cache })
+  assert.equal(first.status, 200)
+  assert.equal((await first.json()).version, '1.17.0')
+  assert.deepEqual(fetched, ['https://github.com/Adrien-bot/mathboard/releases/download/update-feed/latest.json'])
+
+  // The 5-minute copy expires and GitHub refuses everything: the last good feed is served.
+  stored.delete('https://w.example/desktop/latest.json')
+  rateLimited = true
+  const stale = await handleDesktopUpdateFeed(request, {}, { fetchImpl, cache })
+  assert.equal(stale.status, 200)
+  assert.equal((await stale.json()).version, '1.17.0')
+  assert.equal(stale.headers.get('Cache-Control'), 'public, max-age=60')
+
+  const cold = await handleDesktopUpdateFeed(request, {}, { fetchImpl, cache: null })
+  assert.equal(cold.status, 502)
+  assert.equal((await cold.json()).error, 'releases_unavailable')
 })
