@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import mcpWorker from '../../worker/mcp.js'
+import mcpWorker from '../../agent/worker/mcp.js'
 
 export default {
   fetch(request, env) {
