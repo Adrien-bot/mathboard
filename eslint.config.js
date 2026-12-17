@@ -37,7 +37,7 @@ export default [
   },
   {
     // Import attributes are supported by the pinned Node 22 runtime.
-    files: ['worker/mcpAnalytics.js'],
+    files: ['agent/worker/mcpAnalytics.js'],
     languageOptions: { ecmaVersion: 2025 }
   }
 ]
