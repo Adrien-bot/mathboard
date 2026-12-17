@@ -249,7 +249,9 @@ async fn check_updates(app: &tauri::AppHandle, automatic: bool) {
         *release_url = url.clone();
     }
     let _ = menu.release.set_text(label);
-    let _ = menu.release.set_enabled(url.is_some() || installable.is_some());
+    let _ = menu
+        .release
+        .set_enabled(url.is_some() || installable.is_some());
     let _ = menu.check.set_enabled(true);
     menu.checking.store(false, Ordering::Release);
 
@@ -258,7 +260,9 @@ async fn check_updates(app: &tauri::AppHandle, automatic: bool) {
         let already_asked = menu
             .prompted_version
             .lock()
-            .map(|mut asked| asked.replace(new_version.clone()).as_deref() == Some(new_version.as_str()))
+            .map(|mut asked| {
+                asked.replace(new_version.clone()).as_deref() == Some(new_version.as_str())
+            })
             .unwrap_or(false);
         if !automatic || !already_asked {
             ask_to_install(app, &new_version);

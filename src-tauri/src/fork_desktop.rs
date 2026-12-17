@@ -46,7 +46,10 @@ pub struct ForkState {
 pub fn plugins<R: Runtime>(builder: tauri::Builder<R>, single_instance: bool) -> tauri::Builder<R> {
     let builder = if single_instance {
         builder.plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
-            queue_files(app, files_in_args(argv.iter().skip(1).map(String::as_str), Path::new(&cwd)));
+            queue_files(
+                app,
+                files_in_args(argv.iter().skip(1).map(String::as_str), Path::new(&cwd)),
+            );
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.unminimize();
                 let _ = window.show();
@@ -70,7 +73,10 @@ pub fn plugins<R: Runtime>(builder: tauri::Builder<R>, single_instance: bool) ->
 pub fn setup<R: Runtime>(app: &mut tauri::App<R>) -> Result<(), Box<dyn std::error::Error>> {
     let cwd = std::env::current_dir().unwrap_or_default();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    queue_files(app.handle(), files_in_args(args.iter().map(String::as_str), &cwd));
+    queue_files(
+        app.handle(),
+        files_in_args(args.iter().map(String::as_str), &cwd),
+    );
     // Updates are only offered by builds that carry an update key (tools/desktop-fork.mjs).
     let has_updater_config = app
         .config()
@@ -82,8 +88,14 @@ pub fn setup<R: Runtime>(app: &mut tauri::App<R>) -> Result<(), Box<dyn std::err
         .is_some_and(|key| !key.trim().is_empty());
     if has_updater_config {
         // A bad updater config only costs in-app updates, never the app.
-        match app.handle().plugin(tauri_plugin_updater::Builder::new().build()) {
-            Ok(()) => app.state::<ForkState>().updater_enabled.store(true, Ordering::Release),
+        match app
+            .handle()
+            .plugin(tauri_plugin_updater::Builder::new().build())
+        {
+            Ok(()) => app
+                .state::<ForkState>()
+                .updater_enabled
+                .store(true, Ordering::Release),
             Err(error) => eprintln!("In-app updates unavailable: {error}"),
         }
     }
@@ -110,7 +122,9 @@ pub async fn flush_board<R: Runtime>(app: &AppHandle<R>) {
 
 /// Lets the next close or exit through without another flush.
 pub fn allow_exit<R: Runtime>(app: &AppHandle<R>) {
-    app.state::<ForkState>().exit_allowed.store(true, Ordering::Release);
+    app.state::<ForkState>()
+        .exit_allowed
+        .store(true, Ordering::Release);
 }
 
 /// The main window's close button: save and sync first, then close.
@@ -120,7 +134,11 @@ pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &tauri::Win
     }
     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
         let app = window.app_handle().clone();
-        if app.state::<ForkState>().exit_allowed.load(Ordering::Acquire) {
+        if app
+            .state::<ForkState>()
+            .exit_allowed
+            .load(Ordering::Acquire)
+        {
             return;
         }
         api.prevent_close();
@@ -137,7 +155,11 @@ pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &tauri::Win
 pub fn on_run_event<R: Runtime>(app: &AppHandle<R>, event: &tauri::RunEvent) {
     match event {
         tauri::RunEvent::ExitRequested { api, code, .. } => {
-            if app.state::<ForkState>().exit_allowed.load(Ordering::Acquire) {
+            if app
+                .state::<ForkState>()
+                .exit_allowed
+                .load(Ordering::Acquire)
+            {
                 return;
             }
             api.prevent_exit();
@@ -152,7 +174,10 @@ pub fn on_run_event<R: Runtime>(app: &AppHandle<R>, event: &tauri::RunEvent) {
         // macOS hands opened files to the running app instead of argv.
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         tauri::RunEvent::Opened { urls } => {
-            let files = urls.iter().filter_map(|url| url.to_file_path().ok()).filter(|path| is_board_file(path));
+            let files = urls
+                .iter()
+                .filter_map(|url| url.to_file_path().ok())
+                .filter(|path| is_board_file(path));
             queue_files(app, files.collect());
         }
         _ => {}
@@ -166,7 +191,12 @@ pub fn desktop_flush_ready(state: tauri::State<'_, ForkState>) {
 
 #[tauri::command]
 pub fn desktop_flush_done(state: tauri::State<'_, ForkState>) {
-    if let Some(sender) = state.pending_flush.lock().ok().and_then(|mut pending| pending.take()) {
+    if let Some(sender) = state
+        .pending_flush
+        .lock()
+        .ok()
+        .and_then(|mut pending| pending.take())
+    {
         let _ = sender.send(());
     }
 }
@@ -174,7 +204,11 @@ pub fn desktop_flush_done(state: tauri::State<'_, ForkState>) {
 // ---------------------------------------------------------------- opening .mathboard files
 
 fn is_board_file(path: &Path) -> bool {
-    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default().to_ascii_lowercase();
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
     (name.ends_with(".mathboard") || name.ends_with(".mathboard.json")) && path.is_file()
 }
 
@@ -183,7 +217,11 @@ fn files_in_args<'a>(args: impl Iterator<Item = &'a str>, cwd: &Path) -> Vec<Pat
         .map(|arg| {
             let arg = arg.strip_prefix("file://").unwrap_or(arg);
             let path = PathBuf::from(arg);
-            if path.is_absolute() { path } else { cwd.join(path) }
+            if path.is_absolute() {
+                path
+            } else {
+                cwd.join(path)
+            }
         })
         .filter(|path| is_board_file(path))
         .collect()
@@ -208,16 +246,28 @@ pub struct OpenedFile {
 
 /// Files the app was asked to open (launch arguments, a second launch, macOS Finder).
 #[tauri::command]
-pub async fn desktop_take_opened_files(state: tauri::State<'_, ForkState>) -> Result<Vec<OpenedFile>, String> {
-    let paths: Vec<PathBuf> = state.opened_files.lock().map(|mut files| files.drain(..).collect()).unwrap_or_default();
+pub async fn desktop_take_opened_files(
+    state: tauri::State<'_, ForkState>,
+) -> Result<Vec<OpenedFile>, String> {
+    let paths: Vec<PathBuf> = state
+        .opened_files
+        .lock()
+        .map(|mut files| files.drain(..).collect())
+        .unwrap_or_default();
     let mut files = Vec::new();
     for path in paths {
-        let size = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(u64::MAX);
+        let size = std::fs::metadata(&path)
+            .map(|meta| meta.len())
+            .unwrap_or(u64::MAX);
         if size > MAX_FILE_BYTES {
             continue;
         }
         if let Ok(text) = std::fs::read_to_string(&path) {
-            let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("board.mathboard").to_owned();
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("board.mathboard")
+                .to_owned();
             files.push(OpenedFile { name, text });
         }
     }
@@ -228,11 +278,23 @@ pub async fn desktop_take_opened_files(state: tauri::State<'_, ForkState>) -> Re
 
 /// Shows a Save dialog and writes the text there. Returns false when cancelled.
 #[tauri::command]
-pub async fn desktop_save_text_file<R: Runtime>(app: AppHandle<R>, name: String, text: String) -> Result<bool, String> {
+pub async fn desktop_save_text_file<R: Runtime>(
+    app: AppHandle<R>,
+    name: String,
+    text: String,
+) -> Result<bool, String> {
     use tauri_plugin_dialog::DialogExt;
 
-    let name: String = name.chars().filter(|c| !matches!(c, '/' | '\\' | '\0')).take(200).collect();
-    let extension = Path::new(&name).extension().and_then(|ext| ext.to_str()).unwrap_or("").to_owned();
+    let name: String = name
+        .chars()
+        .filter(|c| !matches!(c, '/' | '\\' | '\0'))
+        .take(200)
+        .collect();
+    let extension = Path::new(&name)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or("")
+        .to_owned();
     let (sender, receiver) = tokio::sync::oneshot::channel();
     let mut dialog = app.dialog().file().set_file_name(&name);
     if let Some(window) = app.get_webview_window("main") {
@@ -266,11 +328,19 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 /// Board ids are `mb_<uuid>`; anything else could escape the folder.
 fn valid_board_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 100 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    !id.is_empty()
+        && id.len() <= 100
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
 fn backup_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
-    Ok(app.path().app_data_dir().map_err(|error| error.to_string())?.join(BACKUP_DIR))
+    Ok(app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?
+        .join(BACKUP_DIR))
 }
 
 fn backup_path<R: Runtime>(app: &AppHandle<R>, id: &str) -> Result<PathBuf, String> {
@@ -282,7 +352,10 @@ fn backup_path<R: Runtime>(app: &AppHandle<R>, id: &str) -> Result<PathBuf, Stri
 
 /// Writes one board record (JSON bytes in the request body, id in `x-board-id`).
 #[tauri::command]
-pub async fn board_backup_write<R: Runtime>(app: AppHandle<R>, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+pub async fn board_backup_write<R: Runtime>(
+    app: AppHandle<R>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<(), String> {
     let id = request
         .headers()
         .get("x-board-id")
@@ -296,7 +369,8 @@ pub async fn board_backup_write<R: Runtime>(app: AppHandle<R>, request: tauri::i
         return Err("board too large".into());
     }
     let path = backup_path(&app, &id)?;
-    std::fs::create_dir_all(path.parent().unwrap_or(Path::new("."))).map_err(|error| error.to_string())?;
+    std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")))
+        .map_err(|error| error.to_string())?;
     write_atomically(&path, bytes).map_err(|error| error.to_string())
 }
 
@@ -350,10 +424,15 @@ pub async fn desktop_secrets_load<R: Runtime>(app: AppHandle<R>) -> Result<Optio
 
 /// Stores the app's secrets, or removes them with `None`.
 #[tauri::command]
-pub async fn desktop_secrets_store<R: Runtime>(app: AppHandle<R>, value: Option<String>) -> Result<(), String> {
+pub async fn desktop_secrets_store<R: Runtime>(
+    app: AppHandle<R>,
+    value: Option<String>,
+) -> Result<(), String> {
     let entry = keyring_entry(&app)?;
     tauri::async_runtime::spawn_blocking(move || match value {
-        Some(value) => entry.set_password(&value).map_err(|error| error.to_string()),
+        Some(value) => entry
+            .set_password(&value)
+            .map_err(|error| error.to_string()),
         None => match entry.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(error) => Err(error.to_string()),
@@ -366,7 +445,9 @@ pub async fn desktop_secrets_store<R: Runtime>(app: AppHandle<R>, value: Option<
 // ---------------------------------------------------------------- updates
 
 /// Checks the signed update feed. None when this build has no update key.
-pub async fn check_update<R: Runtime>(app: &AppHandle<R>) -> Option<Result<Option<String>, String>> {
+pub async fn check_update<R: Runtime>(
+    app: &AppHandle<R>,
+) -> Option<Result<Option<String>, String>> {
     use tauri_plugin_updater::UpdaterExt;
 
     let state = app.state::<ForkState>();
@@ -387,12 +468,19 @@ pub async fn check_update<R: Runtime>(app: &AppHandle<R>) -> Option<Result<Optio
 }
 
 pub fn has_pending_update<R: Runtime>(app: &AppHandle<R>) -> bool {
-    app.state::<ForkState>().pending_update.lock().map(|pending| pending.is_some()).unwrap_or(false)
+    app.state::<ForkState>()
+        .pending_update
+        .lock()
+        .map(|pending| pending.is_some())
+        .unwrap_or(false)
 }
 
 /// Downloads and installs the pending update, saves the board, and restarts.
 /// `progress` gets the percentage (or None when the size is unknown).
-pub async fn install_update<R: Runtime>(app: &AppHandle<R>, mut progress: impl FnMut(Option<u8>)) -> Result<(), String> {
+pub async fn install_update<R: Runtime>(
+    app: &AppHandle<R>,
+    mut progress: impl FnMut(Option<u8>),
+) -> Result<(), String> {
     let update = app
         .state::<ForkState>()
         .pending_update
@@ -405,7 +493,11 @@ pub async fn install_update<R: Runtime>(app: &AppHandle<R>, mut progress: impl F
         .download(
             |chunk, total| {
                 received += chunk as u64;
-                progress(total.filter(|total| *total > 0).map(|total| ((received * 100) / total).min(100) as u8));
+                progress(
+                    total
+                        .filter(|total| *total > 0)
+                        .map(|total| ((received * 100) / total).min(100) as u8),
+                );
             },
             || {},
         )
@@ -425,7 +517,15 @@ mod tests {
     #[test]
     fn board_ids_cannot_leave_the_backup_folder() {
         assert!(valid_board_id("mb_3f2a1c9e-1234-4abc-9def-0123456789ab"));
-        for id in ["", "../x", "a/b", "a\\b", "mb_..", "x.json", &"a".repeat(101)] {
+        for id in [
+            "",
+            "../x",
+            "a/b",
+            "a\\b",
+            "mb_..",
+            "x.json",
+            &"a".repeat(101),
+        ] {
             assert!(!valid_board_id(id), "{id}");
         }
     }
@@ -436,7 +536,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("Lesson.mathboard"), "{}").unwrap();
         std::fs::write(dir.join("notes.txt"), "x").unwrap();
-        let args = ["--flag", "Lesson.mathboard", "notes.txt", "missing.mathboard"];
+        let args = [
+            "--flag",
+            "Lesson.mathboard",
+            "notes.txt",
+            "missing.mathboard",
+        ];
         let files = files_in_args(args.into_iter(), &dir);
         assert_eq!(files, vec![dir.join("Lesson.mathboard")]);
         std::fs::remove_dir_all(&dir).unwrap();
