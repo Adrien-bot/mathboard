@@ -230,11 +230,8 @@ const descriptors = [
     resultSchema: { type: 'object', required: ['id', 'title'] },
     example: { method: 'boards.unarchive', params: { boardId: 'mb_example' } },
     execute: (_controller, p, _capture, workspace, signal) => workspace.unarchive(p, { signal }) },
-  { method: 'boards.delete', summary: 'Permanently delete one board locally. Irreversible; explicit confirm:true required.', mutatesBoard: true,
-    paramsSchema: params({ boardId: nonempty, confirm: { type: 'boolean', const: true } }, ['boardId', 'confirm']),
-    resultSchema: { type: 'object', required: ['id', 'deleted'] },
-    example: { method: 'boards.delete', params: { boardId: 'mb_example', confirm: true } },
-    execute: (_controller, p, _capture, workspace, signal) => workspace.delete(p, { signal }) },
+  // No boards.delete: agents may only archive. Permanent deletion stays a
+  // human action in the Boards dialog (Move to Trash, then Permanently delete).
 ]
 
 export function hasBoardCommandMethod(method) {

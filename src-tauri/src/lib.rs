@@ -51,11 +51,12 @@ pub fn run() {
                 companion::ensure_http_startup_stdout()?;
                 // Reuse the same native On lifecycle and local MCP transport.
                 server.set_enabled(&broker, true)?;
-                let endpoint = server.endpoint().ok_or_else(|| {
-                    std::io::Error::other("MCP HTTP listener unavailable after startup")
-                })?;
+                let unavailable =
+                    || std::io::Error::other("MCP HTTP listener unavailable after startup");
+                let endpoint = server.endpoint().ok_or_else(unavailable)?;
+                let token = server.token().ok_or_else(unavailable)?;
                 let mut output = std::io::stdout().lock();
-                companion::write_http_startup_record(&mut output, &endpoint)
+                companion::write_http_startup_record(&mut output, &endpoint, &token)
             })();
             if let Err(error) = startup {
                 // If the endpoint record cannot be delivered, do not leave a listener behind.

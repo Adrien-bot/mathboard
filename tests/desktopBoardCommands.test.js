@@ -21,13 +21,13 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { getLocalAgentHelp } from '../agent/dev/command-contract.js'
 
-test('desktop exposes exactly eleven fixed canvas methods while development retains nineteen', async () => {
+test('desktop exposes exactly eleven fixed canvas methods while development retains eighteen', async () => {
   const { getDesktopBoardMethods } = await import('../src/board/agent/desktop-commands.js')
   assert.deepEqual(getDesktopBoardMethods(), [
     'observe', 'measure', 'screenshot', 'create', 'createMany', 'update',
     'delete', 'deleteMany', 'clear', 'group', 'layout',
   ])
-  assert.equal(getLocalAgentHelp().methods.length, 19)
+  assert.equal(getLocalAgentHelp().methods.length, 18)
 })
 
 test('desktop command execution rejects library methods before calling a workspace', async () => {
@@ -42,6 +42,8 @@ test('desktop command execution rejects library methods before calling a workspa
 test('shared command descriptors contain no development HTTP transport status', async () => {
   const { getBoardCommandDescriptors } = await import('../src/board/agent/command-registry.js')
   const descriptors = getBoardCommandDescriptors()
-  assert.equal(descriptors.length, 19)
+  assert.equal(descriptors.length, 18)
+  // Archive only: permanent board deletion is not an agent command.
+  assert.equal(descriptors.some(entry => entry.method === 'boards.delete'), false)
   assert.equal(descriptors.some(entry => 'errors' in entry || 'successStatus' in entry), false)
 })

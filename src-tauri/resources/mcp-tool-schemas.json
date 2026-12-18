@@ -187,8 +187,7 @@
             "boards.rename",
             "boards.listArchived",
             "boards.archive",
-            "boards.unarchive",
-            "boards.delete"
+            "boards.unarchive"
           ]
         },
         "boardId": {

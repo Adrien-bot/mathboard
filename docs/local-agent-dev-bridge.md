@@ -77,7 +77,6 @@ Send JSON to `POST /__mathboard_agent/command`. The Vite relay creates the reque
 | `boards.listArchived` | No required parameters |
 | `boards.archive` | `boardId`; reversible visibility change |
 | `boards.unarchive` | `boardId`; restores listing |
-| `boards.delete` | `boardId`, `confirm: true`; irreversible deletion |
 
 See [Local Agent Visual Capture](local-agent-visual-capture.md) for the read-only screenshot contract, limits, local PNG review and F033 integration gate. Screenshot uses a development-only capture adapter; semantic mutations delegate to the corresponding `BoardController` methods and returns their semantic JSON results. It does not expose Fabric, history internals or arbitrary method execution. Board library methods delegate to the shared persistence-backed workspace, never direct filesystem access.
 
@@ -212,7 +211,7 @@ BoardController errors return a concise `code` and `message`. A transport error 
 
 ## Scope
 
-The bridge exposes the eleven canvas operations plus `boards.list`, `boards.create`, `boards.open`, `boards.rename`, `boards.listArchived`, `boards.archive`, `boards.unarchive` and `boards.delete`. Grouping requires two or more existing top-level groupable objects; nested grouping and nested editing are not supported. It has no programmatic undo, redo, ungroup, remote access, authentication, MCP, or multiplayer API. Use the MathBoard UI for human actions such as Undo and Redo. Keep the bridge as a caller of `BoardController`; do not use it to access Fabric or Vue internals.
+The bridge exposes the eleven canvas operations plus `boards.list`, `boards.create`, `boards.open`, `boards.rename`, `boards.listArchived`, `boards.archive` and `boards.unarchive`. There is no agent command for permanent board deletion; a person deletes boards in the Boards dialog (Move to Trash, then Permanently delete). Grouping requires two or more existing top-level groupable objects; nested grouping and nested editing are not supported. It has no programmatic undo, redo, ungroup, remote access, authentication, MCP, or multiplayer API. Use the MathBoard UI for human actions such as Undo and Redo. Keep the bridge as a caller of `BoardController`; do not use it to access Fabric or Vue internals.
 
 After using the bridge in real development, record repeated friction before proposing more commands. In particular, check whether coordinates, observation detail, board dimensions, or a missing operation repeatedly block useful work.
 

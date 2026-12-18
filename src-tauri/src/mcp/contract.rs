@@ -142,7 +142,6 @@ fn command_method(value: &str) -> Option<&'static str> {
         "boards.listArchived" => Some("boards.listArchived"),
         "boards.archive" => Some("boards.archive"),
         "boards.unarchive" => Some("boards.unarchive"),
-        "boards.delete" => Some("boards.delete"),
         _ => None,
     }
 }
@@ -164,7 +163,6 @@ fn direct_command_method(name: &str) -> Option<&'static str> {
         "mathboard_boards_list_archived" => Some("boards.listArchived"),
         "mathboard_boards_archive" => Some("boards.archive"),
         "mathboard_boards_unarchive" => Some("boards.unarchive"),
-        "mathboard_boards_delete" => Some("boards.delete"),
         _ => None,
     }
 }

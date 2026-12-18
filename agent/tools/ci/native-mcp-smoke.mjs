@@ -23,7 +23,7 @@ const buildSha = process.env.MATHBOARD_SOURCE_SHA || process.env.GITHUB_SHA || '
 const maxWaitMs = 60000
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
 const tests = []
-let app, session, endpoint, boardId
+let app, session, endpoint, token, boardId
 let stdout = '', stderr = ''
 
 for (const directory of [artifactDir, root, join(root, 'home'), join(root, 'data'), join(root, 'config'), join(root, 'cache')]) {
@@ -96,7 +96,9 @@ async function launch() {
       assert.equal(url.hostname, '127.0.0.1')
       assert.equal(url.pathname, '/mcp')
       assert.equal(url.search, '')
+      assert.match(data.token, /^[0-9a-f]{64}$/, 'Startup record must carry a 64-hex access token')
       found = true
+      token = data.token
       settle.resolve(url.toString())
     } catch (error) {
       // Other stdout lines are diagnostic; malformed endpoint records fail on timeout.
@@ -143,7 +145,9 @@ async function terminate() {
 async function connect() {
   assert(endpoint, 'MCP endpoint unavailable')
   const client = new Client({ name: 'mathboard-packaged-mcp-ci', version: '1.0.0' }, { capabilities: {} })
-  const transport = new StreamableHTTPClientTransport(new URL(endpoint))
+  const transport = new StreamableHTTPClientTransport(new URL(endpoint), {
+    requestInit: { headers: { Authorization: `Bearer ${token}` } },
+  })
   await wait(client.connect(transport), 25000, 'MCP initialize')
   session = { client, transport }
   return client
@@ -295,6 +299,17 @@ const plot = Object.freeze({
 async function main() {
   try {
     await step('packaged-startup', async () => ({ endpoint: await launch() }))
+    await step('native-mcp-requires-access-token', async () => {
+      const initialize = { jsonrpc: '2.0', id: 1, method: 'initialize', params: {
+        protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'no-token', version: '1' } } }
+      const post = headers => fetch(endpoint, { method: 'POST', body: JSON.stringify(initialize),
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...headers } })
+      for (const headers of [{}, { Authorization: `Bearer ${'0'.repeat(64)}` }, { Authorization: token }]) {
+        const response = await wait(post(headers), 10000, 'Unauthenticated initialize')
+        assert.equal(response.status, 403, `Expected 403 without the current token, got ${response.status}`)
+      }
+      return { rejectedWithoutToken: true }
+    })
     await step('native-mcp-discovery', async () => {
       await connect()
       const tools = await catalog()
@@ -302,6 +317,8 @@ async function main() {
       // includes objectTypes, field schemas and examples.
       const help = await call('mathboard_help', { method: 'create' })
       assert.ok(help.objectTypes?.includes('plot'), 'Plot missing from detailed native help')
+      assert.ok(!tools.some(tool => tool.name === 'mathboard_boards_delete'), 'Agents must not get a board delete tool')
+      assert.ok(tools.some(tool => tool.name === 'mathboard_boards_archive'))
       const create = tools.find(tool => tool.name === 'mathboard_create')
       assert.ok(JSON.stringify(create.inputSchema).includes('latex-v1'))
       assert.ok(JSON.stringify(create.inputSchema).includes('mathWindow'))
@@ -399,9 +416,23 @@ async function main() {
       await waitForBoard(boardId)
       return screenshot('reopened-plot-board')
     })
-    await step('delete-disposable-test-board', async () => {
-      const deleted = await call('mathboard_boards_delete', { boardId, confirm: true })
-      assert.equal(deleted.deleted, true)
+    await step('agent-board-delete-is-refused', async () => {
+      await assert.rejects(
+        wait(session.client.callTool({ name: 'mathboard_boards_delete', arguments: { boardId, confirm: true } }), 10000, 'Delete tool'),
+        /Unknown tool/)
+      await assert.rejects(
+        wait(session.client.callTool({ name: 'mathboard_command',
+          arguments: { method: 'boards.delete', params: { boardId, confirm: true } } }), 10000, 'Delete command'),
+        /Invalid tool arguments/)
+      const boards = await call('mathboard_boards_list')
+      assert.ok(boards.boards.some(board => board.id === boardId), 'Refused delete must leave the board in place')
+    })
+    await step('archive-disposable-test-board', async () => {
+      const archived = await call('mathboard_boards_archive', { boardId })
+      assert.equal(archived.id, boardId)
+      assert.ok(archived.archivedAt)
+      const listed = await call('mathboard_boards_list_archived')
+      assert.ok(listed.boards.some(board => board.id === boardId))
     })
   } finally {
     await closeSession()
@@ -411,7 +442,7 @@ async function main() {
     json('results.json', { sourceSha: buildSha, platform: process.platform, arch: process.arch,
       executable: executable ? basename(executable) : null,
       packageSha256: process.env.MATHBOARD_MCP_PACKAGE_SHA256 || null,
-      verdict: tests.every(test => test.status === 'PASS') && tests.at(-1)?.name === 'delete-disposable-test-board'
+      verdict: tests.every(test => test.status === 'PASS') && tests.at(-1)?.name === 'archive-disposable-test-board'
         ? 'PASS' : 'FAIL', tests })
   }
 }

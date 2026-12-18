@@ -55,8 +55,10 @@ test('native MCP discovery matches the executable F033 registry', () => {
     assert.equal(help.examplesByType.plot.type, 'plot')
     const batch = tools.find(item => item.name === 'mathboard_create_many')
     assert.deepEqual(batch.inputSchema.required, ['specs'])
-    const deletion = tools.find(item => item.name === 'mathboard_boards_delete')
-    assert.deepEqual(deletion.inputSchema.required, ['boardId', 'confirm'])
+    // Archive only: no permanent board deletion tool for agents.
+    assert.equal(tools.find(item => item.name === 'mathboard_boards_delete'), undefined)
+    assert.deepEqual(tools.find(item => item.name === 'mathboard_boards_archive').inputSchema.required, ['boardId'])
+    assert.ok(!tools.find(item => item.name === 'mathboard_help').inputSchema.properties.method.enum.includes('boards.delete'))
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
