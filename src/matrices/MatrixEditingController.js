@@ -72,6 +72,7 @@ export class MatrixEditingController {
     getBoardController,
     isBoardReady,
     getSelectedTool,
+    getCreationInk = () => ({}),
     getBoardBackground,
     getEditor,
     setEditor,
@@ -85,6 +86,7 @@ export class MatrixEditingController {
     this._getBoardController = getBoardController
     this._isBoardReady = isBoardReady
     this._getSelectedTool = getSelectedTool
+    this._getCreationInk = getCreationInk
     this._getBoardBackground = getBoardBackground
     this._getEditor = getEditor
     this._setEditor = setEditor
@@ -128,7 +130,7 @@ export class MatrixEditingController {
     } else {
       try {
         const created = await this._getBoardController().create({
-          type: 'matrix', ...createMatrixSpec(), left: point.x, top: point.y,
+          type: 'matrix', ...createMatrixSpec(), left: point.x, top: point.y, ...this._getCreationInk('matrix'),
         }, { select: true })
         id = created.id
       } catch (error) {

@@ -308,6 +308,7 @@ export class BoardController {
     const current = this._read(object)
     const base = { type: 'formula', latex }
     if (current.mathboardInkMode !== undefined) base.mathboardInkMode = current.mathboardInkMode
+    if (current.mathboardInkMode === 'fixed' && current.stroke) base.fill = current.stroke
     try { validateCreateSpec(base) } catch (cause) {
       throw new BoardControllerError(C.INVALID_SPEC, 'Invalid formula for matrix conversion.', { cause })
     }

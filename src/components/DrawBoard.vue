@@ -101,6 +101,7 @@ import SelectionActionsPanel from "./SelectionActionsPanel.vue";
 import { buildImageObject, setImageLocked } from "../images/BoardImage.js";
 import { fitImageScale } from "../images/imageSpec.js";
 import MatrixCellEditor from "../matrices/MatrixCellEditor.vue";
+import { creationInkProps } from "../board/objects/creationInk.js";
 import { MatrixEditingController, CLOSED_MATRIX_CELL_EDITOR } from "../matrices/MatrixEditingController.js";
 import {
   snapshotObject,
@@ -254,6 +255,7 @@ export default {
       getBoardController: () => this._ensureBoardController('ui'),
       isBoardReady: () => this._boardLifecycle.isReady(),
       getSelectedTool: () => this.selectedTool,
+      getCreationInk: (type) => this.creationInk(type),
       getBoardBackground: () => this.boardThemeConfig.background,
       getEditor: () => this.matrixCellEditor,
       setEditor: (editor) => { this.matrixCellEditor = editor; },
@@ -1344,6 +1346,10 @@ export default {
       return controller.create({ type: 'plot', ...props, scaleX: scale, scaleY: scale,
         left: position.x, top: position.y }, { select: true });
     },
+    /** Paint for a new element of `type`: the toolbar colour unless the type opts out. */
+    creationInk(type) {
+      return creationInkProps(type, this.selectedColor);
+    },
     async addFormulaToCanvas(formulaData, position) {
       try {
         await this._ensureBoardController('ui').create({
@@ -1351,6 +1357,7 @@ export default {
           latex: formulaData.latex,
           left: position.x,
           top: position.y,
+          ...this.creationInk('formula'),
         }, { select: true });
       } catch (error) {
         if (error.code === BOARD_CONTROLLER_ERROR_CODES.FORMULA_RENDER_FAILED) {
