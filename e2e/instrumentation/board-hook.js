@@ -92,6 +92,7 @@ function snapshotForE2e(obj, { includeChildren = true } = {}) {
     objectKind: obj.objectKind || null,
     plotSpec: obj.objectKind === 'plot' ? structuredClone(obj.plotSpec) : null,
     matrixSpec: obj.objectKind === 'matrix' ? structuredClone(obj.matrixSpec) : null,
+    matrixInk: obj.objectKind === 'matrix' ? obj.matrixBoardInk || null : null,
     locked: obj.objectKind === 'image' ? Boolean(obj.mathboardLocked) : null,
     selectable: obj.objectKind === 'image' ? obj.selectable !== false : null,
     imageSrcLength: obj.objectKind === 'image' ? String(obj.mathboardImageSrc || '').length : null,

@@ -141,7 +141,12 @@ export function readSemanticBoardObject(object, options = {}) {
 
   if (policy.isPlot(object)) return withId({type:'plot',...plotSemanticProps(object.plotSpec),...commonProps(object)})
 
-  if (policy.isMatrix(object)) return withId({ type: 'matrix', ...matrixSemanticProps(object.matrixSpec), ...commonProps(object) })
+  if (policy.isMatrix(object)) {
+    const node = { type: 'matrix', ...matrixSemanticProps(object.matrixSpec), ...commonProps(object) }
+    // The group itself is unpainted; a FIXED matrix keeps its colour as `stroke`.
+    if (object.mathboardInkMode === 'fixed' && object.matrixBoardInk) node.stroke = object.matrixBoardInk
+    return withId(node)
+  }
 
   if (policy.isImage(object)) {
     // A picture has no ink: keep placement and opacity, not Fabric's paint defaults.

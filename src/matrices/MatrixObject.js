@@ -18,7 +18,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
 import { Group, Path, Point, Rect, Text, classRegistry, util } from 'fabric'
-import { INK_MODE_AUTO } from '../config/themes.js'
+import { INK_MODE_AUTO, INK_MODE_FIXED } from '../config/themes.js'
 import { TRANSFORM_KEYS } from '../board/objects/constants.js'
 import { matrixSemanticProps, validateMatrixSpec } from './matrixSpec.js'
 import { MATRIX_MAIN_FAMILY, MATRIX_MATH_FAMILY } from './matrixFontRegistry.js'
@@ -121,7 +121,9 @@ export function mathItalicStyles(text) {
 export function buildMatrixObject(node, options = {}) {
   validateMatrixSpec(node)
   const spec = matrixSemanticProps(node)
-  const ink = options.ink || node.matrixBoardInk || DEFAULT_INK
+  // A FIXED matrix stores its colour as `stroke` in the semantic node.
+  const fixedInk = node.mathboardInkMode === INK_MODE_FIXED ? node.stroke : null
+  const ink = options.ink || fixedInk || node.matrixBoardInk || DEFAULT_INK
   const fontSize = spec.fontSize
 
   const texts = spec.cells.map(row => row.map(text => new Text(displayMatrixText(text), {
