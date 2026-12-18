@@ -241,6 +241,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </transition>
       </div>
 
+      <!-- Before Stamps: in the two-column rail Stamps then sits in the right column,
+           so nothing lies between it and its menu. -->
+      <button type="button" class="tool-button tool-secondary" aria-label="Picture"
+        title="Add a picture or PDF page (or paste / drop it on the board)" @click="$emit('insert-picture')">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14H4z" /><path d="m4 16 5-5 4 4 2-2 5 5" /><path d="M15.5 9.5h.01" stroke-width="2.6" /></svg>
+      </button>
       <div
         class="tool-menu tool-secondary"
         @mouseenter="showKitsSubmenu = true"
@@ -283,10 +289,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </div>
         </transition>
       </div>
-      <button type="button" class="tool-button tool-secondary" aria-label="Picture"
-        title="Add a picture or PDF page (or paste / drop it on the board)" @click="$emit('insert-picture')">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14H4z" /><path d="m4 16 5-5 4 4 2-2 5 5" /><path d="M15.5 9.5h.01" stroke-width="2.6" /></svg>
-      </button>
     </div>
 
     <div
@@ -684,7 +686,8 @@ export default {
 /* The pen sits in the rail's left column in the two-column layout: open its
    menu flush against the button and above the neighbouring tool, so moving
    the pointer onto it never crosses another button. */
-.shapes-submenu.pen-submenu {
+.shapes-submenu.pen-submenu,
+.shapes-submenu.kits-submenu {
   z-index: 5;
   margin-left: 2px;
 }

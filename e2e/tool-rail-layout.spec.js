@@ -65,3 +65,26 @@ test('the rail does not flip columns back and forth near the threshold', async (
   await page.waitForTimeout(100)
   expect(await isTwoColumn()).toBe(true)
 })
+
+// A person moves the pointer from a rail button across to its menu: the menu
+// must stay open on the way, whatever sits next to the button in the rail.
+for (const viewport of [{ width: 1280, height: 720 }, { width: 1440, height: 900 }]) {
+  test(`stamp kits stay reachable with a gradual pointer move at ${viewport.width}x${viewport.height}`, async ({ page }) => {
+    await page.setViewportSize(viewport)
+    await gotoBoard(page)
+    for (const kit of ['Cartesian plane', 'Unit circle']) {
+      const trigger = page.getByRole('button', { name: 'Stamps', exact: true })
+      const from = await trigger.boundingBox()
+      await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2, { steps: 4 })
+      const option = page.getByRole('button', { name: kit, exact: true })
+      await expect(option).toBeVisible()
+      const to = await option.boundingBox()
+      await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 25 })
+      await expect(option).toBeVisible()
+      await page.mouse.down()
+      await page.mouse.up()
+      await page.mouse.move(700, 600)
+    }
+    await expect.poll(async () => (await page.evaluate(() => window.__MATHBOARD_E2E__.getState())).objects.length).toBe(2)
+  })
+}
