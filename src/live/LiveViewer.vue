@@ -11,6 +11,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
       @pointercancel="onPointerUp" @wheel.prevent="onWheel">
       <canvas ref="boardCanvas" role="img" :aria-label="`${title || 'Live board'} (read-only)`"></canvas>
       <canvas ref="inkCanvas" class="live__ink" aria-hidden="true"></canvas>
+      <canvas ref="laserCanvas" class="live__ink" aria-hidden="true"></canvas>
       <p id="live-board-summary" class="live__sr-only">{{ objectCount }} objects on the board.</p>
       <div v-if="tutorFrame" class="live__tutor-frame" aria-hidden="true" :style="tutorFrame"></div>
       <div v-if="notice" class="live__notice" role="status">{{ notice }}</div>
@@ -65,6 +66,7 @@ import { MIN_BOARD_ZOOM, MAX_BOARD_ZOOM, wheelZoomLevel } from '../board/viewpor
 import { applyBoardPatch } from './liveDiff.js'
 import { LiveViewerSession } from './LiveViewerSession.js'
 import { Path } from 'fabric'
+import { LaserOverlay } from '../board/laser/laserTrail.js'
 import { STUDENT_COLOR_PRESETS, STUDENT_STROKE_WIDTH, buildStudentStroke, newStrokeId } from './liveStroke.js'
 
 const PENDING_STROKE_TIMEOUT_MS = 8000
@@ -164,6 +166,12 @@ export default {
       enableRetinaScaling: true,
       backgroundColor: createBoardGridPattern(BOARD_THEMES[this.themeName]),
     }))
+    this.laser = new LaserOverlay({
+      canvas: this.$refs.laserCanvas,
+      getTransform: () => this.canvas.viewportTransform,
+      getSize: () => ({ width: this.canvas.getWidth(), height: this.canvas.getHeight() }),
+    })
+    this.canvas.on('after:render', () => this.laser?.refresh())
     this.resizeObserver = new ResizeObserver(() => this.resizeCanvas())
     this.resizeObserver.observe(this.$refs.viewport)
     this.resizeCanvas()
@@ -179,12 +187,14 @@ export default {
       onReset: document => this.resetBoard(document),
       onPatch: patch => this.applyPatch(patch),
       onView: rect => this.onTutorView(rect),
+      onLaser: points => this.showLaser(points),
       onStatus: status => { this.status = status },
     })
     this.session.connect()
   },
   beforeUnmount() {
     this.session?.close()
+    this.laser?.dispose()
     this.resizeObserver?.disconnect()
     document.removeEventListener('fullscreenchange', this.onFullscreenChange)
     window.removeEventListener('keydown', this.onKeydown)
@@ -313,6 +323,12 @@ export default {
       this.canvas.setDimensions({ width, height })
       if (this.follow && this.tutorView) this.goToTutor({ keepFollow: true })
       else this.canvas.requestRenderAll()
+    },
+    /** The tutor's laser pointer: drawn on its own layer, fades out, never stored. */
+    showLaser(points) {
+      if (!this.laser) return
+      const now = performance.now()
+      points.forEach(point => this.laser.addPoint(point.x, point.y, { start: point.start, t: now - point.age }))
     },
     applyTransform() {
       this.canvas.setViewportTransform([this.zoom, 0, 0, this.zoom, this.tx, this.ty])

@@ -92,6 +92,18 @@ export function isPlainToolKey(event) {
   return TOOL_SHORTCUTS[event.key.toLowerCase()] ?? null
 }
 
+/**
+ * Shift+P selects the laser pointer, the pen's second mode. Caps Lock alone
+ * gives an upper-case "P" without Shift and still selects the pen, so a
+ * tablet button that sends P keeps working whatever the Caps Lock state.
+ */
+export function isLaserShortcut(event) {
+  if (!event || event.ctrlKey || event.metaKey || event.altKey || !event.shiftKey || event.repeat) {
+    return false
+  }
+  return event.code === 'KeyP' || event.key?.toLowerCase() === 'p'
+}
+
 export function isPlainShapeKey(event) {
   if (!isUnmodifiedPlainKey(event)) return null
   return SHAPE_SHORTCUTS[event.key.toLowerCase()] ?? null
@@ -193,6 +205,7 @@ export const SHORTCUT_HELP = [
       { id: 'select', label: 'Select', keys: 'V' },
       { id: 'pan', label: 'Pan', keys: 'H / hold Space' },
       { id: 'pen', label: 'Pen', keys: 'P' },
+      { id: 'laser', label: 'Laser pointer (fades after 5 s, not saved)', keys: 'Shift+P' },
       { id: 'eraser', label: 'Eraser (or the pen\'s eraser end)', keys: 'E' },
       { id: 'text', label: 'Text', keys: 'T' },
       { id: 'texify', label: 'Texify (handwriting to formula)', keys: 'X' },

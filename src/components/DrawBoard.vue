@@ -108,6 +108,7 @@ import { BoardHistory } from "../history/BoardHistory.js";
 import { SelectionMutations } from "../board/interactions/SelectionMutations.js";
 import { ShapeGesture } from "../board/interactions/ShapeGesture.js";
 import { EraserToolController } from '../board/interactions/EraserToolController.js';
+import { LaserToolController } from '../board/interactions/LaserToolController.js';
 import { insertStudentStroke } from '../live/insertStudentStroke.js';
 import { TextInsertionSession } from "../board/interactions/TextInsertionSession.js";
 import { PanGesture } from "../board/interactions/PanGesture.js";
@@ -595,6 +596,8 @@ export default {
         if (!this._panGesture?.isActive()) this.setCursor(CURSOR_TYPES.grab);
         return;
       }
+      // The laser sets its own red-dot cursor when it is activated.
+      if (tool === 'laser') return;
       if (tool === 'pencil' || tool === 'shapes') {
         this.canvas.freeDrawingCursor = CURSOR_TYPES.crosshair;
         this.setCursor(CURSOR_TYPES.crosshair);
@@ -1429,6 +1432,7 @@ export default {
       this.disableTexify();
       this.disableMatrixInsertion();
       this.disableErasing();
+      this._laser?.deactivate();
       if (!['select', 'matrix', 'formula'].includes(newTool)) this.commitMatrixCell(null);
       
       switch(newTool) {
@@ -1472,6 +1476,9 @@ export default {
           break;
         case 'eraser':
           this.enableErasing();
+          break;
+        case 'laser':
+          this._laser.activate();
           break;
       }
       this.applyToolCursor(newTool);
@@ -1749,6 +1756,11 @@ export default {
         setObjectsSelectable: (selectable) => this.setObjectsSelectable(selectable),
         isReady: () => this.sessionReady,
       });
+      this._laser = new LaserToolController({
+        canvas: this.canvas,
+        isReady: () => this.sessionReady,
+        onPoint: (point) => this.$emit('laser-point', point),
+      });
       this._panGesture = new PanGesture({
         canvas: this.canvas,
         canStartMiddle: () => this.sessionReady,
@@ -1848,6 +1860,7 @@ export default {
     this._shapeGesture?.dispose();
     this._texifyRegion?.dispose();
     this._eraser?.dispose();
+    this._laser?.dispose();
     this._textInsertion?.dispose();
     this._touchNavigation?.dispose();
     this._panGesture?.dispose();
