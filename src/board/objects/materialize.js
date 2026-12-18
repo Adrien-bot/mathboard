@@ -182,6 +182,11 @@ export async function materializeBoardObject(node, options = {}) {
       object = buildMatrixObject(node)
       break
     }
+    case 'image': {
+      const { buildImageObject } = await import('../../images/BoardImage.js')
+      object = await buildImageObject(node, options.loadImage ? { loadImage: options.loadImage } : undefined)
+      break
+    }
     case 'formula': {
       object = await buildFormula({
         latex: node.latex,

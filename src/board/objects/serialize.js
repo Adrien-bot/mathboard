@@ -20,6 +20,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 import { util } from 'fabric'
 import { plotSemanticProps } from '../../plots/plotSpec.js'
 import { matrixSemanticProps } from '../../matrices/matrixSpec.js'
+import { imageSemanticProps } from '../../images/imageSpec.js'
 import { BoardObjectPolicy } from '../BoardObjectPolicy.js'
 import { ensureMathBoardObjectId, getMathBoardObjectId } from '../ids.js'
 import { STYLE_KEYS, TEXT_KEYS, TRANSFORM_KEYS } from './constants.js'
@@ -141,6 +142,14 @@ export function readSemanticBoardObject(object, options = {}) {
   if (policy.isPlot(object)) return withId({type:'plot',...plotSemanticProps(object.plotSpec),...commonProps(object)})
 
   if (policy.isMatrix(object)) return withId({ type: 'matrix', ...matrixSemanticProps(object.matrixSpec), ...commonProps(object) })
+
+  if (policy.isImage(object)) {
+    // A picture has no ink: keep placement and opacity, not Fabric's paint defaults.
+    const { opacity, ...placement } = canvasPlaneProps(object)
+    for (const key of STYLE_KEYS) delete placement[key]
+    return withId({ type: 'image', ...imageSemanticProps(object), ...placement,
+      ...(opacity !== undefined && opacity !== 1 ? { opacity } : {}) })
+  }
 
   if (policy.isFormula(object)) {
     if (typeof object.latex !== 'string' || !object.latex.trim()) {

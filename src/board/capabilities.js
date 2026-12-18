@@ -59,6 +59,16 @@ export const TEXT_CAPABILITIES = Object.freeze({
   recolor: true,
 })
 
+/** Pictures keep their own pixels: no ink to recolor, nothing to edit in place. */
+export const IMAGE_CAPABILITIES = Object.freeze({
+  edit: false,
+  duplicate: true,
+  delete: true,
+  group: true,
+  ungroup: false,
+  recolor: false,
+})
+
 export const UNKNOWN_CAPABILITIES = Object.freeze({
   edit: false,
   duplicate: true,

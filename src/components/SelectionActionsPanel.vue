@@ -96,6 +96,16 @@ const ACTION_CATALOG = {
     title: 'Convert to formula (or double-click with the Formula tool)',
     icon: ['fas', 'square-root-alt'],
   },
+  'image-lock': {
+    label: 'Lock picture',
+    title: 'Lock picture (write on top without moving it)',
+    svg: 'M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4',
+  },
+  'image-unlock': {
+    label: 'Unlock picture',
+    title: 'Unlock picture',
+    svg: 'M6 11h12v10H6zM8 11V7a4 4 0 0 1 7.5-2',
+  },
   'matrix-add-row': { label: 'Add row', title: 'Add row below the selected cell (or at the end)', svg: 'M4 5h16v6H4zM12 15v6M9 18h6' },
   'matrix-remove-row': { label: 'Remove row', title: 'Remove the selected cell\'s row (or the last row)', svg: 'M4 5h16v6H4zM9 18h6' },
   'matrix-add-column': { label: 'Add column', title: 'Add column right of the selected cell (or at the end)', svg: 'M4 4h6v16H4zM17 9v6M14 12h6' },
