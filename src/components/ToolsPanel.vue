@@ -47,9 +47,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <!-- Pen and its laser mode (Shift+P) share one rail button. -->
       <div
         class="tool-menu"
-        @mouseenter="showPenSubmenu = true"
-        @mouseleave="showPenSubmenu = false"
-        @focusout="onPenFocusOut"
+        @mouseenter="onMenuHover('pen', true)"
+        @mouseleave="onMenuHover('pen', false)"
+        data-menu="pen"
+        @focusout="onMenuFocusOut('pen', $event)"
       >
         <button
           type="button"
@@ -83,7 +84,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :aria-pressed="selected === 'pencil'"
               aria-label="Pen mode"
               title="Pen (P)"
-              @click="select('pencil')"
+              @click="choosePenMode('pencil')"
             >
               <font-awesome-icon :icon="['fas', 'pencil-alt']" />
             </button>
@@ -94,7 +95,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :aria-pressed="selected === 'laser'"
               aria-label="Laser pointer"
               title="Laser pointer (Shift+P): fades after 5 s, not saved"
-              @click="select('laser')"
+              @click="choosePenMode('laser')"
             >
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2" fill="#ff2a2a" stroke="none" /><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1" /></svg>
             </button>
@@ -165,9 +166,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </button>
       <div
         class="tool-menu tool-secondary"
-        @mouseenter="showShapesSubmenu = true"
-        @mouseleave="showShapesSubmenu = false"
-        @focusout="onShapesFocusOut"
+        @mouseenter="onMenuHover('shapes', true)"
+        @mouseleave="onMenuHover('shapes', false)"
+        data-menu="shapes"
+        @focusout="onMenuFocusOut('shapes', $event)"
       >
         <button
           type="button"
@@ -249,9 +251,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </button>
       <div
         class="tool-menu tool-secondary"
-        @mouseenter="showKitsSubmenu = true"
-        @mouseleave="showKitsSubmenu = false"
-        @focusout="onStampsFocusOut"
+        @mouseenter="onMenuHover('kits', true)"
+        @mouseleave="onMenuHover('kits', false)"
+        data-menu="kits"
+        @focusout="onMenuFocusOut('kits', $event)"
       >
         <button
           type="button"
@@ -381,6 +384,9 @@ export default {
       showShapesSubmenu: false,
       showPenSubmenu: false,
       showKitsSubmenu: false,
+      // A submenu opened by a click stays open while the pointer crosses other
+      // rail buttons; Escape, a click elsewhere or picking an item closes it.
+      pinnedMenu: null,
       showColorPopover: false,
       colorPresets: COLOR_PRESETS,
       stampKits: listKits(),
@@ -406,6 +412,18 @@ export default {
       if (viewControls) this.layoutObserver?.observe(viewControls);
       this.syncToolLayout();
     });
+    this.onDocumentPointerDown = (event) => {
+      if (!this.pinnedMenu) return;
+      const menu = this.$el?.querySelector?.(`[data-menu="${this.pinnedMenu}"]`);
+      if (menu && menu.contains(event.target)) return;
+      this.closeMenus();
+    };
+    this.onDocumentKeyDown = (event) => {
+      if (event.key === 'Escape' && this.pinnedMenu) this.closeMenus();
+    };
+    // Capture phase: the board canvas stops some pointer events from bubbling.
+    document.addEventListener('pointerdown', this.onDocumentPointerDown, true);
+    document.addEventListener('keydown', this.onDocumentKeyDown, true);
     document.fonts?.ready.then(() => {
       if (this.$el?.isConnected) this.syncToolLayout();
     });
@@ -414,6 +432,8 @@ export default {
     window.removeEventListener('resize', this.onViewportResize);
     window.visualViewport?.removeEventListener('resize', this.onViewportResize);
     this.layoutObserver?.disconnect();
+    document.removeEventListener('pointerdown', this.onDocumentPointerDown, true);
+    document.removeEventListener('keydown', this.onDocumentKeyDown, true);
   },
   computed: {
     isPenFamily() {
@@ -450,9 +470,7 @@ export default {
       rail.classList.remove(...modes);
       if (mode !== 'single') rail.classList.add(mode);
       if (mode === 'tools-compact') {
-        this.showShapesSubmenu = false;
-        this.showPenSubmenu = false;
-        this.showKitsSubmenu = false;
+        this.closeMenus();
         this.showColorPopover = false;
       }
     },
@@ -463,38 +481,67 @@ export default {
         this.$emit('shape-selected', this.selectedShape);
       }
     },
+    menuFlag(name) {
+      return { pen: 'showPenSubmenu', shapes: 'showShapesSubmenu', kits: 'showKitsSubmenu' }[name];
+    },
+    /** Hover opens a menu and leaving closes it, unless a click pinned a menu. */
+    onMenuHover(name, entering) {
+      if (this.pinnedMenu) {
+        if (this.pinnedMenu !== name) return;
+        if (!entering) return;
+      }
+      this[this.menuFlag(name)] = entering;
+    },
+    pinMenu(name) {
+      this.pinnedMenu = name;
+      for (const other of ['pen', 'shapes', 'kits']) {
+        this[this.menuFlag(other)] = other === name;
+      }
+    },
+    closeMenus() {
+      this.pinnedMenu = null;
+      this.showShapesSubmenu = false;
+      this.showPenSubmenu = false;
+      this.showKitsSubmenu = false;
+    },
+    /** After a choice the menu stays only while the pointer is still over it. */
+    releaseMenu(name) {
+      if (this.pinnedMenu === name) this.pinnedMenu = null;
+      const wrapper = this.$el?.querySelector?.(`[data-menu="${name}"]`);
+      if (!wrapper?.matches(':hover')) this[this.menuFlag(name)] = false;
+    },
     openShapesMenu() {
       this.select('shapes');
-      this.showShapesSubmenu = true;
+      this.pinMenu('shapes');
     },
     /** The rail button keeps the current mode (pen or laser); the submenu switches. */
     openPenMenu() {
       this.select(this.isPenFamily ? this.selected : 'pencil');
-      this.showPenSubmenu = true;
+      this.pinMenu('pen');
     },
-    onPenFocusOut(event) {
-      if (!event.currentTarget.contains(event.relatedTarget)) {
-        this.showPenSubmenu = false;
-      }
+    choosePenMode(mode) {
+      this.select(mode);
+      this.releaseMenu('pen');
     },
     openStampsMenu() {
-      this.showKitsSubmenu = true;
+      this.pinMenu('kits');
     },
-    onShapesFocusOut(event) {
-      if (!event.currentTarget.contains(event.relatedTarget)) {
-        this.showShapesSubmenu = false;
-      }
-    },
-    onStampsFocusOut(event) {
-      if (!event.currentTarget.contains(event.relatedTarget)) {
-        this.showKitsSubmenu = false;
-      }
+    /** Keyboard users: focus leaving a menu closes it. */
+    onMenuFocusOut(name, event) {
+      if (event.currentTarget.contains(event.relatedTarget)) return;
+      // Pointer clicks are handled by the document listener; a null target
+      // here usually means a click on something that does not take focus.
+      if (this.pinnedMenu === name && !event.relatedTarget) return;
+      if (this.pinnedMenu === name) this.pinnedMenu = null;
+      this[this.menuFlag(name)] = false;
     },
     selectShape: function (shape) {
       this.$emit('shape-selected', shape);
+      this.releaseMenu('shapes');
     },
     insertKit(kitId) {
       this.$emit('insert-kit', kitId);
+      this.pinnedMenu = null;
       this.showKitsSubmenu = false;
     },
     swatchColor(preset) {
@@ -515,7 +562,12 @@ export default {
   watch: {
     selectedTool(newTool) {
       this.selected = newTool;
-    }
+    },
+    selected(tool) {
+      // A shortcut that leaves the pinned menu's tool also unpins it.
+      if (this.pinnedMenu === 'pen' && tool !== 'pencil' && tool !== 'laser') this.closeMenus();
+      if (this.pinnedMenu === 'shapes' && tool !== 'shapes') this.closeMenus();
+    },
   }
 };
 </script>
