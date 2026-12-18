@@ -133,6 +133,7 @@ import {
   decodeStampString,
   materializeStampDocument,
   encodeObjectsAsStamp,
+  getKitById,
 } from "../stamps/index.js";
 import { resolveStampRoot } from "../stamps/resolveStampRoot.js";
 import { geometryControls, lineGeometryAdapter, isGeometryHandleTransform } from "../board/geometry/geometryHandles.js";
@@ -190,6 +191,7 @@ export default {
     id: { type: String, required: false, default: "c" },
     selectedTool: { type: String, default: "pencil" },
     selectedShape: { type: String, default: "rectangle" },
+    selectedKit: { type: String, default: null },
     boardTheme: { type: String, default: "light" },
     selectedColor: { type: String, default: null },
     sessionReady: { type: Boolean, default: true },
@@ -611,7 +613,7 @@ export default {
         this.setCursor(CURSOR_TYPES.text);
         return;
       }
-      if (tool === 'formula' || tool === 'graph' || tool === 'texify' || tool === 'matrix' || tool === 'eraser') {
+      if (tool === 'formula' || tool === 'graph' || tool === 'texify' || tool === 'matrix' || tool === 'stamps' || tool === 'eraser') {
         this.setCursor(CURSOR_TYPES.crosshair);
         return;
       }
@@ -1060,7 +1062,7 @@ export default {
      * Insert a stamp without clearing the board. One history `add` for the group.
      * @returns {Promise<{ ok: true, group: object } | { ok: false, message: string }>}
      */
-    async insertStamp(encoded) {
+    async insertStamp(encoded, { at = null } = {}) {
       if (!this.canvas || !this._boardLifecycle.isReady()) {
         return { ok: false, message: "Board is not ready." };
       }
@@ -1083,7 +1085,12 @@ export default {
       const group = this._wrapAsStampGroup(objects);
       regenerateMathBoardObjectIds(group);
       this._applyBoardDefaultInkToObjectTree(group);
-      this._placeGroupAtViewportCenter(group);
+      if (at) {
+        group.set({ left: at.x, top: at.y, originX: "center", originY: "center" });
+        group.setCoords();
+      } else {
+        this._placeGroupAtViewportCenter(group);
+      }
       this.canvas.add(group);
       this.canvas.setActiveObject(group);
       if (!this._recordAdd(group)) return { ok: false, message: "Stamp could not be committed." };
@@ -1268,6 +1275,31 @@ export default {
     },
     disableMatrixInsertion() {
       this.canvas?.off('mouse:down', this.onMatrixToolPointerDown);
+    },
+    // Stamps tool: the kit chosen in the rail submenu is placed where you click.
+    enableStampPlacement() {
+      this.canvas.isDrawingMode = false;
+      this.canvas.selection = false;
+      this.canvas.discardActiveObject();
+      this.setObjectsSelectable(false);
+      this.canvas.on('mouse:down', this.onStampToolPointerDown);
+      this.canvas.requestRenderAll();
+    },
+    disableStampPlacement() {
+      this.canvas?.off('mouse:down', this.onStampToolPointerDown);
+    },
+    async onStampToolPointerDown(opt) {
+      if (this.selectedTool !== 'stamps' || (opt.e?.button !== undefined && opt.e.button !== 0)) return;
+      if (!this.selectedKit || this._stampPlacing) return;
+      const point = opt.scenePoint || this.canvas.getScenePoint(opt.e);
+      this._stampPlacing = true;
+      try {
+        this.$emit('stamp-placed', await this.insertStamp(getKitById(this.selectedKit), { at: point }));
+      } catch (error) {
+        this.$emit('stamp-placed', { ok: false, message: error?.message || 'Unknown kit.' });
+      } finally {
+        this._stampPlacing = false;
+      }
     },
     // Matrix tool and cell editing live in MatrixEditingController; these are
     // the entry points the template, App and tests use.
@@ -1507,6 +1539,7 @@ export default {
       this.disablePlotInsertion();
       this.disableTexify();
       this.disableMatrixInsertion();
+      this.disableStampPlacement();
       this.disableErasing();
       this._laser?.deactivate();
       if (!['select', 'matrix', 'formula'].includes(newTool)) this.commitMatrixCell(null);
@@ -1549,6 +1582,9 @@ export default {
           break;
         case 'shapes':
           this.enableShapeDrawing();
+          break;
+        case 'stamps':
+          this.enableStampPlacement();
           break;
         case 'eraser':
           this.enableErasing();
