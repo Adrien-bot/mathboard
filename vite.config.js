@@ -93,7 +93,8 @@ const mcpBuildOptions = mode => mode === 'mcp-local' || mode === 'mcp'
 export default defineConfig(({ mode }) => ({
   plugins: [
     vue(),
-    pdfjsAssetsPlugin(),
+    // The remote MCP viewer has no PDF import; keep its deployment to the viewer only.
+    ...(mode === 'mcp' ? [] : [pdfjsAssetsPlugin()]),
     ...(['mcp-local', 'mcp'].includes(mode) ? [mcpSdkConsoleRedactionPlugin()] : []),
     ...(mode === 'e2e' ? [e2eEntryPlugin()] : []),
     ...(mode === 'agent' ? [localAgentModePlugin()] : []),
