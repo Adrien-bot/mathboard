@@ -32,8 +32,9 @@ export const BOARD_OBJECT_TYPES = Object.freeze([
   'matrix',
 ])
 
-// Public and persisted semantic object types share the same canonical inventory.
-export const BOARD_SEMANTIC_TYPES = BOARD_OBJECT_TYPES
+// Persisted semantic object types: the public (agent-creatable) inventory plus
+// pictures, which only people bring onto the board (paste, drop, file picker).
+export const BOARD_SEMANTIC_TYPES = Object.freeze([...BOARD_OBJECT_TYPES, 'image'])
 
 export const TRANSFORM_KEYS = Object.freeze([
   'left',

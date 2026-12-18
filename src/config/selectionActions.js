@@ -37,6 +37,8 @@ export const ACTION_MATRIX_ADD_ROW = 'matrix-add-row'
 export const ACTION_MATRIX_REMOVE_ROW = 'matrix-remove-row'
 export const ACTION_MATRIX_ADD_COLUMN = 'matrix-add-column'
 export const ACTION_MATRIX_REMOVE_COLUMN = 'matrix-remove-column'
+export const ACTION_IMAGE_LOCK = 'image-lock'
+export const ACTION_IMAGE_UNLOCK = 'image-unlock'
 
 /** Panels with more actions than this use two columns. */
 export const PANEL_SINGLE_COLUMN_MAX = 5
@@ -76,6 +78,7 @@ export function selectionActions(kind) {
       ACTION_DUPLICATE, ACTION_DELETE,
     ]
   }
+  if (kind === 'image') return [ACTION_IMAGE_LOCK, ACTION_DUPLICATE, ACTION_DELETE]
   if (kind === 'activeSelection') return [ACTION_GROUP, ACTION_DUPLICATE, ACTION_DELETE]
   if (kind === 'group') return [ACTION_UNGROUP, ACTION_DUPLICATE, ACTION_DELETE]
   return [ACTION_DUPLICATE, ACTION_DELETE]
@@ -96,6 +99,10 @@ export function selectionMeta(object) {
     selectionCount,
     selectionType,
     actions: selectionActions(selectionType),
+  }
+  // A locked picture is selected only on purpose (double-click): offer Unlock first.
+  if (selectionType === 'image' && object.mathboardLocked) {
+    meta.actions = [ACTION_IMAGE_UNLOCK, ACTION_DELETE]
   }
   if (selectionType === 'matrix' && object.matrixSpec) {
     const { border, rows, cols } = object.matrixSpec

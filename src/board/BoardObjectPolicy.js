@@ -22,6 +22,7 @@ import {
   DRAWABLE_CAPABILITIES,
   FORMULA_CAPABILITIES,
   GROUP_CAPABILITIES,
+  IMAGE_CAPABILITIES,
   TEXT_CAPABILITIES,
   UNKNOWN_CAPABILITIES,
 } from './capabilities.js'
@@ -34,6 +35,7 @@ export const BOARD_OBJECT_KINDS = Object.freeze({
   FORMULA: 'formula',
   PLOT: 'plot',
   MATRIX: 'matrix',
+  IMAGE: 'image',
   GROUP: 'group',
   ACTIVE_SELECTION: 'activeSelection',
   TEXT: 'text',
@@ -80,6 +82,10 @@ export class BoardObjectPolicy {
   isPlot(object) { return Boolean(object && object.objectKind === 'plot' && object.plotSpec) }
 
   isMatrix(object) { return Boolean(object && object.objectKind === 'matrix' && object.matrixSpec) }
+
+  isImage(object) {
+    return Boolean(object && object.objectKind === 'image' && typeof object.mathboardImageSrc === 'string')
+  }
 
   isArrow(object) {
     return Boolean(object && object.mathboardShapeType === 'arrow')
@@ -137,6 +143,8 @@ export class BoardObjectPolicy {
 
     if (this.isMatrix(object)) return BOARD_OBJECT_KINDS.MATRIX
 
+    if (this.isImage(object)) return BOARD_OBJECT_KINDS.IMAGE
+
     if (this.isArrow(object)) {
       return BOARD_OBJECT_KINDS.SHAPE
     }
@@ -169,6 +177,9 @@ export class BoardObjectPolicy {
 
       case BOARD_OBJECT_KINDS.GROUP:
         return GROUP_CAPABILITIES
+
+      case BOARD_OBJECT_KINDS.IMAGE:
+        return IMAGE_CAPABILITIES
 
       case BOARD_OBJECT_KINDS.TEXT:
         return TEXT_CAPABILITIES

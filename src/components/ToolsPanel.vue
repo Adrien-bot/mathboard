@@ -283,6 +283,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </div>
         </transition>
       </div>
+      <button type="button" class="tool-button tool-secondary" aria-label="Picture"
+        title="Add a picture or PDF page (or paste / drop it on the board)" @click="$emit('insert-picture')">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14H4z" /><path d="m4 16 5-5 4 4 2-2 5 5" /><path d="M15.5 9.5h.01" stroke-width="2.6" /></svg>
+      </button>
     </div>
 
     <div
@@ -367,6 +371,7 @@ export default {
     'shape-selected',
     'color-selected',
     'insert-kit',
+    'insert-picture',
   ],
   data() {
     return {

@@ -59,12 +59,21 @@ export function serializeFabricObject(object) {
   }
 }
 
+function holdsPicture(object) {
+  return boardObjectPolicy.isImage(object)
+    || (boardObjectPolicy.isBoardGroup(object) && object.getObjects().some(holdsPicture))
+}
+
 export function stampDocumentFromObjects(objects) {
   if (!Array.isArray(objects) || objects.length < 1) {
     throw new StampError(
       STAMP_ERROR_CODES.INVALID_SHAPE,
       'At least one object is required.',
     )
+  }
+  if (objects.some(holdsPicture)) {
+    throw new StampError(STAMP_ERROR_CODES.UNKNOWN_TYPE,
+      'Pictures cannot go into a selection link. Use Share board to send a board with pictures.')
   }
   const nodes = objects.map((object) => serializeFabricObject(object))
   const hasType = (items, type) => items.some((node) => node.type === type

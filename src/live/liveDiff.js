@@ -7,16 +7,20 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 // Board changes travel as patches of top-level BoardDocument nodes keyed by
 // their stable MathBoard id: upserted nodes, removed ids, and the full order
 // only when it changed in a way other than "removed some, appended new ones".
+// A picture that moved or was resized travels without its pixels (keepSrc):
+// the viewer reuses the ones it already has, so a move stays a small patch.
 
 export function indexBoardDocument(document) {
   const ids = []
   const json = new Map()
+  const srcs = new Map()
   for (const node of document?.objects || []) {
     if (typeof node?.id !== 'string' || !node.id || json.has(node.id)) return null
     ids.push(node.id)
     json.set(node.id, JSON.stringify(node))
+    if (node.type === 'image' && typeof node.src === 'string') srcs.set(node.id, node.src)
   }
-  return { ids, json, title: document.title }
+  return { ids, json, srcs, title: document.title }
 }
 
 /**
@@ -32,7 +36,14 @@ export function diffBoardDocuments(previous, document) {
   document.objects.forEach(node => {
     const before = previous.json.get(node.id)
     if (before === undefined) added.push(node.id)
-    if (before !== index.json.get(node.id)) upserts.push(node)
+    if (before === index.json.get(node.id)) return
+    if (before !== undefined && node.type === 'image' && previous.srcs?.get(node.id) === node.src) {
+      const { src, ...rest } = node
+      void src
+      upserts.push({ ...rest, keepSrc: true })
+    } else {
+      upserts.push(node)
+    }
   })
   const kept = previous.ids.filter(id => index.json.has(id))
   const expected = kept.concat(added)
@@ -58,8 +69,16 @@ export function applyBoardPatch({ ids, nodes }, patch) {
   const appended = []
   for (const node of patch.upserts || []) {
     if (typeof node?.id !== 'string') throw new Error('Live patch node is missing an id.')
-    if (!nextNodes.has(node.id)) appended.push(node.id)
-    nextNodes.set(node.id, node)
+    const previousNode = nextNodes.get(node.id)
+    if (!previousNode) appended.push(node.id)
+    if (node.keepSrc === true) {
+      if (typeof previousNode?.src !== 'string') throw new Error('Live patch moves a picture this board does not have.')
+      const { keepSrc, ...rest } = node
+      void keepSrc
+      nextNodes.set(node.id, { ...rest, src: previousNode.src })
+    } else {
+      nextNodes.set(node.id, node)
+    }
   }
   nextIds = nextIds.concat(appended)
   if (Array.isArray(patch.order)) {

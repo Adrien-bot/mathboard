@@ -225,6 +225,7 @@ export const SHORTCUT_HELP = [
       { id: 'undo', label: 'Undo', keys: 'Ctrl/Cmd+Z' },
       { id: 'redo', label: 'Redo', keys: 'Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y' },
       { id: 'duplicate', label: 'Duplicate', keys: 'Ctrl/Cmd+D' },
+      { id: 'pastePicture', label: 'Paste a picture or PDF (or drop it on the board)', keys: 'Ctrl/Cmd+V' },
       { id: 'selectAll', label: 'Select all', keys: 'Ctrl/Cmd+A' },
       { id: 'delete', label: 'Delete', keys: 'Delete / Backspace' },
       { id: 'group', label: 'Group', keys: 'Ctrl/Cmd+G' },

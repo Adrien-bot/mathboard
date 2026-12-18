@@ -105,7 +105,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @shape-selected="onShapeSelected"
         @color-selected="onColorSelected"
         @insert-kit="onInsertKit"
+        @insert-picture="openPicturePicker"
       />
+      <input ref="pictureInputRef" class="picture-file-input" type="file" tabindex="-1" aria-hidden="true"
+        accept="image/png,image/jpeg,image/webp,application/pdf,.png,.jpg,.jpeg,.webp,.pdf" @change="onPicturePicked" />
 
     </div>
     <Transition name="library-sidebar" @after-leave="restoreLibrarySidebarFocus">
@@ -123,6 +126,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <span>{{ boardError }}</span>
       <button type="button" @click="boardError = null" aria-label="Dismiss">×</button>
     </div>
+    <div v-if="pictureBusy" class="picture-busy" role="status">{{ pictureBusy }}</div>
+    <div v-if="pictureDropActive" class="picture-drop-zone" aria-hidden="true">
+      <span>Drop a picture or PDF to add it to the board</span>
+    </div>
+    <PdfPagePicker v-if="pdfPicker" :page-count="pdfPicker.pageCount" :file-name="pdfPicker.fileName"
+      :render-thumbnail="pdfPicker.renderThumbnail" @pick="insertPdfPage" @cancel="cancelPdfPicker" />
     <div v-if="saveConflict" class="stamp-error" role="alert">
       <span>This board changed in another tab. Save your current work as a copy before opening the newer board.</span>
       <button class="save-copy-button" type="button" :disabled="recoveringConflict" @click="recoverConflict">
@@ -196,6 +205,7 @@ import ToolsPanel from './components/ToolsPanel.vue'
 const FormulaModal = defineAsyncComponent(() => import('./components/FormulaModal.vue'))
 const PlotModal = defineAsyncComponent(() => import('./components/PlotModal.vue'))
 const ShareStampModal = defineAsyncComponent(() => import('./components/ShareStampModal.vue'))
+const PdfPagePicker = defineAsyncComponent(() => import('./components/PdfPagePicker.vue'))
 const ShareBoardPanel = defineAsyncComponent(() => import('./components/ShareBoardPanel.vue'))
 const CloudSyncPanel = defineAsyncComponent(() => import('./components/CloudSyncPanel.vue'))
 const LiveSessionControls = defineAsyncComponent(() => import('./live/LiveSessionControls.vue'))
@@ -244,6 +254,8 @@ import { useBoardSync } from './composables/useBoardSync.js'
 import { useLiveSession } from './live/useLiveSession.js'
 import { isLiveActive } from './live/LiveTutorSession.js'
 import { usePlotEditor } from './composables/usePlotEditor.js'
+import { usePictureImport } from './composables/usePictureImport.js'
+import { dataTransferHasFiles, filesFromDataTransfer } from './images/preparePicture.js'
 import { useTexify } from './composables/useTexify.js'
 import { getMathBoardObjectId } from './board/ids.js'
 import { MATHBOARD_SERVICES } from './core/serviceKeys.js'
@@ -276,6 +288,7 @@ export default {
     FormulaModal,
     PlotModal,
     ShareStampModal,
+    PdfPagePicker,
     ShareBoardPanel,
     CloudSyncPanel,
     LiveSessionControls,
@@ -833,6 +846,84 @@ export default {
       selectedTool.value = 'select'
     }
 
+    // Pictures and PDF pages: paste (Ctrl/Cmd+V), drop, or the toolbar's file picker.
+    const pictureInputRef = ref(null)
+    const pictureDropActive = ref(false)
+    const canImportPicture = () => boardSessionReady.value && !showFormulaModal.value && !showShareStampModal.value
+      && !showBoardSharePanel.value && !showCloudPanel.value && !showPlotModal.value
+      && librarySidebarMode.value !== 'overlay'
+    const { pictureBusy, pdfPicker, importFiles, insertPdfPage, cancelPdfPicker } = usePictureImport({
+      drawBoardRef, boardError, selectedTool, canImport: canImportPicture,
+    })
+    const openPicturePicker = () => {
+      if (!canImportPicture()) return
+      const input = pictureInputRef.value
+      if (!input) return
+      input.value = ''
+      input.click()
+    }
+    const onPicturePicked = (event) => {
+      const files = Array.from(event.target?.files || [])
+      if (event.target) event.target.value = ''
+      importFiles(files)
+    }
+    const onPicturePaste = (event) => {
+      if (shouldIgnoreGlobalShortcut(event) || !canImportPicture()) return
+      const files = filesFromDataTransfer(event.clipboardData)
+      if (!files.length) return
+      event.preventDefault()
+      importFiles(files)
+    }
+    let dragDepth = 0
+    // A file dropped anywhere must never replace the app with the file itself.
+    const onPictureDragEnter = (event) => {
+      if (!dataTransferHasFiles(event.dataTransfer)) return
+      event.preventDefault()
+      dragDepth += 1
+      pictureDropActive.value = canImportPicture()
+    }
+    // The Boards panel takes board files dropped on it (and stops the drop there).
+    const overBoardLibrary = (event) => Boolean(event.target?.closest?.('#library-sidebar-panel'))
+    const onPictureDragOver = (event) => {
+      if (!dataTransferHasFiles(event.dataTransfer)) return
+      event.preventDefault()
+      if (overBoardLibrary(event)) {
+        pictureDropActive.value = false
+        return
+      }
+      const allowed = canImportPicture()
+      pictureDropActive.value = allowed
+      if (event.dataTransfer) event.dataTransfer.dropEffect = allowed ? 'copy' : 'none'
+    }
+    const onPictureDragLeave = (event) => {
+      if (!dataTransferHasFiles(event.dataTransfer)) return
+      dragDepth = Math.max(0, dragDepth - 1)
+      if (!dragDepth) pictureDropActive.value = false
+    }
+    const onPictureDrop = (event) => {
+      if (!dataTransferHasFiles(event.dataTransfer)) return
+      event.preventDefault()
+      dragDepth = 0
+      pictureDropActive.value = false
+      if (overBoardLibrary(event)) return
+      if (canImportPicture()) importFiles(filesFromDataTransfer(event.dataTransfer))
+    }
+    onMounted(() => {
+      window.addEventListener('paste', onPicturePaste)
+      window.addEventListener('dragenter', onPictureDragEnter)
+      window.addEventListener('dragover', onPictureDragOver)
+      window.addEventListener('dragleave', onPictureDragLeave)
+      window.addEventListener('drop', onPictureDrop)
+    })
+    onUnmounted(() => {
+      window.removeEventListener('paste', onPicturePaste)
+      window.removeEventListener('dragenter', onPictureDragEnter)
+      window.removeEventListener('dragover', onPictureDragOver)
+      window.removeEventListener('dragleave', onPictureDragLeave)
+      window.removeEventListener('drop', onPictureDrop)
+      cancelPdfPicker()
+    })
+
     const onRequestFormula = (position) => {
       formulaPosition.value = position
       editingLatex.value = ''
@@ -970,6 +1061,7 @@ export default {
     }
 
     return {
+      pictureInputRef, pictureDropActive, pictureBusy, pdfPicker, openPicturePicker, onPicturePicked, insertPdfPage, cancelPdfPicker,
       liveState, liveAvailable, liveActive, startLive, stopLive, notifyLiveDocumentChanged, onActiveBoardChangedLive, setLiveAllowDrawing, sendLiveLaserPoint,
       texifyReview, texifySettings, texifyCorrections,
       onRecheckTexifyDevice: () => texifyService?.recheckDevice(),
@@ -1186,6 +1278,52 @@ body {
 
 @media (max-width: 1100px) {
   .copyright { display: none; }
+}
+
+/* Hidden file input behind the toolbar's Picture button. */
+.picture-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.picture-busy {
+  position: absolute;
+  z-index: 1200;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: var(--surface-secondary);
+  color: var(--text-primary);
+  box-shadow: var(--panel-shadow);
+  font-size: 14px;
+}
+
+.picture-drop-zone {
+  position: fixed;
+  inset: 12px;
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 3px dashed #4a90e2;
+  border-radius: 16px;
+  background: rgba(74, 144, 226, 0.12);
+  pointer-events: none;
+}
+
+.picture-drop-zone span {
+  padding: 12px 18px;
+  border-radius: 8px;
+  background: var(--surface-secondary);
+  color: var(--text-primary);
+  box-shadow: var(--panel-shadow);
+  font-size: 16px;
 }
 
 .stamp-error {

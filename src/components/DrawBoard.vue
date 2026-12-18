@@ -89,6 +89,8 @@ import {
   ACTION_DUPLICATE,
   ACTION_EDIT,
   ACTION_GROUP,
+  ACTION_IMAGE_LOCK,
+  ACTION_IMAGE_UNLOCK,
   ACTION_UNGROUP,
   panelSize,
   sceneBoxToViewport,
@@ -96,6 +98,8 @@ import {
   selectionPanelPosition,
 } from "../config/selectionActions";
 import SelectionActionsPanel from "./SelectionActionsPanel.vue";
+import { buildImageObject, setImageLocked } from "../images/BoardImage.js";
+import { fitImageScale } from "../images/imageSpec.js";
 import MatrixCellEditor from "../matrices/MatrixCellEditor.vue";
 import { MatrixEditingController, CLOSED_MATRIX_CELL_EDITOR } from "../matrices/MatrixEditingController.js";
 import {
@@ -817,6 +821,10 @@ export default {
         this.editSelection();
         return;
       }
+      if (actionId === ACTION_IMAGE_LOCK || actionId === ACTION_IMAGE_UNLOCK) {
+        this.setSelectedImageLocked(actionId === ACTION_IMAGE_LOCK);
+        return;
+      }
       this._matrixEditing.onAction(actionId);
     },
     _focusBoard() {
@@ -830,7 +838,9 @@ export default {
       // toRaw: shapes assigned through data() may be Vue proxies; Fabric's
       // ActiveSelection layout uses === on group membership and mis-transforms
       // proxied objects (visible jump on Cmd/Ctrl+A).
-      const objects = this.canvas.getObjects().map((object) => toRaw(object));
+      // Locked pictures stay out of Select all, like out of a selection box.
+      const objects = this.canvas.getObjects().map((object) => toRaw(object))
+        .filter((object) => !(this._boardObjectPolicy.isImage(object) && object.mathboardLocked));
       if (!objects.length) return false;
 
       this.canvas.discardActiveObject();
@@ -842,6 +852,72 @@ export default {
       this.canvas.requestRenderAll();
       this.refreshSelectionPanel();
       return true;
+    },
+    /**
+     * Lock or unlock the selected picture. One Undo step; the picture stays
+     * selected so the panel shows the opposite action straight away.
+     */
+    setSelectedImageLocked(locked) {
+      const active = this.canvas?.getActiveObject();
+      if (!this._boardImageCanChangeLock(active, locked)) return false;
+      const before = { mathboardLocked: Boolean(active.mathboardLocked) };
+      setImageLocked(active, locked);
+      const after = { mathboardLocked: Boolean(locked) };
+      let committed = false;
+      try {
+        committed = this._boardHistory.record({ type: 'modify', entries: [{ object: active, before, after }] }) === true;
+      } catch (error) {
+        console.error('Picture lock could not be recorded.', error);
+      }
+      if (!committed) setImageLocked(active, before.mathboardLocked);
+      this.canvas.requestRenderAll();
+      this.refreshSelectionPanel();
+      return committed;
+    },
+    _boardImageCanChangeLock(object, locked) {
+      return Boolean(object && this._boardLifecycle.isReady()
+        && this._boardObjectPolicy.isImage(object)
+        && Boolean(object.mathboardLocked) !== Boolean(locked));
+    },
+    /**
+     * Put a prepared picture ({ src, width, height } in pixels) on the board,
+     * centred in view at a readable size and selected. One Undo step.
+     * @returns {Promise<{ ok: true, object: object } | { ok: false, message: string }>}
+     */
+    async insertImage(picture) {
+      if (!this.canvas || !this._boardLifecycle.isReady()) {
+        return { ok: false, message: "Board is not ready." };
+      }
+      const canvas = this.canvas;
+      const lease = this._boardLifecycle.capture();
+      let object;
+      try {
+        object = await buildImageObject({ type: 'image', src: picture.src, width: picture.width, height: picture.height });
+      } catch (error) {
+        console.error("insertImage failed", error);
+        return { ok: false, message: "This picture could not be shown on the board." };
+      }
+      if (this.canvas !== canvas || !this._boardLifecycle.assertCurrent(lease)) {
+        return { ok: false, message: "Board is not ready." };
+      }
+      const zoom = canvas.getZoom() || 1;
+      const scale = fitImageScale(picture, {
+        viewWidth: canvas.getWidth() / zoom,
+        viewHeight: canvas.getHeight() / zoom,
+      });
+      const center = this._viewportCenterScenePoint();
+      object.set({ scaleX: scale, scaleY: scale, left: center.x, top: center.y, originX: 'center', originY: 'center' });
+      applySelectionObjectChrome(object, selectionObjectChromeForBoard(this.boardTheme));
+      object.selectable = this.selectedTool === 'select' || this.selectedTool === 'pan';
+      object.setCoords();
+      canvas.add(object);
+      if (!this._recordAdd(object)) return { ok: false, message: "The picture could not be added." };
+      if (object.selectable) canvas.setActiveObject(object);
+      this._presentAfterUiCommit(() => {
+        canvas.requestRenderAll();
+        this.refreshSelectionPanel();
+      });
+      return { ok: true, object };
     },
     async duplicateSelection() {
       const changed = await this._selectionMutations.duplicate();
@@ -1704,6 +1780,13 @@ export default {
           this.requestPlotEdit(target);
         } else if (this._boardObjectPolicy.isMatrix(target)) {
           this._matrixEditing.onDoubleClick(target, opt);
+        } else if (this._boardObjectPolicy.isImage(target) && target.mathboardLocked
+          && this.selectedTool === 'select') {
+          // A locked picture ignores clicks and selection boxes; double-click
+          // selects it on purpose so the panel can offer Unlock.
+          this.canvas.setActiveObject(target);
+          this.canvas.requestRenderAll();
+          this.refreshSelectionPanel();
         } else if (target && this._boardObjectPolicy.isFormula(target)) {
           // Edit formula
           this.$emit('edit-formula', { 
