@@ -24,7 +24,7 @@ const LOCAL_ACTIONS = Object.freeze({
   'boards.list': 'library_list', 'boards.listArchived': 'library_list',
   'boards.create': 'library_create', 'boards.open': 'library_open',
   'boards.rename': 'library_rename', 'boards.archive': 'library_archive',
-  'boards.unarchive': 'library_unarchive', 'boards.delete': 'library_delete',
+  'boards.unarchive': 'library_unarchive',
 })
 
 export function analyticsPrivacyBlocked(navigator = globalThis.navigator, window = globalThis.window) {

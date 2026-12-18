@@ -25,7 +25,7 @@ import { acceptsSchema } from './helpers/check-discovery-schema.js'
 import { validateCreateSpec, validateObjectPatch } from '../src/board/objects/validateCreateSpec.js'
 import { normalizeCreateOrigins } from '../src/board/objects/normalizeCreateOrigins.js'
 
-const methods = ['observe', 'create', 'createMany', 'update', 'delete', 'deleteMany', 'clear', 'group', 'measure', 'layout', 'screenshot', 'boards.list', 'boards.create', 'boards.open', 'boards.rename', 'boards.listArchived', 'boards.archive', 'boards.unarchive', 'boards.delete']
+const methods = ['observe', 'create', 'createMany', 'update', 'delete', 'deleteMany', 'clear', 'group', 'measure', 'layout', 'screenshot', 'boards.list', 'boards.create', 'boards.open', 'boards.rename', 'boards.listArchived', 'boards.archive', 'boards.unarchive']
 
 test('discovery is detached, deterministic and exposes only executable baseline methods', () => {
   const help = getLocalAgentHelp()
@@ -303,12 +303,12 @@ test('C14 rejects unsupported command fields before any board mutation', () => {
     create: () => calls.push('create'),
     clear: () => calls.push('clear'),
   }
-  const workspace = { delete: () => calls.push('boards.delete') }
+  const workspace = { archive: () => calls.push('boards.archive') }
   const cases = [
     { method: 'create', params: { spec: { type: 'text', text: 'Hello' }, dryRun: true } },
     { method: 'clear', params: { bogus: 1 } },
     { method: 'create', params: { spec: { type: 'text', text: 'Hello' }, options: { select: false, bogus: true } } },
-    { method: 'boards.delete', params: { boardId: 'mb_example', confirm: true, dryRun: true } },
+    { method: 'boards.archive', params: { boardId: 'mb_example', dryRun: true } },
   ]
   for (const command of cases) {
     assert.throws(() => executeLocalAgentCommand(controller, command, null, workspace),
