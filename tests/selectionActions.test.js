@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   ACTION_DELETE,
+  ACTION_SAVE_STAMP,
   ACTION_DUPLICATE,
   ACTION_EDIT,
   ACTION_GROUP,
@@ -32,7 +33,7 @@ test('selection meta is empty without an object', () => {
 test('formula is the only single selection that offers Edit', () => {
   const formula = objectOf('image', { formulaType: 'katex-formula', latex: 'x^2' })
   assert.equal(selectionKind(formula), 'formula')
-  assert.deepEqual(selectionMeta(formula).actions, [ACTION_EDIT, ACTION_DUPLICATE, ACTION_DELETE])
+  assert.deepEqual(selectionMeta(formula).actions, [ACTION_EDIT, ACTION_DUPLICATE, ACTION_SAVE_STAMP, ACTION_DELETE])
 
   const tagged = objectOf('image', { objectKind: 'formula', latex: 'x' })
   assert.equal(selectionKind(tagged), 'formula')
@@ -48,6 +49,7 @@ test('formula is the only single selection that offers Edit', () => {
   assert.deepEqual(selectionMeta(formulaLikeGroup).actions, [
     ACTION_EDIT,
     ACTION_DUPLICATE,
+    ACTION_SAVE_STAMP,
     ACTION_DELETE,
   ])
 
@@ -62,7 +64,7 @@ test('text, path, and shape do not get a type-specific Edit action', () => {
   assert.equal(selectionKind(objectOf('Rect')), 'shape')
   assert.equal(selectionKind(objectOf('Line')), 'shape')
   for (const kind of ['text', 'path', 'shape']) {
-    assert.deepEqual(selectionActions(kind), [ACTION_DUPLICATE, ACTION_DELETE])
+    assert.deepEqual(selectionActions(kind), [ACTION_DUPLICATE, ACTION_SAVE_STAMP, ACTION_DELETE])
   }
 })
 
@@ -78,14 +80,14 @@ test('multi-selection offers Group with duplicate and delete', () => {
   const meta = selectionMeta(multi)
   assert.equal(meta.selectionType, 'activeSelection')
   assert.equal(meta.selectionCount, 2)
-  assert.deepEqual(meta.actions, [ACTION_GROUP, ACTION_DUPLICATE, ACTION_DELETE])
+  assert.deepEqual(meta.actions, [ACTION_GROUP, ACTION_DUPLICATE, ACTION_SAVE_STAMP, ACTION_DELETE])
   assert.deepEqual(selectionMeta({ ...multi, getObjects: () => [] }), { ...EMPTY_SELECTION, actions: [] })
 })
 
 test('permanent group offers Ungroup', () => {
   const group = objectOf('Group')
   assert.equal(selectionKind(group), 'group')
-  assert.deepEqual(selectionActions('group'), [ACTION_UNGROUP, ACTION_DUPLICATE, ACTION_DELETE])
+  assert.deepEqual(selectionActions('group'), [ACTION_UNGROUP, ACTION_DUPLICATE, ACTION_SAVE_STAMP, ACTION_DELETE])
 })
 
 test('panel height follows the action count', () => {
@@ -147,4 +149,14 @@ test('panel prefers the right, sits above the top edge, and clamps to the viewpo
   assert.ok(huge.y >= 8)
   assert.ok(huge.x + panel.width <= viewport.width - 8)
   assert.ok(huge.y + panel.height <= viewport.height - 8)
+})
+
+test('every selection that can become a stamp offers Save as stamp, pictures do not', () => {
+  for (const kind of ['formula', 'plot', 'matrix', 'text', 'path', 'shape', 'group', 'activeSelection']) {
+    const actions = selectionActions(kind)
+    assert.ok(actions.includes(ACTION_SAVE_STAMP), kind)
+    assert.equal(actions.at(-1), ACTION_DELETE)
+  }
+  assert.ok(!selectionActions('image').includes(ACTION_SAVE_STAMP))
+  assert.ok(!selectionActions('unknown').includes(ACTION_SAVE_STAMP))
 })

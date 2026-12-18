@@ -60,6 +60,7 @@ import { faBorderAll } from '@fortawesome/free-solid-svg-icons'
 import { faArrowsToDot } from '@fortawesome/free-solid-svg-icons'
 import { faCircleNotch } from '@fortawesome/free-solid-svg-icons'
 import { faWandMagicSparkles, faWandMagic } from '@fortawesome/free-solid-svg-icons'
+import { faStamp, faGear, faBookmark } from '@fortawesome/free-solid-svg-icons'
 import { faHandPaper } from '@fortawesome/free-regular-svg-icons'
 import { faSquare } from '@fortawesome/free-regular-svg-icons'
 import { faCircle } from '@fortawesome/free-regular-svg-icons'
@@ -104,6 +105,9 @@ library.add(faBorderAll)
 library.add(faArrowsToDot)
 library.add(faCircleNotch)
 library.add(faWandMagicSparkles)
+library.add(faStamp)
+library.add(faGear)
+library.add(faBookmark)
 library.add(faGithub)
 
 /**
