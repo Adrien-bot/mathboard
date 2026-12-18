@@ -25,6 +25,10 @@ const VIEW_INTERVAL_MS = 200
 const COMPACT_AFTER_PATCHES = 50
 const COMPACT_IDLE_MS = 60 * 1000
 const MAX_PATCH_FRAME_BYTES = 256 * 1024
+// Laser pointer points are batched so students see the trail with little delay
+// without one relay message per pointer event.
+const LASER_FLUSH_MS = 50
+const MAX_LASER_POINTS_PER_FRAME = 200
 
 /**
  * Session phases. Every change goes through _go(), which refuses transitions
@@ -105,6 +109,8 @@ export class LiveTutorSession {
     this.lastView = null
     this.lastViewAt = 0
     this.changeDebounceMs = CHANGE_DEBOUNCE_MS
+    this.laserSeq = 0
+    this.laserPoints = []
   }
 
   /** True when no connection should be (re)opened: before start, after stop, end, replace or detach. */
@@ -425,12 +431,43 @@ export class LiveTutorSession {
       .catch(() => {})
   }
 
+  /**
+   * One laser pointer point in scene coordinates. Points are relayed to
+   * students but never stored: they are not part of the board document.
+   */
+  laserPoint({ x, y, start = false }) {
+    if (!this._open() || !Number.isFinite(x) || !Number.isFinite(y)) return
+    if (this.laserPoints.length >= MAX_LASER_POINTS_PER_FRAME) this._flushLaser()
+    this.laserPoints.push({ x, y, start: Boolean(start), t: this.now() })
+    if (!this.timers.laser) this._schedule('laser', LASER_FLUSH_MS, () => this._flushLaser())
+  }
+
+  _flushLaser() {
+    this._clear('laser')
+    const points = this.laserPoints
+    this.laserPoints = []
+    if (!points.length || !this._open()) return
+    const sentAt = this.now()
+    const round = value => Math.round(value * 10) / 10
+    // p: x, y, age in ms at send time (flat). s: indexes of points that start a stroke.
+    const payload = { p: [], s: [] }
+    points.forEach((point, index) => {
+      payload.p.push(round(point.x), round(point.y), Math.max(0, sentAt - point.t))
+      if (point.start) payload.s.push(index)
+    })
+    this.laserSeq += 1
+    void encryptLiveFrame(payload, this.session.key, { type: LIVE_FRAME_TYPES.LASER, seq: this.laserSeq })
+      .then(frame => { if (this._open()) this.ws.send(frame) })
+      .catch(() => {})
+  }
+
   _end(error) {
     this._go(S.ENDED, { viewers: 0, error })
   }
 
   _disconnect(reason) {
     Object.keys(this.timers).forEach(name => this._clear(name))
+    this.laserPoints = []
     const ws = this.ws
     this.ws = null
     try { ws?.close(1000, reason) } catch { /* already closed */ }

@@ -108,6 +108,11 @@ test('relay stores the encrypted snapshot, forwards patches and views, and count
   tutor.ws.send(view)
   assert.equal((await decryptLiveFrame(await viewer.nextBinary(), key)).value.width, 800)
 
+  // Laser pointer frames are relayed to viewers but never stored for late joiners.
+  const laser = await encryptLiveFrame({ p: [1, 2, 0], s: [0] }, key, { type: LIVE_FRAME_TYPES.LASER, seq: 1 })
+  tutor.ws.send(laser)
+  assert.deepEqual((await decryptLiveFrame(await viewer.nextBinary(), key)).value, { p: [1, 2, 0], s: [0] })
+
   // A late joiner receives pending patches and the latest view right after hello.
   const late = openSocket(`/api/live/${room.id}/ws`)
   assert.equal((await late.nextJson('hello')).snapshotSeq, 1)

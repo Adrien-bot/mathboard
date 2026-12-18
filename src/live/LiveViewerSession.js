@@ -15,12 +15,31 @@ const PING_INTERVAL_MS = 30 * 1000
  * A gap in the patch sequence or a newer snapshot triggers a resync.
  * Handlers run one at a time, in order.
  */
+const MAX_LASER_POINTS = 500
+
+/**
+ * Validates a laser frame from the tutor: { p: [x, y, ageMs, ...], s: [start indexes] }.
+ * Returns [{ x, y, age, start }] and drops anything malformed.
+ */
+export function parseLaserPayload(value) {
+  if (!value || !Array.isArray(value.p) || value.p.length % 3 !== 0) return []
+  const starts = new Set(Array.isArray(value.s) ? value.s.filter(Number.isInteger) : [])
+  const points = []
+  for (let i = 0; i < value.p.length && points.length < MAX_LASER_POINTS; i += 3) {
+    const [x, y, age] = value.p.slice(i, i + 3)
+    if (![x, y, age].every(Number.isFinite)) return []
+    points.push({ x, y, age: Math.max(0, age), start: starts.has(i / 3) })
+  }
+  return points
+}
+
 export class LiveViewerSession {
   constructor({
     link,
     onReset,
     onPatch,
     onView = () => {},
+    onLaser = () => {},
     onStatus = () => {},
     origin = globalThis.location?.origin,
     fetchImpl = (...args) => globalThis.fetch(...args),
@@ -28,7 +47,7 @@ export class LiveViewerSession {
     setTimer = (fn, ms) => setTimeout(fn, ms),
     clearTimer = id => clearTimeout(id),
   }) {
-    Object.assign(this, { link, onReset, onPatch, onView, onStatus, origin, fetchImpl, WebSocketImpl, setTimer, clearTimer })
+    Object.assign(this, { link, onReset, onPatch, onView, onLaser, onStatus, origin, fetchImpl, WebSocketImpl, setTimer, clearTimer })
     this.applied = null
     this.syncing = false
     this.buffer = []
@@ -125,6 +144,10 @@ export class LiveViewerSession {
       void this._applyView(frame, header.seq)
       return
     }
+    if (header.type === LIVE_FRAME_TYPES.LASER) {
+      void this._applyLaser(frame)
+      return
+    }
     if (header.type !== LIVE_FRAME_TYPES.PATCH) return
     if (this.syncing) {
       this.buffer.push({ seq: header.seq, frame })
@@ -148,6 +171,18 @@ export class LiveViewerSession {
     } catch {
       // Ignore views that cannot be decrypted.
     }
+  }
+
+  /** Laser pointer points from the tutor: shown, never stored. */
+  async _applyLaser(frame) {
+    let value
+    try {
+      ({ value } = await decryptLiveFrame(frame, this.link.key))
+    } catch {
+      return
+    }
+    const points = parseLaserPayload(value)
+    if (points.length) this.onLaser(points)
   }
 
   async _applyPatchFrame(seq, frame) {

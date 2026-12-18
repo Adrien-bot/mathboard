@@ -77,6 +77,7 @@ export function useLiveSession({ drawBoardRef, desktopRuntime }) {
 
   const notifyLiveDocumentChanged = () => session?.documentChanged()
   const setLiveAllowDrawing = allowed => session?.setAllowDrawing(allowed)
+  const sendLiveLaserPoint = point => session?.laserPoint(point)
 
   const onPageHide = () => session?.detach()
   // Restored from the back/forward cache: the page never reloaded, so reconnect here.
@@ -98,5 +99,5 @@ export function useLiveSession({ drawBoardRef, desktopRuntime }) {
     detach()
   })
 
-  return { liveState, liveAvailable, startLive, stopLive, resumeLive, notifyLiveDocumentChanged, setLiveAllowDrawing }
+  return { liveState, liveAvailable, startLive, stopLive, resumeLive, notifyLiveDocumentChanged, setLiveAllowDrawing, sendLiveLaserPoint }
 }

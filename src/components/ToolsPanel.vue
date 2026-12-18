@@ -44,18 +44,63 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <font-awesome-icon :icon="['far', 'hand-paper']" />
         <span class="tool-shortcut-hint" aria-hidden="true">{{ getToolShortcutHint('pan') }}</span>
       </button>
-      <button
-        type="button"
-        class="tool-button tool-button--shortcut"
-        :class="{ selected: selected === 'pencil' }"
-        :aria-pressed="selected === 'pencil'"
-        aria-label="Pen"
-        title="Pen (P)"
-        @click="select('pencil')"
+      <!-- Pen and its laser mode (Shift+P) share one rail button. -->
+      <div
+        class="tool-menu"
+        @mouseenter="showPenSubmenu = true"
+        @mouseleave="showPenSubmenu = false"
+        @focusout="onPenFocusOut"
       >
-        <font-awesome-icon :icon="['fas', 'pencil-alt']" />
-        <span class="tool-shortcut-hint" aria-hidden="true">{{ getToolShortcutHint('pencil') }}</span>
-      </button>
+        <button
+          type="button"
+          class="tool-button tool-button--shortcut"
+          :class="{ selected: isPenFamily }"
+          :aria-pressed="isPenFamily"
+          aria-label="Pen"
+          aria-controls="pen-options"
+          :aria-expanded="showPenSubmenu && isPenFamily"
+          :title="selected === 'laser' ? 'Laser pointer (Shift+P)' : 'Pen (P)'"
+          @click="openPenMenu"
+        >
+          <svg v-if="selected === 'laser'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2" fill="currentColor" /><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1" /></svg>
+          <font-awesome-icon v-else :icon="['fas', 'pencil-alt']" />
+          <span class="tool-shortcut-hint" aria-hidden="true">{{ getToolShortcutHint('pencil') }}</span>
+        </button>
+
+        <transition name="fade">
+          <div
+            v-if="showPenSubmenu && isPenFamily"
+            id="pen-options"
+            class="shapes-submenu pen-submenu"
+            role="group"
+            aria-label="Pen options"
+            @click.stop
+          >
+            <button
+              type="button"
+              class="submenu-button"
+              :class="{ 'selected-shape': selected === 'pencil' }"
+              :aria-pressed="selected === 'pencil'"
+              aria-label="Pen mode"
+              title="Pen (P)"
+              @click="select('pencil')"
+            >
+              <font-awesome-icon :icon="['fas', 'pencil-alt']" />
+            </button>
+            <button
+              type="button"
+              class="submenu-button laser-option"
+              :class="{ 'selected-shape': selected === 'laser' }"
+              :aria-pressed="selected === 'laser'"
+              aria-label="Laser pointer"
+              title="Laser pointer (Shift+P): fades after 5 s, not saved"
+              @click="select('laser')"
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2" fill="#ff2a2a" stroke="none" /><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1" /></svg>
+            </button>
+          </div>
+        </transition>
+      </div>
       <button
         type="button"
         class="tool-button tool-button--shortcut"
@@ -327,6 +372,7 @@ export default {
     return {
       selected: "select",
       showShapesSubmenu: false,
+      showPenSubmenu: false,
       showKitsSubmenu: false,
       showColorPopover: false,
       colorPresets: COLOR_PRESETS,
@@ -363,6 +409,9 @@ export default {
     this.layoutObserver?.disconnect();
   },
   computed: {
+    isPenFamily() {
+      return this.selected === 'pencil' || this.selected === 'laser';
+    },
     isLightDisplayColor() {
       return this.selectedColor === null && this.mainInkIsLight;
     },
@@ -395,6 +444,7 @@ export default {
       if (mode !== 'single') rail.classList.add(mode);
       if (mode === 'tools-compact') {
         this.showShapesSubmenu = false;
+        this.showPenSubmenu = false;
         this.showKitsSubmenu = false;
         this.showColorPopover = false;
       }
@@ -409,6 +459,16 @@ export default {
     openShapesMenu() {
       this.select('shapes');
       this.showShapesSubmenu = true;
+    },
+    /** The rail button keeps the current mode (pen or laser); the submenu switches. */
+    openPenMenu() {
+      this.select(this.isPenFamily ? this.selected : 'pencil');
+      this.showPenSubmenu = true;
+    },
+    onPenFocusOut(event) {
+      if (!event.currentTarget.contains(event.relatedTarget)) {
+        this.showPenSubmenu = false;
+      }
     },
     openStampsMenu() {
       this.showKitsSubmenu = true;
@@ -614,6 +674,14 @@ export default {
   width: 36px;
   height: 32px;
   padding: 6px;
+}
+
+/* The pen sits in the rail's left column in the two-column layout: open its
+   menu flush against the button and above the neighbouring tool, so moving
+   the pointer onto it never crosses another button. */
+.shapes-submenu.pen-submenu {
+  z-index: 5;
+  margin-left: 2px;
 }
 
 .submenu-button.selected-shape {

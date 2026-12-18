@@ -12,11 +12,13 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 export const LIVE_ID_PATTERN = /^[A-Za-z0-9_-]{22}$/
 export const LIVE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/
 export const LIVE_FRAME_HEADER_BYTES = 5
-export const LIVE_FRAME_TYPES = Object.freeze({ PATCH: 1, VIEW: 2, SNAPSHOT: 3, STROKE: 4 })
+export const LIVE_FRAME_TYPES = Object.freeze({ PATCH: 1, VIEW: 2, SNAPSHOT: 3, STROKE: 4, LASER: 5 })
 export const LIVE_MAX_FRAME_BYTES = 1024 * 1024
 export const LIVE_MAX_SNAPSHOT_BYTES = 3 * 1024 * 1024
 export const LIVE_MAX_PENDING_PATCHES = 400
 export const LIVE_MAX_VIEW_BYTES = 1024
+// Laser pointer frames: relayed to viewers as they come, never stored.
+export const LIVE_MAX_LASER_BYTES = 16 * 1024
 export const LIVE_MAX_VIEWERS = 60
 // Student pen strokes: only while the tutor allows drawing, size- and rate-limited per student.
 export const LIVE_MAX_STROKE_BYTES = 64 * 1024
@@ -245,6 +247,10 @@ export class LiveRoom {
       // Kept on the socket, not in storage: views change often and need no durability.
       ws.serializeAttachment({ ...attachment, view: toBase64url(bytes) })
       this._broadcastViewers(bytes)
+      return
+    }
+    if (header.type === LIVE_FRAME_TYPES.LASER) {
+      if (bytes.byteLength <= LIVE_MAX_LASER_BYTES) this._broadcastViewers(bytes)
       return
     }
     if (header.type !== LIVE_FRAME_TYPES.PATCH) {

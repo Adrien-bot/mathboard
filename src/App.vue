@@ -92,6 +92,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @persistence-status="onPersistenceStatus"
         @active-board-changed="onActiveBoardChangedLive"
         @document-changed="notifyLiveDocumentChanged"
+        @laser-point="sendLiveLaserPoint"
       />
       <ToolsPanel
         :selectedTool="selectedTool"
@@ -219,6 +220,7 @@ import {
   isPlainColorDigit,
   isPlainShapeKey,
   isPlainToolKey,
+  isLaserShortcut,
   isSpacePanKey,
   isRedoShortcut,
   isShareStampLinkShortcut,
@@ -340,7 +342,7 @@ export default {
       openBoardSharePanel, closeBoardSharePanel, requestBoardShareLink,
       onBoardShareCopied, onBoardShareCopyFailed,
     } = useBoardSharePanel({ boardSessionReady, drawBoardRef, desktopRuntime, trackEvent })
-    const { liveState, liveAvailable, startLive, stopLive, resumeLive, notifyLiveDocumentChanged, setLiveAllowDrawing } =
+    const { liveState, liveAvailable, startLive, stopLive, resumeLive, notifyLiveDocumentChanged, setLiveAllowDrawing, sendLiveLaserPoint } =
       useLiveSession({ drawBoardRef, desktopRuntime })
     const liveActive = computed(() => isLiveActive(liveState.value.status))
     const showShareStampModal = ref(false)
@@ -707,6 +709,11 @@ export default {
         return
       }
 
+      if (isLaserShortcut(event)) {
+        event.preventDefault()
+        onToolSelected('laser')
+        return
+      }
       const toolId = isPlainToolKey(event)
       if (toolId) {
         event.preventDefault()
@@ -963,7 +970,7 @@ export default {
     }
 
     return {
-      liveState, liveAvailable, liveActive, startLive, stopLive, notifyLiveDocumentChanged, onActiveBoardChangedLive, setLiveAllowDrawing,
+      liveState, liveAvailable, liveActive, startLive, stopLive, notifyLiveDocumentChanged, onActiveBoardChangedLive, setLiveAllowDrawing, sendLiveLaserPoint,
       texifyReview, texifySettings, texifyCorrections,
       onRecheckTexifyDevice: () => texifyService?.recheckDevice(),
       onTexifyRegion, onTexifyEmpty, acceptTexify, retryTexify, cancelTexify, onEditTexify,
