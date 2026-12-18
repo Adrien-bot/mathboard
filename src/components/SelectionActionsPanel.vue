@@ -61,6 +61,11 @@ const MATRIX_BORDER_ICONS = {
 }
 
 const ACTION_CATALOG = {
+  'save-stamp': {
+    label: 'Save as stamp',
+    title: 'Save as a stamp for every board',
+    icon: ['fas', 'stamp'],
+  },
   edit: {
     label: 'Edit formula',
     title: 'Edit formula',

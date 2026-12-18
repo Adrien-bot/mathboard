@@ -39,6 +39,7 @@ export const ACTION_MATRIX_ADD_COLUMN = 'matrix-add-column'
 export const ACTION_MATRIX_REMOVE_COLUMN = 'matrix-remove-column'
 export const ACTION_IMAGE_LOCK = 'image-lock'
 export const ACTION_IMAGE_UNLOCK = 'image-unlock'
+export const ACTION_SAVE_STAMP = 'save-stamp'
 
 /** Panels with more actions than this use two columns. */
 export const PANEL_SINGLE_COLUMN_MAX = 5
@@ -67,7 +68,15 @@ export function selectionKind(object) {
   return boardObjectPolicy.kindOf(object)
 }
 
+/** Every selection that can become a stamp offers "Save as stamp" (pictures cannot). */
 export function selectionActions(kind) {
+  const actions = baseSelectionActions(kind)
+  if (!kind || kind === 'image' || kind === 'unknown') return actions
+  const deleteAt = actions.indexOf(ACTION_DELETE)
+  return [...actions.slice(0, deleteAt), ACTION_SAVE_STAMP, ...actions.slice(deleteAt)]
+}
+
+function baseSelectionActions(kind) {
   if (!kind) return []
   if (kind === 'formula' || kind === 'plot') return [ACTION_EDIT, ACTION_DUPLICATE, ACTION_DELETE]
   if (kind === 'matrix') {

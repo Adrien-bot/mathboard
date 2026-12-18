@@ -217,8 +217,8 @@ test('documents and stamps with a matrix use version 3', () => {
 
 test('selection panel offers matrix actions in two columns', () => {
   const actions = selectionActions('matrix')
-  assert.equal(actions.length, 8)
-  assert.deepEqual(panelSize(actions.length), { width: 4 * 2 + 44 * 2 + 4, height: 4 * 2 + 44 * 4 + 4 * 3 })
+  assert.equal(actions.length, 9)
+  assert.deepEqual(panelSize(actions.length), { width: 4 * 2 + 44 * 2 + 4, height: 4 * 2 + 44 * 5 + 4 * 4 })
   assert.deepEqual(panelSize(3), { width: 52, height: 4 * 2 + 44 * 3 + 4 * 2 })
   const meta = selectionMeta(buildMatrixObject(spec({ border: 'grid' })))
   assert.deepEqual(meta.matrix, { border: 'grid', rows: 2, cols: 2 })

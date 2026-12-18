@@ -92,6 +92,7 @@ import {
   ACTION_IMAGE_LOCK,
   ACTION_IMAGE_UNLOCK,
   ACTION_UNGROUP,
+  ACTION_SAVE_STAMP,
   panelSize,
   sceneBoxToViewport,
   selectionMeta,
@@ -102,6 +103,8 @@ import { buildImageObject, setImageLocked } from "../images/BoardImage.js";
 import { fitImageScale } from "../images/imageSpec.js";
 import MatrixCellEditor from "../matrices/MatrixCellEditor.vue";
 import { creationInkProps } from "../board/objects/creationInk.js";
+import { isCustomStampId } from "../stamps/customStamps.js";
+import { customStampLibrary } from "../stamps/customStampStore.js";
 import { MatrixEditingController, CLOSED_MATRIX_CELL_EDITOR } from "../matrices/MatrixEditingController.js";
 import {
   snapshotObject,
@@ -825,6 +828,10 @@ export default {
         this.editSelection();
         return;
       }
+      if (actionId === ACTION_SAVE_STAMP) {
+        this.$emit('save-stamp');
+        return;
+      }
       if (actionId === ACTION_IMAGE_LOCK || actionId === ACTION_IMAGE_UNLOCK) {
         this.setSelectedImageLocked(actionId === ACTION_IMAGE_LOCK);
         return;
@@ -1290,13 +1297,32 @@ export default {
     disableStampPlacement() {
       this.canvas?.off('mouse:down', this.onStampToolPointerDown);
     },
+    /** Portable stamp string for a built-in kit or a custom stamp id. */
+    stampEncoding(id) {
+      if (isCustomStampId(id)) {
+        const entry = customStampLibrary.get(id);
+        if (!entry) throw new Error("This stamp was deleted.");
+        return entry.encoded;
+      }
+      return getKitById(id);
+    },
+    /** Shortcut insertion: under the pointer when it is on the board, else at the view centre. */
+    async insertCustomStamp(id) {
+      let encoded;
+      try {
+        encoded = this.stampEncoding(id);
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+      return this.insertStamp(encoded, { at: this._lastPointerScene || null });
+    },
     async onStampToolPointerDown(opt) {
       if (this.selectedTool !== 'stamps' || (opt.e?.button !== undefined && opt.e.button !== 0)) return;
       if (!this.selectedKit || this._stampPlacing) return;
       const point = opt.scenePoint || this.canvas.getScenePoint(opt.e);
       this._stampPlacing = true;
       try {
-        this.$emit('stamp-placed', await this.insertStamp(getKitById(this.selectedKit), { at: point }));
+        this.$emit('stamp-placed', await this.insertStamp(this.stampEncoding(this.selectedKit), { at: point }));
       } catch (error) {
         this.$emit('stamp-placed', { ok: false, message: error?.message || 'Unknown kit.' });
       } finally {
@@ -1929,6 +1955,8 @@ export default {
       this.setBackgroundPattern();
       this.applySelectionChrome();
       this.createEvents();
+      this.canvas.on('mouse:move', (opt) => { if (opt.scenePoint) this._lastPointerScene = opt.scenePoint; });
+      this.canvas.upperCanvasEl?.addEventListener('pointerleave', () => { this._lastPointerScene = null; });
       this.setupEventListeners();
       this.canvas.forEachObject((target) => this.configureObjectHitTesting({ target }));
       this.applyToolCursor(this.selectedTool);

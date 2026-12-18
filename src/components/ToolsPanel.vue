@@ -293,6 +293,29 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :icon="kit.id === 'unitCircle' ? ['fas', 'circle-notch'] : ['fas', 'border-all']"
               />
             </button>
+            <button
+              v-for="stamp in customStamps"
+              :key="stamp.id"
+              type="button"
+              class="submenu-button custom-stamp-button"
+              :class="{ 'selected-shape': selectedKit === stamp.id }"
+              :aria-pressed="selectedKit === stamp.id"
+              :aria-label="stamp.label"
+              :title="`${stamp.label}${stamp.shortcut ? ` (${formatShortcut(stamp.shortcut)})` : ''}: click the board to place it`"
+              @click="chooseKit(stamp.id)"
+            >
+              <font-awesome-icon :icon="['fas', 'stamp']" />
+              <span class="custom-stamp-label">{{ stamp.label }}</span>
+            </button>
+            <button
+              type="button"
+              class="submenu-button"
+              aria-label="Stamp settings"
+              title="Stamp settings: rename, delete, keyboard shortcuts"
+              @click="openStampSettings"
+            >
+              <font-awesome-icon :icon="['fas', 'gear']" />
+            </button>
           </div>
         </transition>
       </div>
@@ -346,6 +369,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { getToolShortcutHint } from '../config/shortcuts.js'
 import { COLOR_PRESETS } from '../config/colors.js'
 import { listKits } from '../stamps/registry.js'
+import { customStampLibrary } from '../stamps/customStampStore.js'
+import { formatShortcut } from '../stamps/stampShortcuts.js'
 
 export default {
   name: "ToolsPanel",
@@ -384,6 +409,7 @@ export default {
     'shape-selected',
     'color-selected',
     'kit-selected',
+    'manage-stamps',
     'insert-picture',
   ],
   data() {
@@ -398,6 +424,7 @@ export default {
       showColorPopover: false,
       colorPresets: COLOR_PRESETS,
       stampKits: listKits(),
+      customStamps: customStampLibrary.items,
       pencil: {
         width: 10,
         color: "(187, 187, 187)",
@@ -560,6 +587,11 @@ export default {
       this.$emit('kit-selected', kitId);
       this.releaseMenu('kits');
     },
+    openStampSettings() {
+      this.closeMenus();
+      this.$emit('manage-stamps');
+    },
+    formatShortcut,
     swatchColor(preset) {
       return preset.value ?? this.mainColor;
     },
@@ -759,6 +791,19 @@ export default {
 .shapes-submenu.kits-submenu {
   z-index: 5;
   margin-left: 2px;
+}
+
+.custom-stamp-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 160px;
+}
+
+.custom-stamp-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13px;
 }
 
 .submenu-button.selected-shape {

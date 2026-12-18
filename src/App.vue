@@ -67,7 +67,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
 
     <!-- <img alt="Vue logo" src="./assets/logo.png"> -->
-    <div :inert="!boardSessionReady || showFormulaModal || showShareStampModal || showBoardSharePanel || showCloudPanel || librarySidebarMode === 'overlay' || showPlotModal">
+    <div :inert="!boardSessionReady || showFormulaModal || showShareStampModal || Boolean(stampModal) || showBoardSharePanel || showCloudPanel || librarySidebarMode === 'overlay' || showPlotModal">
       <DrawBoard
         :id="'board'"
         :selectedTool="selectedTool"
@@ -77,7 +77,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :sidebar-pinned="librarySidebarMode === 'pinned'"
         :board-theme="boardTheme"
         :selected-color="selectedColor"
-        :selection-panel-suspended="showPlotModal || showFormulaModal || showShareStampModal || showBoardSharePanel"
+        :selection-panel-suspended="showPlotModal || showFormulaModal || showShareStampModal || Boolean(stampModal) || showBoardSharePanel"
         ref="drawBoardRef"
         @request-formula="onRequestFormula"
         @edit-formula="onEditFormula"
@@ -89,6 +89,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @shape-drawing-completed="onShapeDrawingCompleted"
         @matrix-insert-completed="onMatrixInsertCompleted"
         @stamp-placed="onStampPlaced"
+        @save-stamp="openSaveStamp"
         @zoom-changed="updateZoomLevel"
         @selection-color="onSelectionColor"
         @persistence-status="onPersistenceStatus"
@@ -108,6 +109,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @shape-selected="onShapeSelected"
         @color-selected="onColorSelected"
         @kit-selected="onKitSelected"
+        @manage-stamps="openStampSettings"
         @insert-picture="openPicturePicker"
       />
       <input ref="pictureInputRef" class="picture-file-input" type="file" tabindex="-1" aria-hidden="true"
@@ -176,6 +178,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @copied="onStampShareCopied"
       @copy-failed="onStampShareCopyFailed"
     />
+    <StampLibraryModal
+      v-if="stampModal"
+      :mode="stampModal"
+      :save-error="stampSaveError"
+      @close="closeStampModal"
+      @save="saveCustomStamp"
+    />
     
     <ZoomPanel 
       :inert="librarySidebarMode === 'overlay' || showPlotModal"
@@ -208,6 +217,7 @@ import ToolsPanel from './components/ToolsPanel.vue'
 const FormulaModal = defineAsyncComponent(() => import('./components/FormulaModal.vue'))
 const PlotModal = defineAsyncComponent(() => import('./components/PlotModal.vue'))
 const ShareStampModal = defineAsyncComponent(() => import('./components/ShareStampModal.vue'))
+const StampLibraryModal = defineAsyncComponent(() => import('./components/StampLibraryModal.vue'))
 const PdfPagePicker = defineAsyncComponent(() => import('./components/PdfPagePicker.vue'))
 const ShareBoardPanel = defineAsyncComponent(() => import('./components/ShareBoardPanel.vue'))
 const CloudSyncPanel = defineAsyncComponent(() => import('./components/CloudSyncPanel.vue'))
@@ -273,6 +283,10 @@ import {
 } from './analytics/events.js'
 import { listKits } from './stamps/registry.js'
 import { buildStampShareUrl } from './stamps/url.js'
+import { stampErrorMessage } from './stamps/schema.js'
+import { customStampLibrary } from './stamps/customStampStore.js'
+import { isCustomStampId } from './stamps/customStamps.js'
+import { matchesShortcut } from './stamps/stampShortcuts.js'
 
 function detectFullscreenSupport() {
   return typeof document !== 'undefined'
@@ -291,6 +305,7 @@ export default {
     FormulaModal,
     PlotModal,
     ShareStampModal,
+    StampLibraryModal,
     PdfPagePicker,
     ShareBoardPanel,
     CloudSyncPanel,
@@ -683,6 +698,11 @@ export default {
           return
         }
         if (showBoardSharePanel.value) { closeBoardSharePanel(); return }
+        if (stampModal.value) {
+          closeStampModal()
+          event.preventDefault()
+          return
+        }
         if (showShareStampModal.value) {
           closeShareStampModal()
           event.preventDefault()
@@ -713,6 +733,7 @@ export default {
       if (
         showFormulaModal.value
         || showShareStampModal.value
+        || stampModal.value
         || showBoardSharePanel.value
         || librarySidebarMode.value === 'overlay'
         || (librarySidebarMode.value === 'pinned' && event.target?.closest?.('.library-sidebar-panel'))
@@ -727,6 +748,12 @@ export default {
         return
       }
 
+      const customStamp = customStampLibrary.items.find((entry) => matchesShortcut(event, entry.shortcut))
+      if (customStamp) {
+        event.preventDefault()
+        insertCustomStampByShortcut(customStamp)
+        return
+      }
       if (isLaserShortcut(event)) {
         event.preventDefault()
         onToolSelected('laser')
@@ -834,6 +861,56 @@ export default {
       drawBoardRef.value?.redo()
     }
 
+    // Custom stamps (issue #33): save a selection, manage the library, shortcuts.
+    const stampModal = ref(null) // null | 'save' | 'manage'
+    const stampSaveError = ref('')
+    let pendingStampEncoded = null
+    const closeStampModal = () => {
+      stampModal.value = null
+      stampSaveError.value = ''
+      pendingStampEncoded = null
+    }
+    const openSaveStamp = () => {
+      try {
+        pendingStampEncoded = drawBoardRef.value.exportSelectionToStamp()
+      } catch (error) {
+        boardError.value = error?.code ? stampErrorMessage(error.code) : (error?.message || 'Could not save this selection as a stamp.')
+        return
+      }
+      stampSaveError.value = ''
+      stampModal.value = 'save'
+    }
+    const openStampSettings = () => {
+      customStampLibrary.reload()
+      stampSaveError.value = ''
+      stampModal.value = 'manage'
+    }
+    const saveCustomStamp = (name) => {
+      if (!pendingStampEncoded) return
+      try {
+        customStampLibrary.add(name, pendingStampEncoded)
+      } catch (error) {
+        stampSaveError.value = error?.code ? stampErrorMessage(error.code) : (error?.message || 'Could not save the stamp.')
+        return
+      }
+      closeStampModal()
+    }
+    const insertCustomStampByShortcut = async (stamp) => {
+      const result = await drawBoardRef.value?.insertCustomStamp(stamp.id)
+      if (result && !result.ok) boardError.value = result.message || 'Could not insert stamp.'
+    }
+    // A deleted custom stamp cannot stay the Stamps tool's choice.
+    watch(() => customStampLibrary.items.map((entry) => entry.id), (ids) => {
+      if (isCustomStampId(selectedKit.value) && !ids.includes(selectedKit.value)) {
+        selectedKit.value = listKits()[0]?.id ?? null
+      }
+    })
+    const onStampStorage = (event) => {
+      if (event.key === null || event.key === 'mathboard.customStamps.v1') customStampLibrary.reload()
+    }
+    onMounted(() => window.addEventListener('storage', onStampStorage))
+    onUnmounted(() => window.removeEventListener('storage', onStampStorage))
+
     const onKitSelected = (kitId) => {
       selectedKit.value = kitId
       boardError.value = null
@@ -852,7 +929,7 @@ export default {
     // Pictures and PDF pages: paste (Ctrl/Cmd+V), drop, or the toolbar's file picker.
     const pictureInputRef = ref(null)
     const pictureDropActive = ref(false)
-    const canImportPicture = () => boardSessionReady.value && !showFormulaModal.value && !showShareStampModal.value
+    const canImportPicture = () => boardSessionReady.value && !showFormulaModal.value && !showShareStampModal.value && !stampModal.value
       && !showBoardSharePanel.value && !showCloudPanel.value && !showPlotModal.value
       && librarySidebarMode.value !== 'overlay'
     const { pictureBusy, pdfPicker, importFiles, insertPdfPage, cancelPdfPicker } = usePictureImport({
@@ -1074,6 +1151,12 @@ export default {
       selectedTool,
       selectedShape,
       selectedKit,
+      stampModal,
+      stampSaveError,
+      closeStampModal,
+      openSaveStamp,
+      openStampSettings,
+      saveCustomStamp,
       drawBoardRef,
       fullscreenRootRef,
       showPlotModal, editingPlotSpec, plotBusy, plotError, onOpenPlot, onEditPlot, onSubmitPlot, closePlotModal,
