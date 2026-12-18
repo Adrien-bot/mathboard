@@ -28,7 +28,7 @@ use http_body_util::{BodyExt, Full, combinators::BoxBody};
 use hyper::{
     Request, Response, StatusCode,
     body::Incoming,
-    header::{HOST, HeaderMap, ORIGIN},
+    header::{AUTHORIZATION, HOST, HeaderMap, ORIGIN},
     service::{Service, service_fn},
 };
 use hyper_util::{
@@ -42,9 +42,15 @@ use std::{
     convert::Infallible,
     io,
     net::TcpListener,
-    sync::{Arc, Mutex, mpsc},
+    pin::Pin,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
+    task::{Context, Poll},
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tauri::{Emitter, Manager};
 use tokio_util::sync::CancellationToken;
@@ -54,6 +60,44 @@ pub const PREFERRED_PORT: u16 = 43179;
 
 fn endpoint_for(port: u16) -> String {
     format!("http://{LOOPBACK_HOST}:{port}/mcp")
+}
+
+/// A fresh access token for one On period: 244 bits from the OS random source
+/// (two UUID v4 values), as 64 lowercase hex characters. Turning MCP Off drops
+/// it, so a token copied earlier stops working once MCP is turned On again.
+fn new_access_token() -> String {
+    format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    )
+}
+
+/// Compare without exiting at the first different byte.
+fn same_token(given: &[u8], expected: &[u8]) -> bool {
+    if given.len() != expected.len() {
+        return false;
+    }
+    given
+        .iter()
+        .zip(expected)
+        .fold(0u8, |diff, (a, b)| diff | (a ^ b))
+        == 0
+}
+
+/// Accept only `Authorization: Bearer <token>` with the token of this On period.
+fn bearer_matches(headers: &HeaderMap, token: &str) -> bool {
+    let mut values = headers.get_all(AUTHORIZATION).iter();
+    let (Some(value), None) = (values.next(), values.next()) else {
+        return false;
+    };
+    let Ok(value) = value.to_str() else {
+        return false;
+    };
+    let Some((scheme, given)) = value.split_once(' ') else {
+        return false;
+    };
+    scheme.eq_ignore_ascii_case("bearer") && same_token(given.trim().as_bytes(), token.as_bytes())
 }
 
 /// Keep the successful bound socket; checking and then rebinding would race.
@@ -73,6 +117,52 @@ fn bind_first_available(start_port: u16) -> io::Result<(TcpListener, u16)> {
 const MAX_HTTP_BODY: usize = 64 * 1024;
 const MAX_CONNECTIONS: usize = 16;
 const HTTP_HEADER_TIMEOUT: Duration = Duration::from_secs(5);
+/// Upper bound on how long Off waits for revoked tool calls to send their answer.
+const OFF_DRAIN_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// Counts admitted POST responses that have not finished sending.
+struct InFlightGuard(Arc<AtomicUsize>);
+
+impl InFlightGuard {
+    fn new(count: &Arc<AtomicUsize>) -> Self {
+        count.fetch_add(1, Ordering::SeqCst);
+        Self(count.clone())
+    }
+}
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// A response body that keeps its request counted until Hyper has sent it all
+/// (or the connection is gone). Tool results stream as SSE, so the handler
+/// returns long before the answer is written.
+struct TrackedBody<B> {
+    inner: B,
+    _guard: InFlightGuard,
+}
+
+impl<B: hyper::body::Body + Unpin> hyper::body::Body for TrackedBody<B> {
+    type Data = B::Data;
+    type Error = B::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
+        Pin::new(&mut self.inner).poll_frame(cx)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.inner.is_end_stream()
+    }
+
+    fn size_hint(&self) -> hyper::body::SizeHint {
+        self.inner.size_hint()
+    }
+}
 
 fn http1_builder(timeout: Duration) -> hyper::server::conn::http1::Builder {
     let mut builder = hyper::server::conn::http1::Builder::new();
@@ -112,20 +202,46 @@ impl McpReadBackend for NativeAppBackend {
     }
 }
 
-/// Native enablement and strict loopback Host/Origin checks form the local MCP gate.
-/// This endpoint intentionally does not authenticate other local applications.
-fn admitted(headers: &HeaderMap, path: &str, enabled: bool, bound_host: &str) -> bool {
-    if !enabled || path != "/mcp" || headers.contains_key(ORIGIN) {
-        return false;
-    }
-    headers.get(HOST).and_then(|value| value.to_str().ok()) == Some(bound_host)
+#[derive(Debug, PartialEq, Eq)]
+enum Gate {
+    Admitted,
+    /// Not enabled, wrong path, browser Origin or wrong Host.
+    Forbidden,
+    /// Everything else is right but the access token is missing or outdated.
+    TokenRequired,
 }
 
-fn denied() -> Response<BoxBody<Bytes, Infallible>> {
+/// Native enablement, strict loopback Host/Origin checks and the per-On access
+/// token form the local MCP gate. The token keeps other local programs and
+/// users of this machine from driving the board without the person's consent.
+fn admit(headers: &HeaderMap, path: &str, enabled: bool, bound_host: &str, token: &str) -> Gate {
+    if !enabled || path != "/mcp" || headers.contains_key(ORIGIN) {
+        return Gate::Forbidden;
+    }
+    if headers.get(HOST).and_then(|value| value.to_str().ok()) != Some(bound_host) {
+        return Gate::Forbidden;
+    }
+    if !bearer_matches(headers, token) {
+        return Gate::TokenRequired;
+    }
+    Gate::Admitted
+}
+
+fn denied(gate: Gate) -> Response<BoxBody<Bytes, Infallible>> {
+    // No WWW-Authenticate challenge: MCP clients would start OAuth discovery.
+    // The token comes from the MathBoard Local MCP settings window instead.
+    let (status, body): (_, &'static [u8]) = match gate {
+        Gate::TokenRequired => (
+            StatusCode::FORBIDDEN,
+            b"MathBoard Local MCP: missing or outdated access token. Copy the current token from Local MCP settings.\n",
+        ),
+        _ => (StatusCode::FORBIDDEN, b""),
+    };
     Response::builder()
-        .status(StatusCode::FORBIDDEN)
+        .status(status)
         .header("Cache-Control", "no-store")
-        .body(Full::new(Bytes::new()).boxed())
+        .header("Content-Type", "text/plain; charset=utf-8")
+        .body(Full::new(Bytes::from_static(body)).boxed())
         .expect("valid denial response")
 }
 
@@ -134,6 +250,8 @@ async fn serve(
     app: tauri::AppHandle,
     shutdown: CancellationToken,
     bound_host: String,
+    token: Arc<str>,
+    in_flight: Arc<AtomicUsize>,
 ) -> io::Result<()> {
     let listener = tokio::net::TcpListener::from_std(socket)?;
     let settings = StreamableHttpServerConfig::default()
@@ -165,26 +283,45 @@ async fn serve(
         let service = service.clone();
         let app = app.clone();
         let bound_host = bound_host.clone();
+        let token = token.clone();
+        let in_flight = in_flight.clone();
         tokio::spawn(async move {
             let _slot = slot;
             let handler = service_fn(move |request: Request<Incoming>| {
                 let service = service.clone();
                 let app = app.clone();
                 let bound_host = bound_host.clone();
+                let token = token.clone();
+                let in_flight = in_flight.clone();
                 async move {
                     let enabled = app.state::<BoardRequestBroker>().mcp_status().enabled;
-                    if !admitted(
+                    let gate = admit(
                         request.headers(),
                         request.uri().path(),
                         enabled,
                         &bound_host,
-                    ) {
-                        return Ok::<_, Infallible>(denied());
+                        &token,
+                    );
+                    if gate != Gate::Admitted {
+                        return Ok::<_, Infallible>(denied(gate));
                     }
+                    // Only POSTs carry tool calls; the standalone GET stream stays open by design.
+                    let guard = (request.method() == hyper::Method::POST)
+                        .then(|| InFlightGuard::new(&in_flight));
                     let response = service
                         .call(request)
                         .await
                         .unwrap_or_else(|never| match never {});
+                    let response = match guard {
+                        Some(guard) => response.map(|inner| {
+                            TrackedBody {
+                                inner,
+                                _guard: guard,
+                            }
+                            .boxed()
+                        }),
+                        None => response,
+                    };
                     Ok::<_, Infallible>(response)
                 }
             });
@@ -200,6 +337,8 @@ struct RunningHttp {
     shutdown: CancellationToken,
     worker: JoinHandle<()>,
     port: u16,
+    token: Arc<str>,
+    in_flight: Arc<AtomicUsize>,
 }
 
 impl RunningHttp {
@@ -207,6 +346,10 @@ impl RunningHttp {
         let (listener, port) = bind_first_available(PREFERRED_PORT)?;
         listener.set_nonblocking(true)?;
         let bound_host = format!("{LOOPBACK_HOST}:{port}");
+        let token: Arc<str> = new_access_token().into();
+        let served_token = token.clone();
+        let in_flight = Arc::new(AtomicUsize::new(0));
+        let served_in_flight = in_flight.clone();
         let shutdown = CancellationToken::new();
         let cancel = shutdown.clone();
         let (started, ready) = mpsc::sync_channel(1);
@@ -228,7 +371,15 @@ impl RunningHttp {
                             let listener = listener?;
                             started.send(Ok(())).ok();
                             let socket = listener.into_std()?;
-                            serve(socket, app, cancel, bound_host).await
+                            serve(
+                                socket,
+                                app,
+                                cancel,
+                                bound_host,
+                                served_token,
+                                served_in_flight,
+                            )
+                            .await
                         });
                         if result.is_err() {
                             eprintln!("Local MCP HTTP service stopped.");
@@ -246,6 +397,8 @@ impl RunningHttp {
                 shutdown,
                 worker,
                 port,
+                token,
+                in_flight,
             }),
             Ok(Err(error)) => {
                 shutdown.cancel();
@@ -261,6 +414,15 @@ impl RunningHttp {
     }
 
     fn shutdown(self) -> io::Result<()> {
+        // The caller has already revoked MCP in the broker, so every pending
+        // board request has been answered with an error. Give those answers a
+        // moment to reach their clients: a Streamable HTTP client treats a
+        // stream cut before the response as resumable and would otherwise
+        // wait for its own timeout.
+        let deadline = Instant::now() + OFF_DRAIN_TIMEOUT;
+        while self.in_flight.load(Ordering::SeqCst) > 0 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
         self.shutdown.cancel();
         self.worker
             .join()
@@ -298,6 +460,16 @@ impl LocalMcpHttpServer {
             .as_ref()
             .filter(|running| !running.worker.is_finished())
             .map(|running| endpoint_for(running.port))
+    }
+
+    /// The access token of the running listener; a new one each time MCP is turned On.
+    pub fn token(&self) -> Option<String> {
+        self.running
+            .lock()
+            .expect("MCP HTTP lifecycle lock poisoned")
+            .as_ref()
+            .filter(|running| !running.worker.is_finished())
+            .map(|running| running.token.to_string())
     }
 
     pub fn set_enabled(&self, broker: &BoardRequestBroker, enabled: bool) -> io::Result<()> {
@@ -361,11 +533,21 @@ impl Drop for LocalMcpHttpServer {
 mod tests {
     use super::*;
 
+    fn admitted(headers: &HeaderMap, path: &str, enabled: bool, bound_host: &str) -> bool {
+        admit(headers, path, enabled, bound_host, TEST_TOKEN) == Gate::Admitted
+    }
+
+    const TEST_TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
     #[test]
     fn local_gate_requires_native_enablement_exact_host_and_no_browser_origin() {
         let mut headers = HeaderMap::new();
         let bound_host = format!("{LOOPBACK_HOST}:{}", PREFERRED_PORT + 1);
         headers.insert(HOST, bound_host.parse().unwrap());
+        headers.insert(
+            AUTHORIZATION,
+            format!("Bearer {TEST_TOKEN}").parse().unwrap(),
+        );
         assert!(admitted(&headers, "/mcp", true, &bound_host));
         assert!(!admitted(&headers, "/mcp", false, &bound_host));
         assert!(!admitted(&headers, "/other", true, &bound_host));
@@ -381,6 +563,83 @@ mod tests {
         assert!(!admitted(&headers, "/mcp", true, &bound_host));
         headers.remove(HOST);
         assert!(!admitted(&headers, "/mcp", true, &bound_host));
+    }
+
+    #[test]
+    fn local_gate_requires_the_current_bearer_token() {
+        let bound_host = format!("{LOOPBACK_HOST}:{PREFERRED_PORT}");
+        let with_auth = |value: Option<&str>| {
+            let mut headers = HeaderMap::new();
+            headers.insert(HOST, bound_host.parse().unwrap());
+            if let Some(value) = value {
+                headers.insert(AUTHORIZATION, value.parse().unwrap());
+            }
+            admit(&headers, "/mcp", true, &bound_host, TEST_TOKEN)
+        };
+        assert_eq!(with_auth(None), Gate::TokenRequired);
+        assert_eq!(
+            with_auth(Some(&format!("Bearer {TEST_TOKEN}"))),
+            Gate::Admitted
+        );
+        assert_eq!(
+            with_auth(Some(&format!("bearer {TEST_TOKEN}"))),
+            Gate::Admitted
+        );
+        assert_eq!(with_auth(Some(TEST_TOKEN)), Gate::TokenRequired);
+        assert_eq!(
+            with_auth(Some(&format!("Basic {TEST_TOKEN}"))),
+            Gate::TokenRequired
+        );
+        assert_eq!(with_auth(Some("Bearer ")), Gate::TokenRequired);
+        assert_eq!(
+            with_auth(Some(&format!("Bearer {}", &TEST_TOKEN[1..]))),
+            Gate::TokenRequired
+        );
+        let previous = new_access_token();
+        assert_eq!(
+            with_auth(Some(&format!("Bearer {previous}"))),
+            Gate::TokenRequired
+        );
+        // Two Authorization headers are ambiguous and refused.
+        let mut headers = HeaderMap::new();
+        headers.insert(HOST, bound_host.parse().unwrap());
+        headers.append(
+            AUTHORIZATION,
+            format!("Bearer {TEST_TOKEN}").parse().unwrap(),
+        );
+        headers.append(AUTHORIZATION, "Bearer other".parse().unwrap());
+        assert_eq!(
+            admit(&headers, "/mcp", true, &bound_host, TEST_TOKEN),
+            Gate::TokenRequired
+        );
+        // A wrong Host is still refused before the token is considered.
+        let mut headers = HeaderMap::new();
+        headers.insert(HOST, "attacker.example".parse().unwrap());
+        assert_eq!(
+            admit(&headers, "/mcp", true, &bound_host, TEST_TOKEN),
+            Gate::Forbidden
+        );
+    }
+
+    #[test]
+    fn tracked_response_counts_until_the_body_is_gone() {
+        let count = Arc::new(AtomicUsize::new(0));
+        let body = TrackedBody {
+            inner: Full::new(Bytes::from_static(b"ok")),
+            _guard: InFlightGuard::new(&count),
+        };
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+        drop(body);
+        assert_eq!(count.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn every_on_period_gets_a_new_unguessable_token() {
+        let first = new_access_token();
+        let second = new_access_token();
+        assert_eq!(first.len(), 64);
+        assert!(first.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        assert_ne!(first, second);
     }
 
     #[test]
@@ -441,6 +700,8 @@ mod tests {
             shutdown,
             worker,
             port: address.port(),
+            token: TEST_TOKEN.into(),
+            in_flight: Arc::new(AtomicUsize::new(0)),
         }
         .shutdown()
         .unwrap();

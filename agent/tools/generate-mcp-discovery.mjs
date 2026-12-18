@@ -12,7 +12,7 @@ if (!output) throw new Error('Expected generated artifact output directory')
 const allowed = [
   'create', 'createMany', 'update', 'delete', 'deleteMany', 'clear', 'group',
   'layout', 'boards.list', 'boards.create', 'boards.open', 'boards.rename',
-  'boards.listArchived', 'boards.archive', 'boards.unarchive', 'boards.delete',
+  'boards.listArchived', 'boards.archive', 'boards.unarchive',
 ]
 const source = getLocalAgentHelp()
 const discovered = source.methods.filter(entry => !['observe', 'measure', 'screenshot'].includes(entry.method))

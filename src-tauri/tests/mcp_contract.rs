@@ -23,7 +23,7 @@ use serde_json::json;
 #[test]
 fn fixed_mcp_tools_reuse_the_existing_command_registry() {
     let catalog = tool_specs();
-    assert_eq!(catalog.len(), 21);
+    assert_eq!(catalog.len(), 20);
     assert_eq!(
         catalog[..4]
             .iter()
@@ -85,16 +85,18 @@ fn command_tool_reuses_existing_drawing_and_library_operations() {
     );
     let library = parse_tool_call(
         "mathboard_command",
-        json!({"method":"boards.delete","params":{"boardId":"mb_other","confirm":true}}),
+        json!({"method":"boards.archive","params":{"boardId":"mb_other"}}),
     )
     .unwrap();
     assert_eq!(library.board_id(), None);
-    assert_eq!(library.params()["method"], "boards.delete");
+    assert_eq!(library.params()["method"], "boards.archive");
     for args in [
         json!({"method":"arbitrary_exec","params":{}}),
         json!({"method":"create","params":[]}),
-        json!({"method":"boards.delete","boardId":"invalid!","params":{}}),
-        json!({"method":"boards.delete","params":{},"extra":true}),
+        // Archive only: permanent board deletion is not an agent command.
+        json!({"method":"boards.delete","params":{"boardId":"mb_other","confirm":true}}),
+        json!({"method":"boards.archive","boardId":"invalid!","params":{}}),
+        json!({"method":"boards.archive","params":{},"extra":true}),
         json!({"method":"observe","params":{}}),
     ] {
         assert_eq!(
@@ -267,13 +269,18 @@ fn direct_tools_route_through_the_existing_command_allowlist() {
     )
     .unwrap();
     assert_eq!(batch.params()["method"], "createMany");
-    let deletion = parse_tool_call(
-        "mathboard_boards_delete",
-        json!({"boardId":"mb_a","confirm":true}),
-    )
-    .unwrap();
-    assert_eq!(deletion.board_id(), None);
-    assert_eq!(deletion.params()["params"]["confirm"], true);
+    let archive = parse_tool_call("mathboard_boards_archive", json!({"boardId":"mb_a"})).unwrap();
+    assert_eq!(archive.board_id(), None);
+    assert_eq!(archive.params()["method"], "boards.archive");
+    assert_eq!(archive.params()["params"]["boardId"], "mb_a");
+    assert_eq!(
+        parse_tool_call(
+            "mathboard_boards_delete",
+            json!({"boardId":"mb_a","confirm":true})
+        )
+        .err(),
+        Some(ToolCallError::UnknownTool)
+    );
     assert_eq!(
         parse_tool_call("mathboard_create", json!({"boardId":"invalid!"})).err(),
         Some(ToolCallError::InvalidArguments)
@@ -313,8 +320,8 @@ fn c14_unknown_mutation_parameters_are_rejected_before_dispatch() {
         ),
         ("mathboard_clear", json!({"dryRun":true})),
         (
-            "mathboard_boards_delete",
-            json!({"boardId":"mb_a","confirm":true,"dryRun":true}),
+            "mathboard_boards_archive",
+            json!({"boardId":"mb_a","dryRun":true}),
         ),
         (
             "mathboard_command",
@@ -326,7 +333,7 @@ fn c14_unknown_mutation_parameters_are_rejected_before_dispatch() {
         ),
         (
             "mathboard_command",
-            json!({"method":"boards.delete","params":{"boardId":"mb_a","confirm":true,"dryRun":true}}),
+            json!({"method":"boards.archive","params":{"boardId":"mb_a","dryRun":true}}),
         ),
         (
             "mathboard_command",
@@ -348,17 +355,14 @@ fn c14_unknown_mutation_parameters_are_rejected_before_dispatch() {
             json!({"spec":{"type":"text","text":"Hi"},"options":{"select":false}}),
         ),
         ("mathboard_clear", json!({})),
-        (
-            "mathboard_boards_delete",
-            json!({"boardId":"mb_a","confirm":true}),
-        ),
+        ("mathboard_boards_archive", json!({"boardId":"mb_a"})),
         (
             "mathboard_command",
             json!({"method":"create","params":{"spec":{"type":"text","text":"Hi"}}}),
         ),
         (
             "mathboard_command",
-            json!({"method":"boards.delete","params":{"boardId":"mb_a","confirm":true}}),
+            json!({"method":"boards.archive","params":{"boardId":"mb_a"}}),
         ),
     ] {
         assert!(

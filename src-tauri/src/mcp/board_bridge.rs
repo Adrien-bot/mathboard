@@ -51,7 +51,6 @@ const METHODS: &[&str] = &[
     "boards.listArchived",
     "boards.archive",
     "boards.unarchive",
-    "boards.delete",
 ];
 const READ_ONLY_METHODS: &[&str] = &[
     "observe",
@@ -61,12 +60,7 @@ const READ_ONLY_METHODS: &[&str] = &[
     "boards.listArchived",
 ];
 // These library writes can replace the active board while still executing.
-const BOARD_TRANSITION_METHODS: &[&str] = &[
-    "boards.create",
-    "boards.open",
-    "boards.archive",
-    "boards.delete",
-];
+const BOARD_TRANSITION_METHODS: &[&str] = &["boards.create", "boards.open", "boards.archive"];
 
 fn valid_board_id(value: &str) -> bool {
     value.len() > 3
@@ -760,11 +754,13 @@ fn native_mcp_status(app: &tauri::AppHandle, broker: &BoardRequestBroker) -> ser
     let status = broker.mcp_status();
     let server = app.try_state::<crate::mcp::http::LocalMcpHttpServer>();
     let endpoint = server.as_ref().and_then(|instance| instance.endpoint());
-    let active = status.enabled && endpoint.is_some();
+    let token = server.as_ref().and_then(|instance| instance.token());
+    let active = status.enabled && endpoint.is_some() && token.is_some();
     serde_json::json!({
         "enabled": active,
         "available": server.is_some(),
         "endpoint": if active { endpoint } else { None },
+        "token": if active { token } else { None },
     })
 }
 

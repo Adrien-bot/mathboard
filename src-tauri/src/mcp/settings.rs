@@ -34,7 +34,7 @@ pub fn open_window(app: &tauri::AppHandle) -> tauri::Result<()> {
         tauri::WebviewUrl::App("agent/settings/mcp-settings.html".into()),
     )
     .title("Local MCP settings — MathBoard")
-    .inner_size(580.0, 680.0)
+    .inner_size(580.0, 780.0)
     .min_inner_size(480.0, 520.0)
     .resizable(true)
     .build()?;

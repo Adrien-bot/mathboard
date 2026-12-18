@@ -28,7 +28,7 @@ const SCHEMA_VERSION = 2
 const MAX_REPLY_BYTES = 7 * 1024 * 1024
 const MAX_COMMAND_LIFETIME_MS = 10000
 const allowed = new Set(getBoardCommandDescriptors().map(descriptor => descriptor.method))
-const BOARD_TRANSITION_METHODS = new Set(['boards.create', 'boards.open', 'boards.archive', 'boards.delete'])
+const BOARD_TRANSITION_METHODS = new Set(['boards.create', 'boards.open', 'boards.archive'])
 const safeCodes = new Set([
   'board_not_ready', 'invalid_object_spec', 'invalid_object_patch', 'object_not_found',
   'nested_object_mutation_not_supported', 'formula_render_failed', 'board_commit_failed',
