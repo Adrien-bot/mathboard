@@ -72,6 +72,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :id="'board'"
         :selectedTool="selectedTool"
         :selectedShape="selectedShape"
+        :selected-kit="selectedKit"
         :session-ready="boardSessionReady"
         :sidebar-pinned="librarySidebarMode === 'pinned'"
         :board-theme="boardTheme"
@@ -87,6 +88,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @text-editing-completed="onTextEditingCompleted"
         @shape-drawing-completed="onShapeDrawingCompleted"
         @matrix-insert-completed="onMatrixInsertCompleted"
+        @stamp-placed="onStampPlaced"
         @zoom-changed="updateZoomLevel"
         @selection-color="onSelectionColor"
         @persistence-status="onPersistenceStatus"
@@ -97,6 +99,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <ToolsPanel
         :selectedTool="selectedTool"
         :selected-shape="selectedShape"
+        :selected-kit="selectedKit"
         :selected-color="selectedColor"
         :display-color="displayColor"
         :main-color="boardThemeConfig.defaultInk"
@@ -104,7 +107,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @tool-selected="onToolSelected"
         @shape-selected="onShapeSelected"
         @color-selected="onColorSelected"
-        @insert-kit="onInsertKit"
+        @kit-selected="onKitSelected"
         @insert-picture="openPicturePicker"
       />
       <input ref="pictureInputRef" class="picture-file-input" type="file" tabindex="-1" aria-hidden="true"
@@ -268,7 +271,7 @@ import {
   ANALYTICS_FORMULA_PALETTE_GROUPS,
   ANALYTICS_STAMP_SHARE_FAILURE_STAGES,
 } from './analytics/events.js'
-import { getKitById } from './stamps/registry.js'
+import { listKits } from './stamps/registry.js'
 import { buildStampShareUrl } from './stamps/url.js'
 
 function detectFullscreenSupport() {
@@ -333,6 +336,8 @@ export default {
       setTool: (tool) => { selectedTool.value = tool },
     })
     const selectedShape = ref('rectangle')
+    // Stamps tool: the kit chosen in the rail submenu, placed with a click on the board.
+    const selectedKit = ref(listKits()[0]?.id ?? null)
     const drawBoardRef = ref(null)
     const fullscreenRootRef = ref(null)
     const {
@@ -829,20 +834,18 @@ export default {
       drawBoardRef.value?.redo()
     }
 
-    const onInsertKit = async (kitId) => {
+    const onKitSelected = (kitId) => {
+      selectedKit.value = kitId
       boardError.value = null
-      let encoded
-      try {
-        encoded = getKitById(kitId)
-      } catch (error) {
-        boardError.value = error?.message || 'Unknown kit.'
-        return
-      }
-      const result = await drawBoardRef.value?.insertStamp(encoded)
+    }
+
+    // Like the Matrix tool: after placing, the new stamp is selected with the Select tool.
+    const onStampPlaced = (result) => {
       if (!result?.ok) {
         boardError.value = result?.message || 'Could not insert stamp.'
         return
       }
+      boardError.value = null
       selectedTool.value = 'select'
     }
 
@@ -1070,6 +1073,7 @@ export default {
       boardSessionReady,
       selectedTool,
       selectedShape,
+      selectedKit,
       drawBoardRef,
       fullscreenRootRef,
       showPlotModal, editingPlotSpec, plotBusy, plotError, onOpenPlot, onEditPlot, onSubmitPlot, closePlotModal,
@@ -1098,7 +1102,8 @@ export default {
       onShapeSelected,
       onUndo,
       onRedo,
-      onInsertKit,
+      onKitSelected,
+      onStampPlaced,
       boardError,
       saveConflict,
       recoveringConflict,

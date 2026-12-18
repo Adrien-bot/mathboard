@@ -259,17 +259,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <button
           type="button"
           class="tool-button"
+          :class="{ selected: selected === 'stamps' }"
+          :aria-pressed="selected === 'stamps'"
           aria-label="Stamps"
           aria-controls="stamp-options"
-          :aria-expanded="showKitsSubmenu"
-          title="Stamps"
+          :aria-expanded="showKitsSubmenu && selected === 'stamps'"
+          title="Stamps: pick one, then click the board to place it"
           @click="openStampsMenu"
         >
           <font-awesome-icon :icon="['fas', 'wand-magic-sparkles']" />
         </button>
         <transition name="fade">
           <div
-            v-if="showKitsSubmenu"
+            v-if="showKitsSubmenu && selected === 'stamps'"
             id="stamp-options"
             class="shapes-submenu kits-submenu"
             role="group"
@@ -281,9 +283,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :key="kit.id"
               type="button"
               class="submenu-button"
+              :class="{ 'selected-shape': selectedKit === kit.id }"
+              :aria-pressed="selectedKit === kit.id"
               :aria-label="kit.label"
-              :title="kit.label"
-              @click="insertKit(kit.id)"
+              :title="`${kit.label}: click the board to place it`"
+              @click="chooseKit(kit.id)"
             >
               <font-awesome-icon
                 :icon="kit.id === 'unitCircle' ? ['fas', 'circle-notch'] : ['fas', 'border-all']"
@@ -354,6 +358,10 @@ export default {
       type: String,
       default: 'rectangle'
     },
+    selectedKit: {
+      type: String,
+      default: null
+    },
     selectedColor: {
       type: String,
       default: null
@@ -375,7 +383,7 @@ export default {
     'tool-selected',
     'shape-selected',
     'color-selected',
-    'insert-kit',
+    'kit-selected',
     'insert-picture',
   ],
   data() {
@@ -510,21 +518,30 @@ export default {
       const wrapper = this.$el?.querySelector?.(`[data-menu="${name}"]`);
       if (!wrapper?.matches(':hover')) this[this.menuFlag(name)] = false;
     },
+    /**
+     * Every rail button with a submenu works the same way: a click selects its
+     * tool and pins the submenu open; a second click on the button closes it.
+     */
+    openMenuTool(name, tool) {
+      // Only a pinned menu toggles closed: a menu shown by hover gets pinned.
+      const wasPinned = this.pinnedMenu === name && this.selected === tool;
+      this.select(tool);
+      if (wasPinned) this.closeMenus();
+      else this.pinMenu(name);
+    },
     openShapesMenu() {
-      this.select('shapes');
-      this.pinMenu('shapes');
+      this.openMenuTool('shapes', 'shapes');
     },
     /** The rail button keeps the current mode (pen or laser); the submenu switches. */
     openPenMenu() {
-      this.select(this.isPenFamily ? this.selected : 'pencil');
-      this.pinMenu('pen');
+      this.openMenuTool('pen', this.isPenFamily ? this.selected : 'pencil');
     },
     choosePenMode(mode) {
       this.select(mode);
       this.releaseMenu('pen');
     },
     openStampsMenu() {
-      this.pinMenu('kits');
+      this.openMenuTool('kits', 'stamps');
     },
     /** Keyboard users: focus leaving a menu closes it. */
     onMenuFocusOut(name, event) {
@@ -539,10 +556,9 @@ export default {
       this.$emit('shape-selected', shape);
       this.releaseMenu('shapes');
     },
-    insertKit(kitId) {
-      this.$emit('insert-kit', kitId);
-      this.pinnedMenu = null;
-      this.showKitsSubmenu = false;
+    chooseKit(kitId) {
+      this.$emit('kit-selected', kitId);
+      this.releaseMenu('kits');
     },
     swatchColor(preset) {
       return preset.value ?? this.mainColor;
@@ -567,6 +583,7 @@ export default {
       // A shortcut that leaves the pinned menu's tool also unpins it.
       if (this.pinnedMenu === 'pen' && tool !== 'pencil' && tool !== 'laser') this.closeMenus();
       if (this.pinnedMenu === 'shapes' && tool !== 'shapes') this.closeMenus();
+      if (this.pinnedMenu === 'kits' && tool !== 'stamps') this.closeMenus();
     },
   }
 };

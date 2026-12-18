@@ -72,10 +72,12 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 1440, height: 900
   test(`stamp kits stay reachable with a gradual pointer move at ${viewport.width}x${viewport.height}`, async ({ page }) => {
     await page.setViewportSize(viewport)
     await gotoBoard(page)
-    for (const kit of ['Cartesian plane', 'Unit circle']) {
+    for (const [index, kit] of ['Cartesian plane', 'Unit circle'].entries()) {
       const trigger = page.getByRole('button', { name: 'Stamps', exact: true })
       const from = await trigger.boundingBox()
       await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2, { steps: 4 })
+      await page.mouse.down()
+      await page.mouse.up()
       const option = page.getByRole('button', { name: kit, exact: true })
       await expect(option).toBeVisible()
       const to = await option.boundingBox()
@@ -83,8 +85,10 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 1440, height: 900
       await expect(option).toBeVisible()
       await page.mouse.down()
       await page.mouse.up()
-      await page.mouse.move(700, 600)
+      await expect(option).toHaveAttribute('aria-pressed', 'true')
+      // The chosen kit is placed where the board is clicked.
+      await page.mouse.click(500 + index * 250, 400)
+      await expect.poll(async () => (await page.evaluate(() => window.__MATHBOARD_E2E__.getState())).objects.length).toBe(index + 1)
     }
-    await expect.poll(async () => (await page.evaluate(() => window.__MATHBOARD_E2E__.getState())).objects.length).toBe(2)
   })
 }

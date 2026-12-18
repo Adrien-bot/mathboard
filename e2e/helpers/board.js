@@ -17,7 +17,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-import { dragOnCanvas } from './canvas.js'
+import { clickOnCanvas, dragOnCanvas } from './canvas.js'
 
 export async function selectTool(page, name) {
   await page.getByRole('button', { name, exact: true }).click()
@@ -48,8 +48,9 @@ export async function clickRedo(page) {
   await page.getByRole('button', { name: 'Redo', exact: true }).click()
 }
 
-export async function insertStamp(page, name) {
-  const trigger = page.getByRole('button', { name: 'Stamps', exact: true })
-  await trigger.hover()
+/** Stamps is a tool like Shapes: pick a kit, then click the board to place it. */
+export async function insertStamp(page, name, at = { x: 520, y: 360 }) {
+  await page.getByRole('button', { name: 'Stamps', exact: true }).click()
   await page.getByRole('button', { name, exact: true }).click()
+  await clickOnCanvas(page, at)
 }
