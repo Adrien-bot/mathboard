@@ -183,7 +183,7 @@ async fn command_discovery_is_visible_only_with_command_access() {
         released: Arc::new(Mutex::new(Vec::new())),
     };
     let server = MathBoardMcpServer::new(backend);
-    assert_eq!(server.catalog().await.len(), 18);
+    assert_eq!(server.catalog().await.len(), 17);
     let index = server.dispatch("mathboard_help", json!({})).await.unwrap();
     assert_eq!(index.is_error, Some(false));
     assert!(index.structured_content.as_ref().unwrap()["methods"].is_array());
@@ -222,6 +222,40 @@ fn bridge_error_output_exposes_safe_error_code() {
 }
 
 #[tokio::test]
+async fn agents_cannot_permanently_delete_boards() {
+    let backend = FakeBackend {
+        visible: Arc::new(Mutex::new(vec!["command"])),
+        revoke_on_read: true,
+        released: Arc::new(Mutex::new(Vec::new())),
+    };
+    let server = MathBoardMcpServer::new(backend.clone());
+    assert!(
+        !server
+            .catalog()
+            .await
+            .iter()
+            .any(|tool| tool.name == "mathboard_boards_delete")
+    );
+    let error = server
+        .dispatch(
+            "mathboard_boards_delete",
+            json!({"boardId":"mb_a","confirm":true}),
+        )
+        .await
+        .unwrap_err();
+    assert!(format!("{error:?}").contains("Unknown tool"));
+    let error = server
+        .dispatch(
+            "mathboard_command",
+            json!({"method":"boards.delete","params":{"boardId":"mb_a","confirm":true}}),
+        )
+        .await
+        .unwrap_err();
+    assert!(format!("{error:?}").contains("Invalid tool arguments"));
+    assert!(backend.released.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn c14_rejects_unknown_mutation_fields_before_backend_invocation() {
     let backend = FakeBackend {
         visible: Arc::new(Mutex::new(vec!["command"])),
@@ -236,8 +270,8 @@ async fn c14_rejects_unknown_mutation_fields_before_backend_invocation() {
         ),
         ("mathboard_clear", json!({"dryRun":true})),
         (
-            "mathboard_boards_delete",
-            json!({"boardId":"mb_a","confirm":true,"dryRun":true}),
+            "mathboard_boards_archive",
+            json!({"boardId":"mb_a","dryRun":true}),
         ),
         (
             "mathboard_command",

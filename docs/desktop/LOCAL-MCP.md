@@ -13,7 +13,8 @@ The installed MathBoard desktop application contains a native-only MCP server. T
 Open **Local assistants → Local MCP settings…** in the installed desktop
 application and turn the **Allow local MCP connections** switch **On**.
 The one native switch enables all supported drawing, editing, screenshots
-and board-library operations, including permanent deletion. There are no
+and board-library operations except permanent deletion (agents can archive;
+only a person can delete, in the Boards dialog). There are no
 per-board grants. MCP starts **Off** on each application launch unless
 the user explicitly supplies `--mathboard-mcp-http`.
 
@@ -26,18 +27,39 @@ serves `/mcp`. When the preferred port is free, the URL is:
 http://127.0.0.1:43179/mcp
 ```
 
-**Always copy the active URL shown by Local MCP settings** into your local
-Streamable HTTP MCP client. A fallback port changes the endpoint; client
-configuration must be updated when that happens. No Bearer token, password
-or custom HTTP header is required. Off → On creates a new session manager
-and rescans from the preferred port, so the assigned URL can change.
-Previously opened connections and sessions are closed or invalidated.
+**Always copy the active URL and access token shown by Local MCP settings**
+into your local Streamable HTTP MCP client. Every request must carry the
+token as an HTTP header:
 
-**Security tradeoff:** While MCP is enabled, any other application running
-on this computer that can connect to localhost may read, modify or delete
-local boards. Loopback does not authenticate the client process. Only enable
-this for trusted local environments. A local MCP connection also does not
-guarantee that a connected AI provider processes board data locally.
+```text
+Authorization: Bearer <token>
+```
+
+For Claude Code, **Copy Claude Code command** in the settings window copies
+a ready-made command of this form:
+
+```sh
+claude mcp add --transport http mathboard http://127.0.0.1:43179/mcp \
+  --header "Authorization: Bearer <token>"
+```
+
+Requests without the current token get HTTP 403 (no `WWW-Authenticate`
+challenge, so clients do not start an OAuth flow). MathBoard makes a **new
+random token each time MCP is turned On** (244 bits from the OS random
+source, shown as 64 hex characters). It is kept only in memory and is never
+written to disk. Off → On therefore disconnects every client that had the
+old token, creates a new session manager and rescans from the preferred
+port, so the assigned URL can change too. Update the client configuration
+after each On. Previously opened connections and sessions are closed or
+invalidated.
+
+**Security tradeoff:** While MCP is enabled, an application on this computer
+that has the current token may read, modify and archive local boards. The
+token keeps other local programs and other users of the machine out unless
+they can read it from the settings window, the client's configuration or the
+CLI launcher's stdout. Only enable this for trusted local environments. A
+local MCP connection also does not guarantee that a connected AI provider
+processes board data locally.
 
 ### Explicit HTTP startup from a CLI
 
@@ -48,14 +70,15 @@ mathboard --mathboard-mcp-http
 ```
 
 The process emits one machine-readable JSON line on inherited stdout with
-the **actual bound endpoint** (the preferred port when free):
+the **actual bound endpoint** (the preferred port when free) and the access
+token of this On period:
 
 ```json
-{"transport":"streamable-http","endpoint":"http://127.0.0.1:43179/mcp"}
+{"transport":"streamable-http","endpoint":"http://127.0.0.1:43179/mcp","token":"<64 hex characters>"}
 ```
 
-The flag does not start a separate headless server, set up clients, or
-create credentials. The existing CLI output contract requires available
+The flag does not start a separate headless server or set up clients. The
+launching process must send the token as `Authorization: Bearer <token>`. The existing CLI output contract requires available
 stdout; failure to bind any available port at or above `43179`, or failure
 to emit the record, shuts down and exits nonzero without propagating an
 error through Tauri's macOS setup hook.
@@ -66,11 +89,18 @@ The listener binds only to the selected `127.0.0.1:<port>` address and
 only exposes `/mcp`. The admission gate and RMCP service both validate
 the actual bound `Host` value; unexpected `Host` values and browser `Origin`
 headers are rejected to
-reduce browser-origin and DNS rebinding exposure. These checks **do not**
-protect against a malicious local application. Request body and concurrent
+reduce browser-origin and DNS rebinding exposure. The access token is
+compared in constant time; a missing, malformed, outdated or duplicated
+`Authorization` header is refused before any MCP processing. A malicious
+local application that can read the token (for example from the user's
+client configuration) is not stopped by these checks. Request body and concurrent
 connection limits remain in place; incomplete HTTP request headers expire
 after five seconds, including on idle keep-alive connections. Switching Off
-revokes queued MCP board requests before joining HTTP writers, invalidates
+revokes queued MCP board requests, waits up to one second for those revoked
+tool calls to send their error answer (so a client that is mid-screenshot
+gets `permission_denied` at once instead of waiting for its own timeout;
+Streamable HTTP clients treat a cut stream as resumable), then joins HTTP
+writers, invalidates
 broker leases, closes RMCP sessions and stops the listener before confirming
 Off. A board-library write already dispatched to storage may still finish,
 so a missing reply requires readback rather than automatic retry. Data
@@ -107,16 +137,24 @@ response additionally exposes optional `branding` metadata, including
 }
 ```
 
-The allowlist is the canonical MathBoard board command registry: `create`, `createMany`, `update`, `delete`, `deleteMany`, `clear`, `group`, `layout`, `boards.list`, `boards.create`, `boards.open`, `boards.rename`, `boards.listArchived`, `boards.archive`, `boards.unarchive`, and `boards.delete`. No arbitrary WebView script, Tauri `invoke`, file-system tool or remote MCP operation is exposed. Existing domain validation still applies: `boards.delete` requires `params.confirm: true`.
+The allowlist is the canonical MathBoard board command registry: `create`, `createMany`, `update`, `delete`, `deleteMany`, `clear`, `group`, `layout`, `boards.list`, `boards.create`, `boards.open`, `boards.rename`, `boards.listArchived`, `boards.archive` and `boards.unarchive`. No arbitrary WebView script, Tauri `invoke`, file-system tool or remote MCP operation is exposed.
+
+**Archive only.** There is no agent command for permanent board deletion.
+`mathboard_boards_delete` is an unknown tool and `mathboard_command` with
+`method:"boards.delete"` is rejected as invalid arguments (JSON-RPC `-32602`),
+before any board request. An agent that wants a board gone archives it; a
+person can then move it to Trash and permanently delete it in the Boards
+dialog. Object-level `delete`, `deleteMany` and `clear` remain and are
+undoable from the board.
 
 To work with a non-active board, pass its `boardId` for document operations supported by the detached board executor. Library commands use `params.boardId` where required by the shared workspace service; an outer `boardId` selects the board context for routing. No **permission** is limited to the active board, but screenshot capture still requires a live renderer, and viewport layout of an inactive board may be unavailable. These are execution limitations.
 
-After an `execution_unknown` response, re-read state before retrying a potentially committed mutation. Browser/renderer closure, unrelated board switches and native app exit can cancel in-flight work. When an MCP `boards.create`, `boards.open`, `boards.archive` or `boards.delete` request itself changes the active board, its bounded completion receipt is preserved across that transition, while other old-context requests are invalidated. MCP Off and renderer replacement always revoke that receipt.
+After an `execution_unknown` response, re-read state before retrying a potentially committed mutation. Browser/renderer closure, unrelated board switches and native app exit can cancel in-flight work. When an MCP `boards.create`, `boards.open` or `boards.archive` request itself changes the active board, its bounded completion receipt is preserved across that transition, while other old-context requests are invalidated. MCP Off and renderer replacement always revoke that receipt.
 
 ## MCP agent discovery
 
 The original `mathboard_command` remains available. Native `tools/list`
-also exposes schema-typed tools for each of the 16 executable commands
+also exposes schema-typed tools for each of the 15 executable commands
 (e.g. `mathboard_create`, `mathboard_create_many`, `mathboard_boards_list`).
 Arguments are the per-method F033 registry parameters directly, without a
 nested `method`/`params` wrapper. Drawing tools may use an optional
@@ -136,7 +174,6 @@ Tool failures use `isError:true` with safe JSON
 `{"code":"invalid_object_spec","message":"Invalid object specification."}`
 in both text and structured content. Native/IPC adapters allowlist these
 codes and do not forward renderer-supplied errors or local file paths.
-Unconfirmed `boards.delete` continues to report `invalid_tool_arguments`.
 Read back state before retrying any mutation whose outcome is uncertain.
 
 ## Local stdio companion (deferred)
@@ -166,9 +203,9 @@ rebuilt macOS app, nor native Off acknowledgment ordering or GUI Undo/Redo.
 
 For each installed Windows, macOS and Linux build, record exact application version, OS, client configuration and MCP traces:
 
-1. While Off, verify no listener is bound. Enable MCP, initialize a Streamable HTTP client using the URL shown in native settings, list the tools and exercise observe, command, screenshot, board create/delete and library operations. Hold ports `43179` and `43180` with separate local listeners and verify GUI and explicit CLI startup use `43181` (or the first next-free port), show and copy that same actual endpoint, and enforce exact matching Host admission. Also launch a fresh desktop process with `--mathboard-mcp-http`; verify one valid endpoint-only JSON record on inherited stdout, native On state, and fail-closed stdout/unrecoverable bind errors.
+1. While Off, verify no listener is bound. Enable MCP, initialize a Streamable HTTP client using the URL shown in native settings, list the tools and exercise observe, command, screenshot, board create/archive and library operations; verify requests without the current token get 403 and `boards.delete` is refused. Hold ports `43179` and `43180` with separate local listeners and verify GUI and explicit CLI startup use `43181` (or the first next-free port), show and copy that same actual endpoint, and enforce exact matching Host admission. Also launch a fresh desktop process with `--mathboard-mcp-http`; verify one valid endpoint-and-token JSON record on inherited stdout, native On state, and fail-closed stdout/unrecoverable bind errors.
 2. Start concurrent long-running `tools/call` requests and screenshots using persistent HTTP clients. Switch Off: verify the toggle acknowledges only once active sockets have closed, with no further response bytes emitted by the server after acknowledgment. Previously delivered or kernel-buffered data cannot be withdrawn.
-3. Switch On again: confirm a fresh session is required, old keep-alive connections cannot resume, and the displayed URL reflects any port reassignment. Check Host/Origin protection, idle connections, repeated On/Off, application exit and occupied-port fallback.
+3. Switch On again: confirm a fresh session and the new token are required, the old token gets 403, old keep-alive connections cannot resume, and the displayed URL reflects any port reassignment. Check Host/Origin protection, idle connections, repeated On/Off, application exit and occupied-port fallback.
 4. Interrupt a mutation and re-read state before retrying `execution_unknown`; do not automatically replay destructive operations.
 5. Confirm the stdio argument exits nonzero without emitting a JSON-RPC frame.
 
@@ -186,8 +223,8 @@ The native MCP tool catalog rejects unrecognized command parameter names.
 Both schema-typed tools and the legacy `mathboard_command` validate
 parameter names **before** issuing a board request. For example,
 `mathboard_create` with `dryRun:true`, `mathboard_clear` with an
-extra key, and `mathboard_boards_delete` with `confirm:true` plus
-`dryRun:true` return JSON-RPC `-32602` without executing a mutation.
+extra key, and `mathboard_boards_archive` with `dryRun:true` return
+JSON-RPC `-32602` without executing a mutation.
 Unknown keys inside `options` are rejected as well; unknown object
 properties and patch fields continue to use the existing domain validators.
 

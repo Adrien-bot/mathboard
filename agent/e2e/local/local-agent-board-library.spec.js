@@ -140,14 +140,11 @@ test('autosaved local board archive, recoverable Trash and confirmed permanent d
   expect((await cannotOpen.json()).error.code).toBe('board_archived')
   await send(request, 'boards.unarchive', { boardId: initial.id })
 
-  const unconfirmed = await request.post(endpoint, { data: { method: 'boards.delete', params: { boardId: initial.id } } })
-  expect(unconfirmed.status()).toBe(409)
-  expect((await unconfirmed.json()).error.code).toBe('confirmation_required')
-  await send(request, 'boards.delete', { boardId: initial.id, confirm: true })
-  expect((await send(request, 'boards.list')).some(board => board.id === initial.id)).toBe(false)
-  const missing = await request.post(endpoint, { data: { method: 'boards.open', params: { boardId: initial.id } } })
-  expect(missing.status()).toBe(409)
-  expect((await missing.json()).error.code).toBe('board_not_found')
+  // Archive only: agents cannot permanently delete a board, even with confirm:true.
+  const refused = await request.post(endpoint, { data: { method: 'boards.delete', params: { boardId: initial.id, confirm: true } } })
+  expect(refused.status()).toBe(400)
+  expect((await refused.json()).error.code).toBe('invalid_command')
+  expect((await send(request, 'boards.list')).some(board => board.id === initial.id)).toBe(true)
 
   await page.getByRole('button', { name: 'Open Board library' }).click()
   const current = page.getByRole('dialog', { name: 'Board library' })
@@ -184,7 +181,7 @@ test('autosaved local board archive, recoverable Trash and confirmed permanent d
   await expect(library.getByRole('button', { name: 'Trashed' })).toBeVisible()
 })
 
-test('active board archival/deletion selects the latest remaining board without creating extras', async ({ page, request }) => {
+test('active board archival selects the latest remaining board without creating extras', async ({ page, request }) => {
   await page.goto('/')
   await expect(page.locator('canvas.upper-canvas')).toBeVisible()
   await expect.poll(async () => (await send(request, 'observe')).stable).toBe(true)
@@ -200,13 +197,13 @@ test('active board archival/deletion selects the latest remaining board without 
   expect((await send(request, 'boards.list')).length).toBe(count - 1)
   await expect(page.getByRole('button', { name: 'Open Board library' })).toBeVisible()
 
-  await send(request, 'boards.delete', { boardId: latest.id, confirm: true })
+  await send(request, 'boards.archive', { boardId: latest.id })
   expect((await send(request, 'observe')).boardId).toBe(original.id)
   expect((await send(request, 'boards.list')).length).toBe(1)
   await expect(page.getByRole('button', { name: 'Open Board library' })).toBeVisible()
 
   // No unarchived alternative: create exactly one fresh empty board.
-  await send(request, 'boards.delete', { boardId: original.id, confirm: true })
+  await send(request, 'boards.archive', { boardId: original.id })
   const surviving = await send(request, 'boards.list')
   expect(surviving).toHaveLength(1)
   expect(surviving[0].isActive).toBe(true)
@@ -346,7 +343,17 @@ test('a failed board selection reports the error and keeps focus in the library'
   await dialog.getByRole('button', { name: 'Archived' }).click()
   const glyph = dialog.getByRole('button', { name: 'Unarchive and open Stale board' })
   await expect(glyph).toBeVisible()
-  await send(request, 'boards.delete', { boardId: stale.id, confirm: true })
+  // Another tab removes the record; agents cannot delete boards, so do it in storage.
+  await page.evaluate(id => new Promise((resolve, reject) => {
+    const open = indexedDB.open('mathboard')
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const tx = open.result.transaction('boards', 'readwrite')
+      tx.objectStore('boards').delete(id)
+      tx.oncomplete = () => { open.result.close(); resolve() }
+      tx.onerror = () => reject(tx.error)
+    }
+  }), stale.id)
   await glyph.click()
   await expect(dialog.getByRole('alert')).toContainText('Board not found')
   await expect(dialog.getByRole('button', { name: 'Close board library' })).toBeFocused()

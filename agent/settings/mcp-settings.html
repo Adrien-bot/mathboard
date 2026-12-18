@@ -36,15 +36,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
     <section class="privacy" aria-label="Data sharing notice">
       <strong>Before allowing access</strong>
       <p>When MCP is enabled, local assistants may access board content and screenshots.
-        Local assistants can also edit or delete boards.
-        Local transport does not guarantee local processing by an AI provider.</p>
+        Local assistants can also edit, create and archive boards; only you can permanently
+        delete a board, from the Boards dialog. Local transport does not guarantee local processing by an AI provider.</p>
     </section>
     <p id="error" role="alert" class="error" hidden></p>
     <p id="loading" role="status">Reading native permissions…</p>
     <section id="controls" hidden aria-label="Local MCP permissions">
       <div class="choice">
         <div><strong id="enable-label">Allow local MCP connections</strong>
-          <small id="enable-description">When enabled, apps on this computer can read, edit and delete local boards. Off by default; explicit CLI startup can enable it.</small></div>
+          <small id="enable-description">When enabled, apps on this computer that have the access token can read, edit and archive local boards. Off by default; explicit CLI startup can enable it.</small></div>
         <label class="switch-control" for="enable">
           <input id="enable" type="checkbox" role="switch" aria-labelledby="enable-label" aria-describedby="enable-description enable-state">
           <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
@@ -60,11 +60,24 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
             <span id="copy-status" class="copy-popover" role="status" aria-live="polite" hidden></span>
           </span>
         </div>
-        <small>Copy the currently active URL into your local Streamable HTTP MCP client. If the preferred port is occupied, MathBoard automatically uses the next available port. No token or custom header is required.</small>
+        <p><strong>Access token</strong></p>
+        <div class="endpoint-row">
+          <code id="token"></code>
+          <span class="copy-action">
+            <button id="copy-token" type="button" aria-describedby="copy-status">Copy token</button>
+          </span>
+        </div>
+        <div class="endpoint-row">
+          <button id="copy-claude-command" type="button" aria-describedby="copy-status">Copy Claude Code command</button>
+        </div>
+        <small>Give your local Streamable HTTP MCP client the URL and send the token as the header
+          <code class="inline">Authorization: Bearer &lt;token&gt;</code>. MathBoard makes a new token each time
+          you turn MCP on, so turning it off and on again disconnects every client that had the old one.
+          If the preferred port is occupied, MathBoard automatically uses the next available port.</small>
       </section>
       <p class="note">MCP starts disabled unless explicitly enabled by the desktop CLI flag.
-        Switching boards does not disable it. While enabled, other applications
-        on this computer can connect without authentication.</p>
+        Switching boards does not disable it. While enabled, any application
+        on this computer that has the current token can connect.</p>
     </section>
     <footer><button id="close" type="button">Close</button></footer>
   </main>

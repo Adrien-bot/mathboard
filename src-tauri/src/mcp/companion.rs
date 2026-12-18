@@ -46,11 +46,18 @@ pub fn ensure_http_startup_stdout() -> io::Result<()> {
     Ok(())
 }
 
-/// Emit one opt-in machine-readable endpoint record.
-pub fn write_http_startup_record(output: &mut impl Write, endpoint: &str) -> io::Result<()> {
+/// Emit one opt-in machine-readable endpoint record. The launching process
+/// receives the access token on its private stdout pipe and sends it as
+/// `Authorization: Bearer <token>`.
+pub fn write_http_startup_record(
+    output: &mut impl Write,
+    endpoint: &str,
+    token: &str,
+) -> io::Result<()> {
     let record = serde_json::json!({
         "transport": "streamable-http",
         "endpoint": endpoint,
+        "token": token,
     });
     writeln!(output, "{record}")?;
     output.flush()
@@ -123,15 +130,16 @@ mod tests {
     }
 
     #[test]
-    fn startup_record_is_single_line_json_with_endpoint_only() {
+    fn startup_record_is_single_line_json_with_endpoint_and_token() {
         let mut output = Vec::new();
         let endpoint = "http://127.0.0.1:43180/mcp";
-        write_http_startup_record(&mut output, endpoint).unwrap();
+        write_http_startup_record(&mut output, endpoint, "abc123").unwrap();
         let text = String::from_utf8(output).unwrap();
         assert_eq!(text.lines().count(), 1);
         let record: serde_json::Value = serde_json::from_str(text.trim()).unwrap();
         assert_eq!(record["transport"], "streamable-http");
         assert_eq!(record["endpoint"], endpoint);
-        assert!(record.get("token").is_none());
+        assert_eq!(record["token"], "abc123");
+        assert_eq!(record.as_object().unwrap().len(), 3);
     }
 }

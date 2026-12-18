@@ -105,3 +105,4 @@ footer { display: flex; justify-content: flex-end; padding-top: 20px; }
   transform: translateX(-50%); border: 5px solid transparent;
   border-bottom-color: CanvasText;
 }
+.connection small code.inline { display: inline; margin-top: 0; }

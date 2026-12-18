@@ -30,8 +30,10 @@ test('MCP catalog matches the current JS read descriptors and rejects unknown fi
   ])
   assert.ok(committed.every(tool => tool.inputSchema.additionalProperties === false))
   const commands = committed.find(tool => tool.name === 'mathboard_command')
-  assert.equal(commands.inputSchema.properties.method.enum.length, 16)
-  assert.ok(commands.inputSchema.properties.method.enum.includes('boards.delete'))
+  assert.equal(commands.inputSchema.properties.method.enum.length, 15)
+  // Archive only: agents cannot permanently delete boards.
+  assert.ok(!commands.inputSchema.properties.method.enum.includes('boards.delete'))
+  assert.ok(commands.inputSchema.properties.method.enum.includes('boards.archive'))
   assert.ok(commands.inputSchema.properties.method.enum.includes('create'))
   assert.equal(committed[0].inputSchema.properties.detail.default, 'summary')
   assert.deepEqual(committed[1].inputSchema.required, ['id'])
