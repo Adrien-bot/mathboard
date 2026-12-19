@@ -37,11 +37,14 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
  * the board is redrawn sharply once the zoom has settled.
  */
 
+import { strokePathIdentity, strokePathLength } from '../objects/strokeFreeze.js'
+
 export const TILE_SIZE = 512
 export const TILE_MIN_OBJECTS = 150
 export const ZOOM_SETTLE_MS = 180
 const MIN_TILES = 24
-const MAX_TILES = 160
+// About 1 MB per tile: keep at most ~64 MB of tiles beyond what the screen needs.
+const MAX_TILES = 64
 
 // ---------- pure helpers (unit tested) ----------
 
@@ -59,8 +62,9 @@ const SIGNATURE_KEYS = [
  * equal lists (sameSignature) when nothing visible changed.
  */
 export function objectSignature(object, out = []) {
-  for (const key of SIGNATURE_KEYS) out.push(object[key])
-  out.push(Array.isArray(object.path) ? object.path.length : -1)
+  // 'path' goes through strokePathIdentity so frozen strokes are not unfrozen.
+  for (const key of SIGNATURE_KEYS) out.push(key === 'path' ? strokePathIdentity(object) : object[key])
+  out.push(strokePathLength(object))
   out.push(Array.isArray(object.points) ? object.points.length : -1)
   // Objects with their own bitmap cache report changes through `dirty`.
   out.push(object.objectCaching ? object.dirty === true : null)
@@ -301,7 +305,8 @@ export class TiledBoardRenderer {
     const width = ctx.canvas.width, height = ctx.canvas.height
     const e = Math.round(m.e), f = Math.round(m.f)
     const view = visibleTiles(width, height, e, f, T)
-    this._budget = Math.min(MAX_TILES, Math.max(MIN_TILES, 3 * (view.i1 - view.i0 + 1) * (view.j1 - view.j0 + 1)))
+    const visible = (view.i1 - view.i0 + 1) * (view.j1 - view.j0 + 1)
+    this._budget = Math.max(visible + 2 * (view.i1 - view.i0 + view.j1 - view.j0 + 4), Math.min(MAX_TILES, Math.max(MIN_TILES, 3 * visible)))
 
     // Zooming: stretch the tiles of the last settled zoom until the zoom
     // settles, instead of redrawing every tile at each wheel step.

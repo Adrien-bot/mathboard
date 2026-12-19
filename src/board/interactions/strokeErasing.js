@@ -17,6 +17,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+import { isFrozenStroke } from '../objects/strokeFreeze.js';
 import { Path, Point, util } from 'fabric';
 import { ensureMathBoardObjectId } from '../ids.js';
 
@@ -97,8 +98,11 @@ export function flattenPathCommands(commands, step) {
 
 /** Only plain pen strokes in absolute, simple commands can be cut. */
 export function isCuttableStroke(object) {
-  if (!object?.isType?.('Path') || !Array.isArray(object.path)) return false;
+  if (!object?.isType?.('Path')) return false;
   if (object.fill && object.fill !== 'transparent') return false;
+  // Frozen strokes only ever hold M, L, Q, C and Z: no need to unfreeze to check.
+  if (isFrozenStroke(object)) return true;
+  if (!Array.isArray(object.path)) return false;
   return object.path.every((command) => ['M', 'L', 'Q', 'C', 'Z'].includes(command[0]));
 }
 
