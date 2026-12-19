@@ -126,6 +126,21 @@ export class BoardCommitter {
       return false
     }
   }
+
+  /**
+   * Records a change Fabric already made on screen (a drag, resize or text
+   * edit) as one undo step. Nothing to apply or roll back.
+   *
+   * @returns {boolean} whether the step was recorded
+   */
+  commitApplied(canvas, command, { effect } = {}) {
+    try {
+      return this.commit({ canvas, change: () => {}, command, rollback: () => {}, effect })
+    } catch (error) {
+      if (!(error instanceof HistoryRefusedError)) console.error('Board edit could not be recorded.', error)
+      return false
+    }
+  }
 }
 
 function runSafely(callback, message) {

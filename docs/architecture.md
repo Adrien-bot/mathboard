@@ -13,9 +13,11 @@ App.vue ── props/events ──> ToolRail.vue (tools, colours, line style)
 BoardCanvas.vue ── creates the Fabric canvas, routes pointer/keyboard events to tools
    │
    ├─ Tools ............ board/tools/createBoardTools.js (one BoardTool per rail button)
-   ├─ Changes .......... BoardSelectionEditor  (group, delete, duplicate, recolour, restyle)
-   │                     BoardInsertionEditor  (stamps, pictures)
-   │                     BoardCommandApi       (create/update/delete by id: UI dialogs, agent, MCP)
+   ├─ Changes .......... BoardSelectionEditor  (group, delete, duplicate, recolour, restyle, picture lock)
+   │                     BoardInsertionEditor  (stamps, pictures, formulas and graphs from dialogs)
+   │                     BoardModifyController (drags, resizes, text edits -> undo steps)
+   │                     BoardCommandApi       (create/update/delete by id: UI dialogs, agent, MCP),
+   │                                           handed out by BoardCommandApiRegistry
    │                          │
    │                          v
    │                     BoardCommitter ──> BoardHistory (undo/redo log)
@@ -23,6 +25,7 @@ BoardCanvas.vue ── creates the Fabric canvas, routes pointer/keyboard events
    │                     BoardViewportController (size, zoom, view centre)
    │                     BoardSelectionPanelController (floating action panel)
    │                     BoardEndpointHandles (line/arrow endpoint handles)
+   │                     installBigBoardCaches (tiles, spatial index, stroke freezer)
    ├─ Saved board ...... BoardSessionService ──> BoardPersistenceService (autosave, IndexedDB)
    │                                         ──> BoardLibraryService (library actions)
    │                                         ──> BoardSyncService (fork: cloud sync)
@@ -40,9 +43,11 @@ Every change to the board, from the UI or from an agent, goes through
 3. if anything fails, roll the change back and rethrow,
 4. then refresh the screen, run the caller's `present` step and report analytics.
 
-`commitAdded()` is the short form for "an object was just added to the canvas"
-(pen strokes, shapes, text, stamps, pictures). Never call `history.record()`
-from new code.
+Two short forms:
+- `commitAdded()`: an object was just added to the canvas (pen strokes, shapes, text, stamps, pictures);
+- `commitApplied()`: Fabric already changed the objects on screen (drags, resizes, text edits).
+
+Never call `history.record()` from new code.
 
 UI and agent edits differ in only one way, on purpose: grouping a selection
 from the UI keeps the user's selection, while the agent API groups by ids.
@@ -51,15 +56,18 @@ from the UI keeps the user's selection, while the agent API groups by ids.
 
 | Module | Job | Folder |
 |---|---|---|
-| `BoardCanvas` | Fabric canvas, event routing, wiring the services | `src/components/` |
+| `BoardCanvas` | Fabric canvas, the table of Fabric listeners, wiring the services | `src/components/` |
 | `ToolRail` | tool buttons, palette, line style; emits choices only | `src/components/` |
 | `BoardCommitter` | apply + record + roll back, for every change | `src/board/` |
 | `BoardHistory` | undo/redo command log | `src/history/` |
 | `BoardCommandApi` | commands by id and spec on the open board | `src/board/` |
 | `BoardStoredCommandApi` | the same commands on saved boards by id (desktop, MCP) | `src/board/` |
-| `BoardSelectionEditor` | edits on the current selection | `src/board/selection/` |
+| `BoardSelectionEditor` | edits on the current selection, picture lock | `src/board/selection/` |
 | `BoardSelectionPanelController` | places or hides the floating selection panel | `src/board/selection/` |
-| `BoardInsertionEditor` | stamps and pictures, one undo step each | `src/board/insertion/` |
+| `BoardInsertionEditor` | stamps, pictures, formulas and graphs, one undo step each | `src/board/insertion/` |
+| `BoardModifyController` | snapshots drags and text edits, commits one modify step | `src/board/interactions/` |
+| `BoardCommandApiRegistry` | one command API per channel; request-bound agent APIs; stored-board API | `src/board/agent/` |
+| `installBigBoardCaches` | tiles, spatial index, stroke freezer for big boards | `src/board/viewport/` |
 | `BoardInkService` | theme background, brush, AUTO ink, selection chrome | `src/board/presentation/` |
 | `BoardViewportController` | canvas size, zoom, view centre | `src/board/viewport/` |
 | `BoardEndpointHandles` | endpoint handles for a selected line or arrow | `src/board/geometry/` |

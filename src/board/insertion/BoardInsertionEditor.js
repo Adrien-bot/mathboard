@@ -23,12 +23,16 @@ import { StampError, decodeStampString, materializeStampDocument } from '../../s
 import { resolveStampRoot } from '../../stamps/resolveStampRoot.js'
 import { buildImageObject } from '../../images/BoardImage.js'
 import { fitImageScale } from '../../images/imageSpec.js'
+import { plotSemanticProps } from '../../plots/plotSpec.js'
+import { getMathBoardObjectId } from '../ids.js'
+import { BOARD_COMMAND_API_ERROR_CODES } from '../BoardCommandApiError.js'
 
 const NOT_READY = Object.freeze({ ok: false, message: 'Board is not ready.' })
 
 /**
  * Puts finished content on the board as one undo step each: stamps (built-in
- * kits, custom stamps, shared links) and pictures.
+ * kits, custom stamps, shared links), pictures, and formulas and graphs from
+ * their dialogs (those go through BoardCommandApi).
  *
  * Every insertion is asynchronous (decoding, formula rendering, image
  * loading), so each one checks the board is still the same before adding.
@@ -47,8 +51,13 @@ export class BoardInsertionEditor {
    * @param {() => void} options.clearBoard removes everything and resets history
    * @param {(object: object, options: object) => boolean} options.commitAdded records an added object
    * @param {() => void} options.refreshSelectionPanel
+   * @param {() => import('../BoardCommandApi.js').BoardCommandApi} options.getCommandApi the UI's command API
+   * @param {() => {width: number, height: number}} options.getLayoutSafeArea visible board area not covered by toolbars
+   * @param {(type: string) => object} options.getCreationInk toolbar colour props for a new element
+   * @param {(mode: 'create'|'edit') => void} options.onFormulaRenderFailed analytics
    */
-  constructor({ getCanvas, readiness, kindRegistry, ink, viewCenter, buildFormula, isSelectionTool, clearBoard, commitAdded, refreshSelectionPanel }) {
+  constructor({ getCanvas, readiness, kindRegistry, ink, viewCenter, buildFormula, isSelectionTool, clearBoard, commitAdded, refreshSelectionPanel,
+    getCommandApi, getLayoutSafeArea, getCreationInk, onFormulaRenderFailed }) {
     this._getCanvas = getCanvas
     this._readiness = readiness
     this._kinds = kindRegistry
@@ -59,6 +68,51 @@ export class BoardInsertionEditor {
     this._clearBoard = clearBoard
     this._commitAdded = commitAdded
     this._refreshSelectionPanel = refreshSelectionPanel
+    this._getCommandApi = getCommandApi
+    this._getLayoutSafeArea = getLayoutSafeArea
+    this._getCreationInk = getCreationInk
+    this._onFormulaRenderFailed = onFormulaRenderFailed
+  }
+
+  /** A formula from the formula dialog, in the toolbar colour. Returns false if it could not be rendered. */
+  async insertFormula(latex, position) {
+    const spec = { type: 'formula', latex, left: position.x, top: position.y, ...this._getCreationInk('formula') }
+    return this._renderFormula('create', () => this._getCommandApi().create(spec, { select: true }))
+  }
+
+  /** New LaTeX for a formula already on the board. Returns false if it could not be rendered. */
+  async replaceFormula(formula, latex) {
+    if (!formula || !this._getCanvas()) return false
+    return this._renderFormula('edit', () => this._getCommandApi().update(getMathBoardObjectId(formula), { latex }))
+  }
+
+  /**
+   * A graph from the graph dialog: updates graph `id`, or inserts a new one
+   * at `position`, scaled down to fit the visible board.
+   */
+  async savePlot(spec, id, position) {
+    const api = this._getCommandApi()
+    const props = plotSemanticProps(spec)
+    if (id) return api.update(id, props, { select: true })
+    if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.y)) {
+      throw new Error('Choose a point on the board before inserting a graph.')
+    }
+    const safe = this._getLayoutSafeArea()
+    const zoom = this._getCanvas().getZoom()
+    const scale = Math.min(1,
+      Math.max(0.05, (safe.width - 32) / (spec.frame.width * zoom)),
+      Math.max(0.05, (safe.height - 32) / (spec.frame.height * zoom)))
+    return api.create({ type: 'plot', ...props, scaleX: scale, scaleY: scale, left: position.x, top: position.y }, { select: true })
+  }
+
+  async _renderFormula(mode, run) {
+    try {
+      await run()
+      return true
+    } catch (error) {
+      if (error.code === BOARD_COMMAND_API_ERROR_CODES.FORMULA_RENDER_FAILED) this._onFormulaRenderFailed(mode)
+      return false
+    }
   }
 
   /** Adds a stamp as one group, at `at` or the view centre. */

@@ -112,3 +112,11 @@ test('commitAdded refuses an object that is not on the canvas', () => {
   const { instance } = committer()
   assert.equal(instance.commitAdded(fakeCanvas([]), { id: 'missing' }), false)
 })
+
+test('commitApplied records a change Fabric already made, and reports false when history refuses it', () => {
+  const { instance, log } = committer()
+  assert.equal(instance.commitApplied(fakeCanvas(), { type: 'modify', entries: [] }, { effect: { kind: 'text_edit' } }), true)
+  assert.deepEqual(log.filter(([step]) => step !== 'suspended'), [['record', 'modify'], ['committed', 'text_edit']])
+  const refused = new BoardCommitter({ recordCommand: () => false })
+  assert.equal(refused.commitApplied(fakeCanvas(), { type: 'modify', entries: [] }), false)
+})
