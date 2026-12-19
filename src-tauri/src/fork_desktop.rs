@@ -132,6 +132,16 @@ pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &tauri::Win
     if window.label() != "main" {
         return;
     }
+    // The MCP settings window only hides when closed, so it can outlive the
+    // board window and keep the process alive with nothing on screen. A
+    // second launch would then hand off to that process and show nothing.
+    // The board window is the app: once it is gone, quit.
+    if let tauri::WindowEvent::Destroyed = event {
+        let app = window.app_handle();
+        allow_exit(app);
+        app.exit(0);
+        return;
+    }
     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
         let app = window.app_handle().clone();
         if app
