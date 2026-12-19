@@ -60,7 +60,7 @@ import { migrateBoardDocument } from '../board/persistence/migrateBoardDocument.
 import { validateBoardDocument, boardDocumentVersionForObjects, BOARD_DOCUMENT_FORMAT } from '../board/persistence/schema.js'
 import { createBoardGridPattern } from '../board/presentation/createBoardGridPattern.js'
 import { applyBoardTheme, prepareObjectForDisplay } from '../board/presentation/boardRendering.js'
-import { BOARD_THEMES, cycleBoardTheme, loadThemePreferences, uiThemeForBoardTheme } from '../config/themes.js'
+import { BOARD_THEMES, applyPageBackground, cycleBoardTheme, loadThemePreferences, uiThemeForBoardTheme } from '../config/themes.js'
 import { buildFormulaFromSemanticSpec } from '../formulas/buildFormulaFromSemanticSpec.js'
 import { MIN_BOARD_ZOOM, MAX_BOARD_ZOOM, wheelZoomLevel } from '../board/viewport/wheelZoom.js'
 import { applyBoardPatch } from './liveDiff.js'
@@ -160,6 +160,7 @@ export default {
     },
   },
   mounted() {
+    applyPageBackground(this.themeName)
     this.canvas = markRaw(new StaticCanvas(this.$refs.boardCanvas, {
       selection: false,
       renderOnAddRemove: false,
@@ -302,6 +303,7 @@ export default {
     },
     cycleTheme() {
       this.themeName = cycleBoardTheme(this.themeName)
+      applyPageBackground(this.themeName)
       this.canvas.backgroundColor = createBoardGridPattern(BOARD_THEMES[this.themeName])
       this.objects.forEach(object => this.applyTheme(object))
       this.canvas.requestRenderAll()

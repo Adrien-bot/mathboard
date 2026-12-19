@@ -108,6 +108,19 @@ export function normalizeBoardTheme(value) {
     : DEFAULT_BOARD_THEME;
 }
 
+/**
+ * Paint the page itself in the board colour. When the browser viewport grows
+ * (Firefox toolbar hidden, window resized) it paints the new strip before the
+ * resize handler enlarges the canvas; without this the strip flashes white.
+ */
+export function applyPageBackground(boardTheme, doc = globalThis.document) {
+  const root = doc?.documentElement;
+  if (!root) return;
+  const name = normalizeBoardTheme(boardTheme);
+  root.style.backgroundColor = BOARD_THEMES[name].background;
+  root.style.colorScheme = name === 'light' ? 'light' : 'dark';
+}
+
 function readStoredValue(key) {
   try {
     return window.localStorage.getItem(key);
