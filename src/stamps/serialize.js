@@ -19,7 +19,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { BoardObjectPolicy } from '../board/BoardObjectPolicy.js'
 import { readSemanticBoardObject, toStampNode } from '../board/objects/serialize.js'
-import { STAMP_VERSION, STAMP_PLOT_VERSION, STAMP_MATRIX_VERSION, STAMP_ERROR_CODES, StampError } from './schema.js'
+import { STAMP_VERSION, STAMP_ERROR_CODES, StampError } from './schema.js'
+import { formatVersionFor } from '../board/kinds/index.js'
 import { encodeStampDocument } from './encode.js'
 
 const boardObjectPolicy = new BoardObjectPolicy()
@@ -76,10 +77,7 @@ export function stampDocumentFromObjects(objects) {
       'Pictures cannot go into a selection link. Use Share board to send a board with pictures.')
   }
   const nodes = objects.map((object) => serializeFabricObject(object))
-  const hasType = (items, type) => items.some((node) => node.type === type
-    || (node.type === 'group' && hasType(node.objects, type)))
-  const version = hasType(nodes, 'matrix') ? STAMP_MATRIX_VERSION
-    : hasType(nodes, 'plot') ? STAMP_PLOT_VERSION : STAMP_VERSION
+  const version = formatVersionFor(nodes, 'stamp', STAMP_VERSION)
   return {
     version,
     objects: nodes,

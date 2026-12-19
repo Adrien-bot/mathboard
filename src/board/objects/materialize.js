@@ -17,10 +17,9 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-import { Rect, Circle, Ellipse, Polygon, Line, Path, IText, Textbox, Group } from 'fabric'
-import { ArrowObject } from './ArrowObject.js'
 import { ensureMathBoardObjectId } from '../ids.js'
-import { STYLE_KEYS, TEXT_KEYS, TRANSFORM_KEYS } from './constants.js'
+import { nodeTypeDefinition } from '../kinds/index.js'
+import { STYLE_KEYS, TRANSFORM_KEYS } from './constants.js'
 
 function pickDefined(source, keys) {
   const out = {}
@@ -49,18 +48,6 @@ function applyInkMetadata(object, node) {
   }
   if (node.mathboardRenderedInkIsLight !== undefined) {
     object.mathboardRenderedInkIsLight = node.mathboardRenderedInkIsLight
-  }
-}
-
-/**
- * Formula rematerialization: keep AUTO/FIXED ink mode, but never restore
- * `mathboardRenderedInkIsLight`. That polarity describes the bitmap just
- * produced by the current renderer; a stale Stamp value would make syncInk()
- * invert an already-correct image on cross-theme import.
- */
-function applyFormulaInkMetadata(object, node) {
-  if (node.mathboardInkMode !== undefined) {
-    object.mathboardInkMode = node.mathboardInkMode
   }
 }
 
@@ -93,135 +80,19 @@ export async function materializeBoardObject(node, options = {}) {
     throw new Error('Formula builder is required.')
   }
 
-  const transform = pickDefined(node, TRANSFORM_KEYS)
-  const style = pickStyle(node)
-  // Pencil strokes omit fill historically; Fabric Path would otherwise paint solid black.
-  if (node.type === 'path' && style.fill === undefined) {
-    style.fill = null
-  }
-
-  let object
-  switch (node.type) {
-    case 'rect': {
-      object = new Rect({
-        ...style,
-        ...transform,
-        width: node.width ?? 0,
-        height: node.height ?? 0,
-        ...pickDefined(node, ['rx', 'ry']),
-      })
-      applyInkMetadata(object, node)
-      break
-    }
-    case 'circle': {
-      object = new Circle({
-        ...style,
-        ...transform,
-        radius: node.radius ?? 0,
-        strokeUniform: node.strokeUniform === true,
-      })
-      applyInkMetadata(object, node)
-      break
-    }
-    case 'ellipse': {
-      object = new Ellipse({ ...style, ...transform, rx: node.rx, ry: node.ry, strokeUniform: node.strokeUniform === true })
-      applyInkMetadata(object, node)
-      break
-    }
-    case 'polygon': {
-      object = new Polygon(node.points.map(({ x, y }) => ({ x, y })), { ...style, ...transform })
-      applyInkMetadata(object, node)
-      break
-    }
-    case 'arrow': {
-      object = new ArrowObject([], { ...style, ...transform, ...pickDefined(node, ['x1', 'y1', 'x2', 'y2', 'headLength', 'headWidth']) })
-      applyInkMetadata(object, node)
-      break
-    }
-    case 'line': {
-      object = new Line([node.x1, node.y1, node.x2, node.y2], {
-        ...style,
-        ...transform,
-      })
-      applyInkMetadata(object, node)
-      break
-    }
-    case 'path': {
-      object = new Path(node.path, {
-        ...style,
-        ...transform,
-      })
-      // Finite input coordinates may still overflow Fabric's bounds calculation.
-      if (['left', 'top', 'width', 'height'].some(key => !Number.isFinite(object[key]))) {
-        disposeMaterializedObject(object)
-        throw new Error('Path bounds must be finite.')
-      }
-      applyInkMetadata(object, node)
-      break
-    }
-    case 'text': {
-      const textProps = pickDefined(node, TEXT_KEYS)
-      const props = { ...style, ...transform, fontFamily: 'Arial', ...textProps }
-      object = node.width === undefined ? new IText(node.text, props)
-        : new Textbox(node.text, { ...props, width: node.width })
-      applyInkMetadata(object, node)
-      break
-    }
-    case 'plot': {
-      const buildPlot = options.buildPlot
-        || (await import('../../plots/buildPlotObject.js')).buildPlotObject
-      object = await buildPlot(node)
-      break
-    }
-    case 'matrix': {
-      const [{ buildMatrixObject }, { whenMatrixFontsReady }] = await Promise.all([
-        import('../../matrices/MatrixObject.js'),
-        import('../../matrices/matrixFontRegistry.js'),
-      ])
-      await whenMatrixFontsReady()
-      object = buildMatrixObject(node)
-      break
-    }
-    case 'image': {
-      const { buildImageObject } = await import('../../images/BoardImage.js')
-      object = await buildImageObject(node, options.loadImage ? { loadImage: options.loadImage } : undefined)
-      break
-    }
-    case 'formula': {
-      object = await buildFormula({
-        latex: node.latex,
-        ...transform,
-        ...style,
-        mathboardInkMode: node.mathboardInkMode,
-      })
-      if (!object) {
-        throw new Error('Formula render failed.')
-      }
-      applyFormulaInkMetadata(object, node)
-      break
-    }
-    case 'group': {
-      const children = []
-      try {
-        for (const child of node.objects || []) {
-          children.push(await materializeBoardObject(child, options))
-        }
-        object = new Group(children, {
-          ...transform,
-          ...style,
-          subTargetCheck: false,
-          interactive: false,
-        })
-      } catch (error) {
-        children.forEach(child => disposeMaterializedObject(child))
-        throw error
-      }
-      applyInkMetadata(object, node)
-      break
-    }
-    default:
-      throw new Error(`Cannot materialize type "${node.type}".`)
-  }
+  const nodeType = nodeTypeDefinition(node.type)
+  if (!nodeType) throw new Error(`Cannot materialize type "${node.type}".`)
+  // Each node type builds its own Fabric object (see board/kinds/index.js).
+  let object = nodeType.materialize(node, {
+    transform: pickDefined(node, TRANSFORM_KEYS),
+    style: pickStyle(node),
+    options,
+    applyInk: (target) => applyInkMetadata(target, node),
+    materializeChild: (child) => materializeBoardObject(child, options),
+    dispose: (target) => disposeMaterializedObject(target),
+  })
+  // Synchronous builders (shapes, text, paths) add no extra microtask, as before.
+  if (typeof object?.then === 'function') object = await object
 
   applyIdentity(object, node, options)
   return object

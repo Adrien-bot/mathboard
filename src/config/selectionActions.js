@@ -25,21 +25,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
 import { BoardObjectPolicy } from '../board/BoardObjectPolicy.js'
+import { kindDefinition } from '../board/kinds/index.js'
+import {
+  ACTION_DELETE, ACTION_DUPLICATE, ACTION_GROUP, ACTION_IMAGE_UNLOCK, ACTION_SAVE_STAMP,
+} from './selectionActionIds.js'
 
-export const ACTION_EDIT = 'edit'
-export const ACTION_DUPLICATE = 'duplicate'
-export const ACTION_DELETE = 'delete'
-export const ACTION_GROUP = 'group'
-export const ACTION_UNGROUP = 'ungroup'
-export const ACTION_MATRIX_BORDER = 'matrix-border'
-export const ACTION_MATRIX_TO_FORMULA = 'matrix-to-formula'
-export const ACTION_MATRIX_ADD_ROW = 'matrix-add-row'
-export const ACTION_MATRIX_REMOVE_ROW = 'matrix-remove-row'
-export const ACTION_MATRIX_ADD_COLUMN = 'matrix-add-column'
-export const ACTION_MATRIX_REMOVE_COLUMN = 'matrix-remove-column'
-export const ACTION_IMAGE_LOCK = 'image-lock'
-export const ACTION_IMAGE_UNLOCK = 'image-unlock'
-export const ACTION_SAVE_STAMP = 'save-stamp'
+export * from './selectionActionIds.js'
 
 /** Panels with more actions than this use two columns. */
 export const PANEL_SINGLE_COLUMN_MAX = 5
@@ -68,29 +59,24 @@ export function selectionKind(object) {
   return boardObjectPolicy.kindOf(object)
 }
 
-/** Every selection that can become a stamp offers "Save as stamp" (pictures cannot). */
+/**
+ * Buttons for a selection kind. Each kind lists its own (board/kinds); every
+ * selection that can become a stamp also offers "Save as stamp".
+ */
 export function selectionActions(kind) {
-  const actions = baseSelectionActions(kind)
-  if (!kind || kind === 'image' || kind === 'unknown') return actions
+  if (!kind) return []
+  if (kind === 'activeSelection') return [ACTION_GROUP, ACTION_DUPLICATE, ACTION_SAVE_STAMP, ACTION_DELETE]
+  const definition = kindDefinition(kind)
+  if (!definition) return [ACTION_DUPLICATE, ACTION_DELETE]
+  const actions = [...definition.selectionActions]
+  if (!canBeStamped(definition)) return actions
   const deleteAt = actions.indexOf(ACTION_DELETE)
   return [...actions.slice(0, deleteAt), ACTION_SAVE_STAMP, ...actions.slice(deleteAt)]
 }
 
-function baseSelectionActions(kind) {
-  if (!kind) return []
-  if (kind === 'formula' || kind === 'plot') return [ACTION_EDIT, ACTION_DUPLICATE, ACTION_DELETE]
-  if (kind === 'matrix') {
-    return [
-      ACTION_MATRIX_BORDER, ACTION_MATRIX_TO_FORMULA,
-      ACTION_MATRIX_ADD_ROW, ACTION_MATRIX_REMOVE_ROW,
-      ACTION_MATRIX_ADD_COLUMN, ACTION_MATRIX_REMOVE_COLUMN,
-      ACTION_DUPLICATE, ACTION_DELETE,
-    ]
-  }
-  if (kind === 'image') return [ACTION_IMAGE_LOCK, ACTION_DUPLICATE, ACTION_DELETE]
-  if (kind === 'activeSelection') return [ACTION_GROUP, ACTION_DUPLICATE, ACTION_DELETE]
-  if (kind === 'group') return [ACTION_UNGROUP, ACTION_DUPLICATE, ACTION_DELETE]
-  return [ACTION_DUPLICATE, ACTION_DELETE]
+/** A kind can go into a stamp when all its node types are allowed in stamps (pictures are not). */
+function canBeStamped(definition) {
+  return Object.values(definition.nodeTypes).every((nodeType) => nodeType.since.stamp !== null)
 }
 
 export function selectionMeta(object) {
