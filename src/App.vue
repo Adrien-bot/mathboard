@@ -158,7 +158,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     />
 
     <TexifyReviewPanel v-if="texifyReview && !texifyReview.editing" :review="texifyReview" :settings="texifySettings" :corrections="texifyCorrections"
-      @accept="acceptTexify" @retry="retryTexify" @edit="onEditTexify" @cancel="cancelTexify" @recheck-device="onRecheckTexifyDevice" />
+      @accept="acceptTexify" @retry="retryTexify" @edit="onEditTexify" @cancel="cancelTexify" />
 
     <PlotModal v-if="showPlotModal" :board-theme="boardTheme" :initial-spec="editingPlotSpec" :busy="plotBusy" :commit-error="plotError"
       @close="closePlotModal" @submit-plot="onSubmitPlot" />
@@ -1158,7 +1158,6 @@ export default {
       pictureInputRef, pictureDropActive, pictureBusy, pdfPicker, openPicturePicker, onPicturePicked, insertPdfPage, cancelPdfPicker,
       liveState, liveAvailable, liveActive, startLive, stopLive, notifyLiveDocumentChanged, onActiveBoardChangedLive, setLiveAllowDrawing, sendLiveLaserPoint,
       texifyReview, texifySettings, texifyCorrections,
-      onRecheckTexifyDevice: () => texifyService?.recheckDevice(),
       onTexifyRegion, onTexifyEmpty, acceptTexify, retryTexify, cancelTexify, onEditTexify,
       desktopRuntime,
       boardSessionReady,

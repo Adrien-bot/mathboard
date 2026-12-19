@@ -25,8 +25,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <span>On this device <small>free, private</small></span>
       </label>
       <p v-if="draft.engine === ENGINES.TEXO" class="texify-settings-note">
-        {{ deviceLabel }}
-        <button type="button" class="texify-settings-link" @click="recheckDevice">Check again</button>
+        Runs on the processor.
       </p>
       <label class="texify-settings-choice">
         <input v-model="draft.engine" type="radio" :value="ENGINES.MYSCRIPT">
@@ -72,14 +71,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script>
 import { downloadTextFile } from '../platform/downloadFile.js'
-import { MYSCRIPT_KEY_SOURCES, TEXIFY_ENGINE_IDS, TEXO_DEVICES } from '../texify/texifySettings.js'
+import { MYSCRIPT_KEY_SOURCES, TEXIFY_ENGINE_IDS } from '../texify/texifySettings.js'
 import { hasSiteMyScriptKeys } from '../texify/engines/MyScriptEngine.js'
-
-const DEVICE_LABELS = Object.freeze({
-  [TEXO_DEVICES.AUTO]: 'Runs on the processor or graphics card, whichever is faster here.',
-  [TEXO_DEVICES.WASM]: 'Runs on the processor.',
-  [TEXO_DEVICES.WEBGPU]: 'Runs on the graphics card (WebGPU).',
-})
 
 const EDITABLE = Object.freeze(['engine', 'myscriptKeySource', 'myscriptRelayPassphrase',
   'myscriptApplicationKey', 'myscriptHmacKey', 'saveCorrections'])
@@ -91,7 +84,6 @@ export default {
     settings: { type: Object, required: true },
     corrections: { type: Object, default: null },
   },
-  emits: ['recheck-device'],
   setup() {
     return { ENGINES: TEXIFY_ENGINE_IDS, KEY_SOURCES: MYSCRIPT_KEY_SOURCES }
   },
@@ -104,7 +96,6 @@ export default {
     }
   },
   computed: {
-    deviceLabel() { return DEVICE_LABELS[this.draft.texoDevice] },
     usesSiteKeys() { return this.draft.myscriptKeySource === MYSCRIPT_KEY_SOURCES.SITE },
     correctionsLabel() {
       const n = this.correctionCount
@@ -127,10 +118,6 @@ export default {
     }
   },
   methods: {
-    recheckDevice() {
-      this.$emit('recheck-device')
-      this.draft = { ...this.settings.get() }
-    },
     async refreshCorrections() {
       try { this.correctionCount = this.corrections ? await this.corrections.countEdited() : 0 } catch { this.correctionCount = 0 }
     },
