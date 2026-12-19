@@ -18,7 +18,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
 import { Canvas } from 'fabric'
-import { BoardController } from './BoardController.js'
+import { BoardCommandApi } from './BoardCommandApi.js'
 import { executeDesktopBoardCommand, getDesktopBoardMethods } from './agent/desktop-commands.js'
 import { boardCommandMutatesBoard } from './agent/command-registry.js'
 import { materializeBoardDocument } from './persistence/materializeBoardDocument.js'
@@ -63,9 +63,14 @@ function collectObject(owned, object) {
   object.getObjects?.().forEach(child => collectObject(owned, child))
 }
 
-/** Internal, request-scoped BoardDocument executor. No native or MCP ingress. */
-export class BoardDocumentCommandService {
-  constructor({ repository, boardObjectPolicy, lifecycle, getActiveBoardId,
+/**
+ * The agent command API for saved boards, addressed by board id: runs the
+ * same commands as BoardCommandApi on the open board, or on a stored board
+ * that is not open (desktop app). Internal and request-scoped; the MCP and
+ * desktop transports call it, never the UI.
+ */
+export class BoardStoredCommandApi {
+  constructor({ repository, boardKindRegistry, lifecycle, getActiveBoardId,
     getActiveController, getActiveRevision = () => null,
     getActiveChangeVersion = () => null, getActiveCommitSequence = () => null,
     flushActiveThrough = async () => {},
@@ -73,7 +78,7 @@ export class BoardDocumentCommandService {
     prepareCreatedObject = () => {}, prepareUpdatedObject = () => {},
     onCommittedOperation = () => {}, now = () => new Date().toISOString() }) {
     this._repository = repository
-    this._policy = boardObjectPolicy
+    this._policy = boardKindRegistry
     this._lifecycle = lifecycle
     this._getActiveBoardId = getActiveBoardId
     this._getActiveController = getActiveController
@@ -221,9 +226,9 @@ export class BoardDocumentCommandService {
       materialized.objects.forEach(object => collectObject(owned, object))
       guard()
       canvas.insertAt(0, ...materialized.objects)
-      const controller = new BoardController({
+      const controller = new BoardCommandApi({
         getCanvas: () => canvas,
-        boardObjectPolicy: this._policy,
+        boardKindRegistry: this._policy,
         buildFormula: spec => this._renderFormula(spec, guard, context, expiresAtMs),
         buildPlot,
         pushHistoryCommand: commandEntry => { history.push(commandEntry); return true },
@@ -250,7 +255,7 @@ export class BoardDocumentCommandService {
           selection: { ids: [] } }
       }
       if (!history.length) return result
-      const document = serializeBoardDocument({ canvas, boardObjectPolicy: this._policy,
+      const document = serializeBoardDocument({ canvas, boardKindRegistry: this._policy,
         title: materialized.document.title })
       guard()
       const updatedAt = this._now()

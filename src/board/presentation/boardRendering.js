@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 */
 
 // Display setup shared by every page that draws board objects: the editor
-// (DrawBoard) and the read-only live viewer. Keeping it in one place means a
+// (BoardCanvas) and the read-only live viewer. Keeping it in one place means a
 // new object type or font only has to be wired once to look the same in both.
 
 import { syncObjectAutoInk } from '../../config/colors.js'
@@ -21,18 +21,18 @@ export function installBoardRendering() {
  * Recolor objects drawn with the board default ink for the given theme, walking
  * into permanent Groups and ActiveSelections (stamp kits) but not into formulas.
  */
-export function applyBoardTheme(object, theme, { formulaRenderer, boardObjectPolicy }) {
+export function applyBoardTheme(object, theme, { formulaRenderer, boardKindRegistry }) {
   if (!object) return
-  if (boardObjectPolicy.isBoardGroup(object) || boardObjectPolicy.isActiveSelection(object)) {
-    object.getObjects().forEach(child => applyBoardTheme(child, theme, { formulaRenderer, boardObjectPolicy }))
+  if (boardKindRegistry.isBoardGroup(object) || boardKindRegistry.isActiveSelection(object)) {
+    object.getObjects().forEach(child => applyBoardTheme(child, theme, { formulaRenderer, boardKindRegistry }))
     return
   }
-  syncObjectAutoInk(object, theme, { formulaRenderer, objectPolicy: boardObjectPolicy })
+  syncObjectAutoInk(object, theme, { formulaRenderer, kindRegistry: boardKindRegistry })
 }
 
 /** Theme and rendering settings for an object about to be shown. */
 export function prepareObjectForDisplay(object, theme, services) {
   applyBoardTheme(object, theme, services)
-  configureStrokeRendering(object, services.boardObjectPolicy)
+  configureStrokeRendering(object, services.boardKindRegistry)
   return object
 }

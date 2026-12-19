@@ -18,7 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 import { TexifyGesture } from './TexifyGesture.js'
-import { BOARD_OBJECT_KINDS } from '../BoardObjectPolicy.js'
+import { BOARD_OBJECT_KINDS } from '../BoardKindRegistry.js'
 import { ensureMathBoardObjectId } from '../ids.js'
 import { sceneBoxToViewport } from '../../config/selectionActions.js'
 import { captureInk, collectInkStrokes, padBox, sameBox } from '../../texify/inkStrokes.js'
@@ -35,7 +35,7 @@ export class TexifyRegionController {
   /**
    * @param {object} options
    * @param {import('fabric').Canvas} options.canvas
-   * @param {import('../BoardObjectPolicy.js').BoardObjectPolicy} options.policy
+   * @param {import('../BoardKindRegistry.js').BoardKindRegistry} options.policy
    * @param {(overlay: {left: number, top: number, width: number, height: number, busy: boolean}|null) => void} options.onOverlay
    * @param {(region: {ids: string[]} & import('../../texify/TexifyService.js').TexifyInput) => void} options.onRegion
    * @param {() => void} options.onEmpty

@@ -1,6 +1,6 @@
 # Programmable object positioning
 
-`BoardController.create` and `createMany` default omitted `originX` and `originY`
+`BoardCommandApi.create` and `createMany` default omitted `originX` and `originY`
 to `left` and `top`, for every semantic type and recursively inside new groups.
 Explicit named origins (`left`/`center`/`right`, `top`/`center`/`bottom`) and
 finite numeric origins are preserved independently on each axis, including

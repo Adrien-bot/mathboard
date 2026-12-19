@@ -30,7 +30,7 @@ import { materializeBoardDocument } from '../src/board/persistence/materializeBo
 import { stampDocumentFromObjects } from '../src/stamps/serialize.js'
 import { materializeStampDocument } from '../src/stamps/materialize.js'
 import { makeControllerCanvas } from './helpers/controller-canvas.js'
-import { BoardObjectPolicy } from '../src/board/BoardObjectPolicy.js'
+import { BoardKindRegistry } from '../src/board/BoardKindRegistry.js'
 
 installFabricDomStub()
 
@@ -120,7 +120,7 @@ test('edited line geometry survives BoardDocument and Stamp materialization', as
   const wanted = at(obj, 'end').add(new Point(47, -38))
   lineGeometryAdapter.moveHandle(obj, 'end', wanted)
   const originalStart = at(obj, 'start')
-  const document = serializeBoardDocument({ canvas: makeControllerCanvas([obj]), boardObjectPolicy: new BoardObjectPolicy() })
+  const document = serializeBoardDocument({ canvas: makeControllerCanvas([obj]), boardKindRegistry: new BoardKindRegistry() })
   const restored = await materializeBoardDocument(document, { buildFormula: async () => null })
   near(at(restored.objects[0], 'end'), wanted)
   near(at(restored.objects[0], 'start'), originalStart)

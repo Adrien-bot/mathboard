@@ -10,7 +10,7 @@ import vue from '@vitejs/plugin-vue'
 import { createServer } from 'vite'
 import { createEmptyBoardDocument } from '../src/board/persistence/schema.js'
 import { executeDocumentCommand } from '../src/board/agent/document-commands.js'
-import { BoardObjectPolicy } from '../src/board/BoardObjectPolicy.js'
+import { BoardKindRegistry } from '../src/board/BoardKindRegistry.js'
 import { materializeBoardDocument } from '../src/board/persistence/materializeBoardDocument.js'
 import { BOARD_THEMES } from '../src/config/themes.js'
 
@@ -46,7 +46,7 @@ function boardDocument(title) {
 function makeViewer() {
   const viewer = { ...component.data(), ...component.methods }
   const objects = []
-  viewer.services = { boardObjectPolicy: new BoardObjectPolicy() }
+  viewer.services = { boardKindRegistry: new BoardKindRegistry() }
   viewer.boardRef = { id: 'A'.repeat(22), key: 'B'.repeat(43) }
   viewer.canvas = {
     backgroundColor: '#ffffff',
@@ -684,7 +684,7 @@ test('viewer theme changes preserve an AUTO rectangle with an explicitly absent 
 
   new BoardInkService({
     getTheme: () => BOARD_THEMES.dark,
-    objectPolicy: new BoardObjectPolicy(),
+    objectPolicy: new BoardKindRegistry(),
     formulaRenderer: { syncInk() {} },
   }).repaintObject(editorObjects[0])
 
@@ -702,7 +702,7 @@ test('viewer and editor recolor formulas only when their semantic ink mode is AU
   viewer.services.formulaRenderer.syncInk = formula => viewerSync.push(formula.mathboardInkMode)
   const editorInk = new BoardInkService({
     getTheme: () => BOARD_THEMES.dark,
-    objectPolicy: new BoardObjectPolicy(),
+    objectPolicy: new BoardKindRegistry(),
     formulaRenderer: { syncInk: formula => editorSync.push(formula.mathboardInkMode) },
   })
   const formula = { objectKind: 'formula', latex: 'x=2' }

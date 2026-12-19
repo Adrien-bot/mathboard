@@ -38,7 +38,7 @@ async function ready(page, request) {
 }
 async function runtime(page, action) {
   return page.evaluate(async (action) => {
-    const board = document.querySelector('#app').__vue_app__._instance.proxy.drawBoardRef.$.proxy
+    const board = document.querySelector('#app').__vue_app__._instance.proxy.boardCanvasRef.$.proxy
     const canvas = board.canvas
     if (action === 'remember') board._groupTestRoots = canvas.getObjects()
     if (action === 'remember-group') board._groupTestComposite = canvas.getObjects().at(-1)
@@ -54,12 +54,12 @@ async function runtime(page, action) {
     }
     if (action === 'restore-notify') board._notifyDocumentChanged = board._groupTestNotify
     const active = canvas.getActiveObject()
-    const flatten = (objects) => objects.flatMap((o) => board._boardObjectPolicy.isBoardGroup(o) ? flatten(o.getObjects()) : [o])
+    const flatten = (objects) => objects.flatMap((o) => board._kindRegistry.isBoardGroup(o) ? flatten(o.getObjects()) : [o])
     return {
       ids: canvas.getObjects().map((o) => o.mathboardId),
       matrices: flatten(canvas.getObjects()).map((o) => ({ id: o.mathboardId, matrix: o.calcTransformMatrix(),
         endpoints: o.isType('Line') ? [o.x1, o.y1, o.x2, o.y2] : null,
-        paints: board._boardObjectPolicy.isFormula(o) ? o.getObjects().flatMap((p) => [p.fill, p.stroke]).filter(Boolean) : [o.stroke],
+        paints: board._kindRegistry.isFormula(o) ? o.getObjects().flatMap((p) => [p.fill, p.stroke]).filter(Boolean) : [o.stroke],
       })),
       retained: board._groupTestRoots?.every((o) => flatten(canvas.getObjects()).includes(o)),
       sameGroup: board._groupTestComposite ? canvas.getObjects().includes(board._groupTestComposite) : null,

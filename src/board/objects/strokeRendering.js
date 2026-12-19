@@ -28,8 +28,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
  * directly. A stroke is a single short path, so drawing it directly is cheap.
  * Groups keep caching (their children then draw into the group's cache).
  */
-export function configureStrokeRendering(object, boardObjectPolicy) {
-  if (!object || !boardObjectPolicy.isPath(object)) return false
+export function configureStrokeRendering(object, boardKindRegistry) {
+  if (!object || !boardKindRegistry.isPath(object)) return false
   if (object.objectCaching !== false) {
     object.objectCaching = false
     object.dirty = true

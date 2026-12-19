@@ -14,7 +14,7 @@ Fork issue #33. Save drawings you reuse (a labelled triangle, a number line, a t
 
 - Format: each entry stores the same portable stamp string as a share link (`encodeObjectsAsStamp`, ADR 0003), so formulas keep their LaTeX and re-render on insert, and the 256 KB per-stamp cap applies.
 - Storage: `localStorage["mathboard.customStamps.v1"]` (`{ version: 1, stamps: [{ id: "custom:<uuid>", label, encoded, shortcut, createdAt }] }`). It belongs to the app, not to a board, so every board sees it. On desktop the WebView keeps localStorage in the app data folder, so stamps survive restarts and updates. Other open tabs pick up changes through the `storage` event.
-- Code: `src/stamps/customStamps.js` (library), `src/stamps/customStampStore.js` (reactive app instance), `src/stamps/stampShortcuts.js` (capture, matching, conflicts), `src/components/StampLibraryModal.vue` (save + settings), Stamps menu in `ToolsPanel.vue`, insertion in `DrawBoard.stampEncoding()` / `insertCustomStamp()`.
+- Code: `src/stamps/customStamps.js` (library), `src/stamps/customStampStore.js` (reactive app instance), `src/stamps/stampShortcuts.js` (capture, matching, conflicts), `src/components/StampLibraryModal.vue` (save + settings), Stamps menu in `ToolRail.vue`, insertion in `BoardCanvas.stampEncoding()` / `insertCustomStamp()`.
 - Not synced between devices yet (board sync only carries boards). Possible follow-up.
 
 Tests: `tests/customStamps.test.js`, `e2e/custom-stamps.spec.js`.

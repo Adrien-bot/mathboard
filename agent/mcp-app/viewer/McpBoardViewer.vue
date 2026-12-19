@@ -752,7 +752,7 @@ export default {
       const update = object => {
         syncObjectAutoInk(object, theme, {
           formulaRenderer: this.services.formulaRenderer,
-          objectPolicy: this.services.boardObjectPolicy,
+          objectPolicy: this.services.boardKindRegistry,
         })
         object.getObjects?.().forEach(update)
       }

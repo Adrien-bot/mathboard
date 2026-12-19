@@ -1,6 +1,6 @@
 # Local Board Controller
 
-`BoardController` is a Vue-independent application boundary for one live Fabric canvas. Fabric remains runtime state; the controller returns detached semantic data, never Fabric objects. DrawBoard owns its controller outside reactive `data()` and exposes it to internal adapters through `getBoardController()`.
+`BoardCommandApi` is a Vue-independent application boundary for one live Fabric canvas. Fabric remains runtime state; the controller returns detached semantic data, never Fabric objects. BoardCanvas owns its controller outside reactive `data()` and exposes it to internal adapters through `getBoardCommandApi()`.
 
 ## API
 
@@ -29,7 +29,7 @@ await board.delete(formula.id)
 
 Create always generates fresh IDs, including Board Group descendants. Caller-provided `id` values are replaced. Formula is atomic: renderer children are not semantic objects.
 
-The DrawBoard adapter applies board-default AUTO ink when `mathboardInkMode` is absent. Use `mathboardInkMode: 'fixed'` for explicit paint that must survive board theme changes. Formula uses one ink: fixed `fill` takes precedence over fixed `stroke`, and the chosen color is retained on the semantic root for replacement and reload. Selection chrome is runtime presentation, not controller semantics.
+The BoardCanvas adapter applies board-default AUTO ink when `mathboardInkMode` is absent. Use `mathboardInkMode: 'fixed'` for explicit paint that must survive board theme changes. Formula uses one ink: fixed `fill` takes precedence over fixed `stroke`, and the chosen color is retained on the semantic root for replacement and reload. Selection chrome is runtime presentation, not controller semantics.
 
 Coordinates may be omitted and Fabric defaults then apply. No auto-layout is promised. The next Semantic Auto-layout milestone will add measurement and placement between materialization and commit; use explicit coordinates in current adapters.
 
@@ -43,13 +43,13 @@ Unknown patch fields are rejected. Style updates follow the bounded [history-saf
 
 ## Integration and errors
 
-The constructor receives `getCanvas`, `boardObjectPolicy`, `buildFormula` and `pushHistoryCommand`; required `isMutationStable` is supplied by the interaction owner and defines the committed boundary; other callbacks provide history suppression, runtime decoration, selection-panel refresh and board ID. Formula UI create/edit routes through this same boundary; product analytics remains in DrawBoard. Other human gestures retain their existing Fabric/history paths.
+The constructor receives `getCanvas`, `boardKindRegistry`, `buildFormula` and `pushHistoryCommand`; required `isMutationStable` is supplied by the interaction owner and defines the committed boundary; other callbacks provide history suppression, runtime decoration, selection-panel refresh and board ID. Formula UI create/edit routes through this same boundary; product analytics remains in BoardCanvas. Other human gestures retain their existing Fabric/history paths.
 
-Mutations emit local history commands. DrawBoard composes a Vue-independent `BoardHistory` owner outside reactive state; its atomic `record` commits notify persistence exactly once (including a coalesced recolor). The controller restores canvas changes if this notification fails, while `BoardHistory` restores its command stack/cursor. Undo/redo replay retained Fabric objects and DrawBoard notifies persistence afterwards. The controller has no dependency on IndexedDB, analytics or Stamp, and no public `history: false`, networking, operation protocol or global `window` API.
+Mutations emit local history commands. BoardCanvas composes a Vue-independent `BoardHistory` owner outside reactive state; its atomic `record` commits notify persistence exactly once (including a coalesced recolor). The controller restores canvas changes if this notification fails, while `BoardHistory` restores its command stack/cursor. Undo/redo replay retained Fabric objects and BoardCanvas notifies persistence afterwards. The controller has no dependency on IndexedDB, analytics or Stamp, and no public `history: false`, networking, operation protocol or global `window` API.
 
-`BoardControllerError.code` is one of `board_not_ready`, `invalid_object_spec`, `object_not_found`, `nested_object_mutation_not_supported`, `invalid_object_patch`, `formula_render_failed`, `board_commit_failed`. Programmable mutations reject every unstable human gesture with `board_commit_failed`: shape drawing, Pencil strokes, pending transforms, uncommitted Text and live Text editing. Stability is checked before work and again before the live commit, including after asynchronous Formula rendering. Finish the gesture before retrying. App blocks pointer and keyboard editing until local restore or Stamp adoption finishes; storage failure explicitly opens a runtime session with an unsaved warning. Formula materialization failure commits nothing; runtime/history commit failure rolls back canvas mutation. Errors from `afterMutation` are logged without changing a successfully committed response.
+`BoardCommandApiError.code` is one of `board_not_ready`, `invalid_object_spec`, `object_not_found`, `nested_object_mutation_not_supported`, `invalid_object_patch`, `formula_render_failed`, `board_commit_failed`. Programmable mutations reject every unstable human gesture with `board_commit_failed`: shape drawing, Pencil strokes, pending transforms, uncommitted Text and live Text editing. Stability is checked before work and again before the live commit, including after asynchronous Formula rendering. Finish the gesture before retrying. App blocks pointer and keyboard editing until local restore or Stamp adoption finishes; storage failure explicitly opens a runtime session with an unsaved warning. Formula materialization failure commits nothing; runtime/history commit failure rolls back canvas mutation. Errors from `afterMutation` are logged without changing a successfully committed response.
 
 
 Create fields are explicitly allowlisted by semantic type, including recursive Group children. Paint values must be strings or null, dash arrays contain finite numbers, and ink mode is `auto` or `fixed`. Unknown fields and uncloneable specs fail with `invalid_object_spec`; supplied IDs are still replaced.
 
-`observe().stable` uses the same DrawBoard interaction predicate as controller mutation and autosave. With `stable: false`, geometry is a transient observation that has not crossed a history commit boundary. Observation does not assign IDs or change the scene.
+`observe().stable` uses the same BoardCanvas interaction predicate as controller mutation and autosave. With `stable: false`, geometry is a transient observation that has not crossed a history commit boundary. Observation does not assign IDs or change the scene.

@@ -33,7 +33,7 @@ function fixture({ ready = true, document = createEmptyBoardDocument('Class less
   const boardSessionReady = ref(ready)
   const share = useBoardSharePanel({
     boardSessionReady,
-    drawBoardRef: { value: {
+    boardCanvasRef: { value: {
       captureBoardDocument() {
         captures += 1
         if (document instanceof Error) throw document

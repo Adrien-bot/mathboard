@@ -20,8 +20,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { applySnapshot, HISTORY_LIMIT } from "./commandLog.js";
 
 /**
- * Retains live Fabric identities and commits history independently of Vue.
- * Canvas rollback for controller mutations remains the controller's responsibility.
+ * The undo/redo log: one command per gesture, holding live Fabric objects
+ * outside Vue. Commits go through BoardCommitter; rolling back a failed
+ * change is the committer's job, not the history's.
  */
 export class BoardHistory {
   constructor({ getCanvas, onDocumentChanged, syncAutoInk }) {

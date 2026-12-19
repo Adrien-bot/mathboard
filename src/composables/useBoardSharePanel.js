@@ -27,7 +27,7 @@ import { rememberShareLink } from '../sync/syncSettings.js'
  * Opening the panel never captures a document or initiates a network request.
  * Incoming links and selection Stamp sharing have separate lifecycles.
  */
-export function useBoardSharePanel({ boardSessionReady, drawBoardRef, desktopRuntime, trackEvent }) {
+export function useBoardSharePanel({ boardSessionReady, boardCanvasRef, desktopRuntime, trackEvent }) {
   const showBoardSharePanel = ref(false)
   const boardShareBusy = ref(false)
   const boardShareUrl = ref('')
@@ -60,7 +60,7 @@ export function useBoardSharePanel({ boardSessionReady, drawBoardRef, desktopRun
     boardShareBusy.value = true
     try {
       let document
-      try { document = drawBoardRef.value.captureBoardDocument() }
+      try { document = boardCanvasRef.value.captureBoardDocument() }
       catch {
         const error = new Error('Finish editing before sharing this board.')
         error.stage = 'snapshot'

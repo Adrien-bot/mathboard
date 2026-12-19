@@ -17,7 +17,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-export const BOARD_CONTROLLER_ERROR_CODES = Object.freeze({
+export const BOARD_COMMAND_API_ERROR_CODES = Object.freeze({
   NOT_READY: 'board_not_ready',
   INVALID_SPEC: 'invalid_object_spec',
   OBJECT_NOT_FOUND: 'object_not_found',
@@ -27,10 +27,10 @@ export const BOARD_CONTROLLER_ERROR_CODES = Object.freeze({
   COMMIT_FAILED: 'board_commit_failed',
 })
 
-export class BoardControllerError extends Error {
+export class BoardCommandApiError extends Error {
   constructor(code, message, options = {}) {
     super(message, options)
-    this.name = 'BoardControllerError'
+    this.name = 'BoardCommandApiError'
     this.code = code
   }
 }

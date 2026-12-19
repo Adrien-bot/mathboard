@@ -12,7 +12,7 @@ import {
 } from '@modelcontextprotocol/ext-apps/server'
 import { z } from 'zod'
 import { validateViewerEvent } from '../../src/analytics/mcp.js'
-import { BOARD_CONTROLLER_ERROR_CODES as C } from '../../src/board/BoardControllerError.js'
+import { BOARD_COMMAND_API_ERROR_CODES as C } from '../../src/board/BoardCommandApiError.js'
 import { PLOT_COLORS } from '../../src/plots/plotSpec.js'
 import {
   createWorkingBoard,

@@ -15,7 +15,7 @@ Texify turns freehand pen strokes into a board Formula. Select the tool (wand ic
 | Candidate order, dedupe, KaTeX check, 10 s deadline | `src/texify/TexifyService.js` |
 | Clean-up of recognizer LaTeX | `src/texify/normalizeRecognizedLatex.js` |
 | Review panel and state | `src/components/TexifyReviewPanel.vue`, `src/composables/useTexify.js` |
-| One-command replacement | `BoardController.replaceWithFormula` → `replace-many` |
+| One-command replacement | `BoardCommandApi.replaceWithFormula` → `replace-many` |
 
 `texifyService` is part of `createMathBoardServices()`. E2E builds replace it with a deterministic fake (`e2e/instrumentation/texify-fake.js`), so Playwright never downloads the model.
 

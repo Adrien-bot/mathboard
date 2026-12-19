@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { BoardObjectPolicy } from '../src/board/BoardObjectPolicy.js'
+import { BoardKindRegistry } from '../src/board/BoardKindRegistry.js'
 import { FORMULA_TYPE } from '../src/formulas/constants.js'
 import { resolveStampRoot } from '../src/stamps/resolveStampRoot.js'
 
-const policy = new BoardObjectPolicy()
+const policy = new BoardKindRegistry()
 
 function objectOf(type, extra = {}) {
   return {

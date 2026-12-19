@@ -23,8 +23,8 @@ import { Path } from 'fabric'
 import { installFabricDomStub } from './helpers/fabric-dom-stub.js'
 import { makeControllerCanvas } from './helpers/controller-canvas.js'
 import { createMatrixSpec, setMatrixCell } from '../src/matrices/matrixSpec.js'
-import { BoardObjectPolicy } from '../src/board/BoardObjectPolicy.js'
-import { BoardController } from '../src/board/BoardController.js'
+import { BoardKindRegistry } from '../src/board/BoardKindRegistry.js'
+import { BoardCommandApi } from '../src/board/BoardCommandApi.js'
 import { FormulaObject } from '../src/formulas/FormulaObject.js'
 import { readSemanticBoardObject } from '../src/board/objects/serialize.js'
 import { materializeBoardObject } from '../src/board/objects/materialize.js'
@@ -35,9 +35,9 @@ installFabricDomStub()
 
 function setup() {
   const canvas = makeControllerCanvas()
-  const controller = new BoardController({
+  const controller = new BoardCommandApi({
     getCanvas: () => canvas,
-    boardObjectPolicy: new BoardObjectPolicy(),
+    boardKindRegistry: new BoardKindRegistry(),
     buildFormula: async (s) => new FormulaObject([new Path('M 0 0 L 20 20', { fill: s.fill || '#333333' })], { ...s, latex: s.latex }),
     pushHistoryCommand: () => {},
     isMutationStable: () => true,

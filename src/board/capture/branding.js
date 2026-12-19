@@ -22,7 +22,7 @@ import { captureError } from './contract.js'
 
 /**
  * Compose a detached, non-overlapping branding header in final-PNG pixel space.
- * The grid matches DrawBoard's 40px light theme pattern, independent of scene
+ * The grid matches BoardCanvas's 40px light theme pattern, independent of scene
  * coordinates, board theme, live zoom and capture scale.
  */
 export function composeBrandedCapture(document, boardPixels, branding) {

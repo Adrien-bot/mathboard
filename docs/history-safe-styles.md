@@ -1,6 +1,6 @@
 # History-safe style updates
 
-`BoardController.update(id, patch)` accepts bounded style fields alongside existing transforms and Text content. Each effective update records one command. No-op updates preserve Redo history. Invalid patches reject before mutation with `invalid_object_patch`.
+`BoardCommandApi.update(id, patch)` accepts bounded style fields alongside existing transforms and Text content. Each effective update records one command. No-op updates preserve Redo history. Invalid patches reject before mutation with `invalid_object_patch`.
 
 | Semantic object | Accepted style fields |
 | --- | --- |

@@ -20,8 +20,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { BoardPersistenceService, BOARD_PERSISTENCE_ERROR_CODES } from '../src/board/persistence/BoardPersistenceService.js'
-import { BoardWorkspaceService } from '../src/board/BoardWorkspaceService.js'
-import { BoardLifecycle } from '../src/board/BoardLifecycle.js'
+import { BoardLibraryService } from '../src/board/BoardLibraryService.js'
+import { BoardReadiness } from '../src/board/BoardReadiness.js'
 
 function fixture({ onActiveBoardChanged, lifecycle } = {}) {
   const records = new Map()
@@ -64,7 +64,7 @@ function fixture({ onActiveBoardChanged, lifecycle } = {}) {
   const session = new Map()
   const service = new BoardPersistenceService({
     repository,
-    boardObjectPolicy: {},
+    boardKindRegistry: {},
     getCanvas: () => canvas,
     buildFormula: async () => null,
     resetHistory: () => {},
@@ -78,7 +78,7 @@ function fixture({ onActiveBoardChanged, lifecycle } = {}) {
     onActiveBoardChanged,
     lifecycle,
   })
-  const workspace = new BoardWorkspaceService(service)
+  const workspace = new BoardLibraryService(service)
   return { workspace, repository, service, records, session }
 }
 
@@ -332,7 +332,7 @@ test('legacy scratch and trashed metadata remain recoverable without migration l
 })
 
 test('unconfirmed active-board delete preserves lifecycle and stored data', async () => {
-  const lifecycle = new BoardLifecycle()
+  const lifecycle = new BoardReadiness()
   const { workspace, records, service } = fixture({ lifecycle })
   const active = await workspace.create({ title: 'Preserved board' })
   const epoch = lifecycle.epoch
@@ -514,7 +514,7 @@ test('concurrent workspace actions commit in invocation order', async () => {
   const calls = []
   const deferred = {}
   deferred.promise = new Promise(resolve => { deferred.resolve = resolve })
-  const workspace = new BoardWorkspaceService({
+  const workspace = new BoardLibraryService({
     boardId: 'a',
     async createNewBoard() { calls.push('create:start'); await deferred.promise; calls.push('create:done'); return { id: 'b', title: 'B' } },
     async listBoards() { calls.push('list'); return [] },
@@ -546,7 +546,7 @@ test('MCP Off rejects queued board-library writes before dispatch', async () => 
   let release
   const gate = new Promise(resolve => { release = resolve })
   let ran = false
-  const workspace = new BoardWorkspaceService({
+  const workspace = new BoardLibraryService({
     listBoards: async () => gate,
     renameBoard: async () => { ran = true; return { id: 'mb_synthetic' } },
   })
@@ -566,7 +566,7 @@ test('MCP Off during in-flight storage returns unknown without promising rollbac
   const entered = new Promise(resolve => { started = resolve })
   const gate = new Promise(resolve => { release = resolve })
   let finished = false
-  const workspace = new BoardWorkspaceService({
+  const workspace = new BoardLibraryService({
     renameBoard: async () => {
       started()
       await gate

@@ -17,7 +17,7 @@ export function visibleSceneRect(canvas) {
 }
 
 /** Tutor-side state for live viewing (fork feature). */
-export function useLiveSession({ drawBoardRef, desktopRuntime }) {
+export function useLiveSession({ boardCanvasRef, desktopRuntime }) {
   const liveState = ref({ status: LIVE_STATUS.IDLE, viewers: 0, url: '', error: '' })
   // The desktop app can go live only when it was built for the fork's Worker.
   const liveAvailable = forkWorkerAvailable(desktopRuntime) && typeof WebSocket !== 'undefined'
@@ -27,7 +27,7 @@ export function useLiveSession({ drawBoardRef, desktopRuntime }) {
   const onRender = () => session?.viewChanged()
 
   const attachCanvas = () => {
-    const next = drawBoardRef.value?.canvas
+    const next = boardCanvasRef.value?.canvas
     if (next === canvas) return
     canvas?.off('after:render', onRender)
     canvas = next || null
@@ -37,9 +37,9 @@ export function useLiveSession({ drawBoardRef, desktopRuntime }) {
   const createSession = () => {
     session = new LiveTutorSession({
       origin: siteOrigin(desktopRuntime),
-      getDocument: async () => drawBoardRef.value.captureBoardDocument(),
-      getViewRect: () => visibleSceneRect(drawBoardRef.value?.canvas),
-      onStudentStroke: spec => drawBoardRef.value.addLiveStudentStroke(spec),
+      getDocument: async () => boardCanvasRef.value.captureBoardDocument(),
+      getViewRect: () => visibleSceneRect(boardCanvasRef.value?.canvas),
+      onStudentStroke: spec => boardCanvasRef.value.addLiveStudentStroke(spec),
       onState: state => {
         liveState.value = state
         if ([LIVE_STATUS.ENDED, LIVE_STATUS.REPLACED, LIVE_STATUS.IDLE].includes(state.status)) detach()

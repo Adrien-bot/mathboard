@@ -42,7 +42,7 @@ const DEFAULT_MODE = Object.freeze({
 });
 
 /**
- * One tool of the board's tool rail. DrawBoard keeps one instance per tool
+ * One tool of the board's tool rail. BoardCanvas keeps one instance per tool
  * and switches with `previous.deactivate(); next.activate()`.
  *
  * Subclasses override onActivate/onDeactivate/cancel. The base class sets the

@@ -24,7 +24,7 @@ const LEFT_TOP_ORIGIN = { originX: "left", originY: "top" };
 
 /**
  * Owns only the initial one-shot text placeholder and its editing exit.
- * Later edits still use DrawBoard's native transform/text history listeners.
+ * Later edits still use BoardCanvas's native transform/text history listeners.
  */
 export class TextInsertionSession {
   constructor({

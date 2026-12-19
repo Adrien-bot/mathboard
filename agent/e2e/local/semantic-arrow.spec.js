@@ -61,7 +61,7 @@ test('atomic vectors include terminal heads, preserve fixed paint and restore th
   expect(dark.objects[2].stroke).toBe('#f5f5f5')
   expect(dark.objects[1]).toMatchObject({ fill: '#ff8800', stroke: '#1565c0' })
   expect(dark.objects[4].objects[0]).toMatchObject({ type: 'arrow', fill: '#f5f5f5', stroke: '#f5f5f5' })
-  await page.evaluate(async () => { await document.querySelector('#app').__vue_app__._instance.proxy.drawBoardRef.flushPersistence() })
+  await page.evaluate(async () => { await document.querySelector('#app').__vue_app__._instance.proxy.boardCanvasRef.flushPersistence() })
   await page.reload()
   await expect.poll(async () => (await command(request, 'observe')).objects.length).toBe(5)
   const restored = await command(request, 'observe')

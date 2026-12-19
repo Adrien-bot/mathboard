@@ -50,17 +50,17 @@ export class BoardInkService {
    * @param {() => string} options.getBrushInk colour for new pen strokes
    * @param {() => object} options.getLineStyle line style for new pen strokes
    * @param {object} options.formulaRenderer repaints formulas
-   * @param {import('../BoardObjectPolicy.js').BoardObjectPolicy} options.objectPolicy
+   * @param {import('../BoardKindRegistry.js').BoardKindRegistry} options.kindRegistry
    * @param {(suspended: boolean) => void} options.suspendHistory
    */
-  constructor({ getCanvas, getThemeName, getTheme, getBrushInk, getLineStyle, formulaRenderer, objectPolicy, suspendHistory }) {
+  constructor({ getCanvas, getThemeName, getTheme, getBrushInk, getLineStyle, formulaRenderer, kindRegistry, suspendHistory }) {
     this._getCanvas = getCanvas
     this._getThemeName = getThemeName
     this._getTheme = getTheme
     this._getBrushInk = getBrushInk
     this._getLineStyle = getLineStyle
     this._formulaRenderer = formulaRenderer
-    this._policy = objectPolicy
+    this._kinds = kindRegistry
     this._suspendHistory = suspendHistory
   }
 
@@ -84,13 +84,13 @@ export class BoardInkService {
   /** Repaints every object drawn in automatic ink, groups and stamps included. */
   repaintAutoInk() {
     const theme = this._getTheme()
-    const services = { formulaRenderer: this._formulaRenderer, boardObjectPolicy: this._policy }
+    const services = { formulaRenderer: this._formulaRenderer, boardKindRegistry: this._kinds }
     this._getCanvas().forEachObject((object) => applyBoardTheme(object, theme, services))
   }
 
   /** Repaints one object (after an edit) if it uses automatic ink. */
   repaintObject(object) {
-    syncObjectAutoInk(object, this._getTheme(), { formulaRenderer: this._formulaRenderer, objectPolicy: this._policy })
+    syncObjectAutoInk(object, this._getTheme(), { formulaRenderer: this._formulaRenderer, kindRegistry: this._kinds })
   }
 
   /**
@@ -103,18 +103,18 @@ export class BoardInkService {
     const ink = theme.defaultInk
     const walk = (object) => {
       if (!object) return
-      if (this._policy.isPlot(object)) {
+      if (this._kinds.isPlot(object)) {
         object.applyTheme(theme)
         return
       }
-      if (this._policy.isMatrix(object) || this._policy.isFormula(object)) {
+      if (this._kinds.isMatrix(object) || this._kinds.isFormula(object)) {
         if (object.mathboardInkMode === INK_MODE_FIXED) return
         object.mathboardInkMode = INK_MODE_AUTO
-        if (this._policy.isMatrix(object)) object.applyInk(ink)
+        if (this._kinds.isMatrix(object)) object.applyInk(ink)
         else this._formulaRenderer.syncInk(object, theme)
         return
       }
-      if (this._policy.isBoardGroup(object)) {
+      if (this._kinds.isBoardGroup(object)) {
         object.getObjects?.().forEach(walk)
         return
       }

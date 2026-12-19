@@ -22,11 +22,11 @@ import assert from 'node:assert/strict'
 import { Path, Rect, ActiveSelection } from 'fabric'
 import { installFabricDomStub } from './helpers/fabric-dom-stub.js'
 import { makeControllerCanvas } from './helpers/controller-canvas.js'
-import { BoardObjectPolicy } from '../src/board/BoardObjectPolicy.js'
+import { BoardKindRegistry } from '../src/board/BoardKindRegistry.js'
 import { FormulaObject } from '../src/formulas/FormulaObject.js'
 import { materializeBoardObject } from '../src/board/objects/materialize.js'
 import { readSemanticBoardObject } from '../src/board/objects/serialize.js'
-import { BoardController } from '../src/board/BoardController.js'
+import { BoardCommandApi } from '../src/board/BoardCommandApi.js'
 import { stampDocumentFromObjects } from '../src/stamps/serialize.js'
 import { validateStampDocument } from '../src/stamps/schema.js'
 import { validateBoardDocument } from '../src/board/persistence/schema.js'
@@ -40,8 +40,8 @@ const buildFormula = async (spec) => new FormulaObject([new Path('M 0 0 L 20 20'
 function setup() {
   const canvas = makeControllerCanvas()
   const history = []
-  const controller = new BoardController({ getCanvas: () => canvas,
-    boardObjectPolicy: new BoardObjectPolicy(), buildFormula,
+  const controller = new BoardCommandApi({ getCanvas: () => canvas,
+    boardKindRegistry: new BoardKindRegistry(), buildFormula,
     pushHistoryCommand: (command) => history.push(command), isMutationStable: () => true })
   return { canvas, controller, history }
 }
@@ -149,7 +149,7 @@ test('old documents and stamps retain omitted and explicit origins after new cre
   const old = await materializeBoardObject({ ...specs[2], left: 300, top: 120 }, { buildFormula })
   const centeredFormula = await buildFormula({ latex: 'x=1', left: 210, top: 90, originX: 'center', originY: 'center' })
   const oldCanvas = makeControllerCanvas([old, centeredFormula])
-  const doc = serializeBoardDocument({ canvas: oldCanvas, boardObjectPolicy: new BoardObjectPolicy() })
+  const doc = serializeBoardDocument({ canvas: oldCanvas, boardKindRegistry: new BoardKindRegistry() })
   // Older semantic documents can omit origins: their original Fabric default remains center.
   delete doc.objects[0].originX
   delete doc.objects[0].originY
@@ -176,7 +176,7 @@ for (const format of ['BoardDocument', 'Stamp']) {
       ] })
     const original = canvas.getObjects()[0]
     const doc = format === 'Stamp' ? validateStampDocument(stampDocumentFromObjects([original]))
-      : validateBoardDocument(serializeBoardDocument({ canvas, boardObjectPolicy: new BoardObjectPolicy() }))
+      : validateBoardDocument(serializeBoardDocument({ canvas, boardKindRegistry: new BoardKindRegistry() }))
     const restored = format === 'Stamp' ? await materializeStampDocument(doc, { buildFormula })
       : (await materializeBoardDocument(doc, { buildFormula })).objects
     const compare = (a, b) => {

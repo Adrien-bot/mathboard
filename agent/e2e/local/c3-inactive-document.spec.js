@@ -31,13 +31,13 @@ test('inactive document commits render in Chromium with stable IDs and Formula g
   await page.goto('/')
   await expect(page.locator('canvas.upper-canvas')).toBeVisible()
   expect(await page.locator('#board').evaluate(element =>
-    typeof element.__vueParentComponent?.proxy?.getBoardDocumentCommands)).toBe('function')
+    typeof element.__vueParentComponent?.proxy?.getBoardStoredCommandApi)).toBe('function')
   const live = await command(request, 'create', { spec: { type: 'rect', width: 15, height: 15, left: 10,
     top: 10 }, options: { select: true } })
   const active = await command(request, 'observe')
   const result = await page.evaluate(async () => {
     const { runInactiveBrowser } = await import('/agent/e2e/local/helpers/c3-inactive-browser.js')
-    const service = document.querySelector('#board').__vueParentComponent.proxy.getBoardDocumentCommands()
+    const service = document.querySelector('#board').__vueParentComponent.proxy.getBoardStoredCommandApi()
     return runInactiveBrowser(service)
   })
   const stillActive = await command(request, 'observe')
@@ -72,7 +72,7 @@ test('all nine inactive methods retain live semantic behavior', async ({ page })
   const result = await page.evaluate(async () => {
     const { IndexedDbBoardRepository, createBoardRecord } = await import('/src/storage/local/IndexedDbBoardRepository.js')
     const board = document.querySelector('#board').__vueParentComponent.proxy
-    const service = board.getBoardDocumentCommands()
+    const service = board.getBoardStoredCommandApi()
     const activeId = board.getBoardId()
     const repository = new IndexedDbBoardRepository()
     const target = await repository.create(createBoardRecord({ title: 'Parity target',

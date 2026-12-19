@@ -30,10 +30,10 @@ import { FORMULA_EM_PX } from '../matrices/matrixSpec.js'
 import { snapshotObject, snapshotsEqual, applySnapshot } from '../history/commandLog.js'
 import { serializeBoardState } from './observe/serializeBoardState.js'
 import { withPlotStatus } from './observe/publicPlotStatus.js'
-import { BoardControllerError, BOARD_CONTROLLER_ERROR_CODES as C } from './BoardControllerError.js'
+import { BoardCommandApiError, BOARD_COMMAND_API_ERROR_CODES as C } from './BoardCommandApiError.js'
 import { BoardCommitter } from './BoardCommitter.js'
 
-export { BoardControllerError, BOARD_CONTROLLER_ERROR_CODES } from './BoardControllerError.js'
+export { BoardCommandApiError, BOARD_COMMAND_API_ERROR_CODES } from './BoardCommandApiError.js'
 
 function fitObjectToBox(object, { box, minScale = 0.5, maxScale = 3 }) {
   const height = object.height || 1
@@ -57,8 +57,8 @@ function findNode(nodes, id) {
  * UI features that work from specs (formulas, matrices, Texify). Every
  * change commits through BoardCommitter as one undo step.
  */
-export class BoardController {
-  constructor({ getCanvas, boardObjectPolicy, buildFormula, buildPlot, pushHistoryCommand,
+export class BoardCommandApi {
+  constructor({ getCanvas, boardKindRegistry, buildFormula, buildPlot, pushHistoryCommand,
     runWithoutHistory = (fn) => fn(), prepareCreatedObject = () => {},
     afterMutation = () => {}, prepareUpdatedObject = () => {}, getBoardId = () => null, isMutationStable,
     onCommittedOperation = () => {}, lifecycle = null,
@@ -66,7 +66,7 @@ export class BoardController {
     getLayoutSafeArea = (canvas) => ({ left: 0, top: 0, width: canvas.getWidth(), height: canvas.getHeight() }) }) {
     if (typeof isMutationStable !== 'function') throw new TypeError('isMutationStable must be a function.')
     this._getCanvas = getCanvas
-    this._policy = boardObjectPolicy
+    this._policy = boardKindRegistry
     this._buildFormula = buildFormula
     this._buildPlot = buildPlot
     this._runWithoutHistory = runWithoutHistory
@@ -84,12 +84,12 @@ export class BoardController {
 
   _canvas() {
     const canvas = this._getCanvas?.()
-    if (!canvas) throw new BoardControllerError(C.NOT_READY, 'Board canvas is not ready.')
+    if (!canvas) throw new BoardCommandApiError(C.NOT_READY, 'Board canvas is not ready.')
     return canvas
   }
 
   _read(object) {
-    return structuredClone(toBoardDocumentNode(readSemanticBoardObject(object, { boardObjectPolicy: this._policy })))
+    return structuredClone(toBoardDocumentNode(readSemanticBoardObject(object, { boardKindRegistry: this._policy })))
   }
 
   _readForResult(object) {
@@ -107,8 +107,8 @@ export class BoardController {
   _target(canvas, id) {
     const object = canvas.getObjects().find((item) => getMathBoardObjectId(item) === id)
     if (object) return object
-    if (this.get(id)) throw new BoardControllerError(C.NESTED_OBJECT_UNSUPPORTED, 'Nested object mutation is not supported.')
-    throw new BoardControllerError(C.OBJECT_NOT_FOUND, `Object not found: ${id}`)
+    if (this.get(id)) throw new BoardCommandApiError(C.NESTED_OBJECT_UNSUPPORTED, 'Nested object mutation is not supported.')
+    throw new BoardCommandApiError(C.OBJECT_NOT_FOUND, `Object not found: ${id}`)
   }
 
   async _materialize(specs) {
@@ -124,15 +124,15 @@ export class BoardController {
             return formula
           } catch (cause) {
             if (['command_timeout', 'board_context_changed', 'board_busy'].includes(cause?.code)) throw cause
-            throw new BoardControllerError(C.FORMULA_RENDER_FAILED, 'Formula render failed.', { cause })
+            throw new BoardCommandApiError(C.FORMULA_RENDER_FAILED, 'Formula render failed.', { cause })
           }
         },
       })
     } catch (cause) {
-      if (cause instanceof BoardControllerError) throw cause
+      if (cause instanceof BoardCommandApiError) throw cause
       if (['command_timeout', 'board_context_changed', 'board_busy'].includes(cause?.code)
         || cause?.code?.startsWith?.('plot_')) throw cause
-      throw new BoardControllerError(C.INVALID_SPEC, 'Cannot materialize object spec.', { cause })
+      throw new BoardCommandApiError(C.INVALID_SPEC, 'Cannot materialize object spec.', { cause })
     }
   }
 
@@ -153,10 +153,10 @@ export class BoardController {
     this._commitGuard()
     if (this._lifecycle && (!this._lifecycle.isReady()
       || (lease && !this._lifecycle.assertCurrent(lease)))) {
-      throw new BoardControllerError(C.NOT_READY, 'Board changed before the mutation could commit.')
+      throw new BoardCommandApiError(C.NOT_READY, 'Board changed before the mutation could commit.')
     }
     if (!this._isStable()) {
-      throw new BoardControllerError(C.COMMIT_FAILED, 'Finish the current board gesture before a programmable mutation.')
+      throw new BoardCommandApiError(C.COMMIT_FAILED, 'Finish the current board gesture before a programmable mutation.')
     }
   }
 
@@ -184,7 +184,7 @@ export class BoardController {
         present: () => this._afterMutation(),
       })
     } catch (cause) {
-      throw new BoardControllerError(C.COMMIT_FAILED, 'Board mutation could not be committed.', { cause })
+      throw new BoardCommandApiError(C.COMMIT_FAILED, 'Board mutation could not be committed.', { cause })
     }
     return result
   }
@@ -193,18 +193,18 @@ export class BoardController {
     const canvas = this._canvas()
     this._assertCanMutate()
     const lease = this._lifecycle?.capture()
-    if (!Array.isArray(specs) || !specs.length) throw new BoardControllerError(C.INVALID_SPEC, 'Expected a non-empty array of specs.')
+    if (!Array.isArray(specs) || !specs.length) throw new BoardCommandApiError(C.INVALID_SPEC, 'Expected a non-empty array of specs.')
     specs.forEach((spec) => validateCreateSpec(spec))
     try { specs = structuredClone(specs) } catch (cause) {
-      throw new BoardControllerError(C.INVALID_SPEC, 'Cannot clone object spec.', { cause })
+      throw new BoardCommandApiError(C.INVALID_SPEC, 'Cannot clone object spec.', { cause })
     }
     specs = specs.map(spec => normalizeExplicitPaint(normalizeCreateOrigins(spec)))
     const objects = await this._materialize(specs)
     try {
       if (this._canvas() !== canvas || (lease && !this._lifecycle.assertCurrent(lease))) {
-        throw new BoardControllerError(C.NOT_READY, 'Board changed during materialization.')
+        throw new BoardCommandApiError(C.NOT_READY, 'Board changed during materialization.')
       }
-      regenerateMathBoardObjectIds(objects, { boardObjectPolicy: this._policy })
+      regenerateMathBoardObjectIds(objects, { boardKindRegistry: this._policy })
       objects.forEach((object, index) => this._prepareCreatedObject(object, specs[index]))
       const start = canvas.getObjects().length
       const entries = objects.map((object, offset) => ({ object, index: start + offset }))
@@ -247,7 +247,7 @@ export class BoardController {
       try { validateCreateSpec(merged) }
       catch (cause) {
         if (cause?.code !== C.INVALID_SPEC) throw cause
-        throw new BoardControllerError(C.INVALID_PATCH, 'Invalid plot update.', { cause })
+        throw new BoardCommandApiError(C.INVALID_PATCH, 'Invalid plot update.', { cause })
       }
       return this._replaceFormula(canvas, object, patch, options)
     }
@@ -257,7 +257,7 @@ export class BoardController {
       try { validateCreateSpec(merged) }
       catch (cause) {
         if (cause?.code !== C.INVALID_SPEC) throw cause
-        throw new BoardControllerError(C.INVALID_PATCH, 'Invalid matrix update.', { cause })
+        throw new BoardCommandApiError(C.INVALID_PATCH, 'Invalid matrix update.', { cause })
       }
       if (Object.keys(patch).every((key) => JSON.stringify(patch[key]) === JSON.stringify(current[key]))) return current
       return this._replaceFormula(canvas, object, patch, options)
@@ -293,13 +293,13 @@ export class BoardController {
     const canvas = this._canvas()
     this._assertCanMutate()
     const object = this._target(canvas, id)
-    if (!this._policy.isMatrix(object)) throw new BoardControllerError(C.INVALID_SPEC, 'Only matrices can be converted to formulas.')
+    if (!this._policy.isMatrix(object)) throw new BoardCommandApiError(C.INVALID_SPEC, 'Only matrices can be converted to formulas.')
     const current = this._read(object)
     const base = { type: 'formula', latex }
     if (current.mathboardInkMode !== undefined) base.mathboardInkMode = current.mathboardInkMode
     if (current.mathboardInkMode === 'fixed' && current.stroke) base.fill = current.stroke
     try { validateCreateSpec(base) } catch (cause) {
-      throw new BoardControllerError(C.INVALID_SPEC, 'Invalid formula for matrix conversion.', { cause })
+      throw new BoardCommandApiError(C.INVALID_SPEC, 'Invalid formula for matrix conversion.', { cause })
     }
     // Formulas render at FORMULA_EM_PX per em; scale so the text keeps the matrix size.
     const ratio = (current.fontSize || FORMULA_EM_PX) / FORMULA_EM_PX
@@ -319,10 +319,10 @@ export class BoardController {
     let committed = false
     try {
       if (this._canvas() !== canvas || (lease && !this._lifecycle.assertCurrent(lease))) {
-        throw new BoardControllerError(C.NOT_READY, 'Board changed while rendering.')
+        throw new BoardCommandApiError(C.NOT_READY, 'Board changed while rendering.')
       }
       if (!canvas.getObjects().includes(existing)) {
-        throw new BoardControllerError(C.COMMIT_FAILED, 'Formula changed while rendering.')
+        throw new BoardCommandApiError(C.COMMIT_FAILED, 'Formula changed while rendering.')
       }
       this._assertCanMutate()
       // Re-read the transform after rendering: a human may have moved the retained object meanwhile.
@@ -366,11 +366,11 @@ export class BoardController {
     if (!Array.isArray(ids) || ids.length < 2
       || Array.from(ids).some((id) => typeof id !== 'string' || !id.trim())
       || new Set(ids).size !== ids.length) {
-      throw new BoardControllerError(C.INVALID_SPEC, 'Expected at least two unique non-empty object IDs.')
+      throw new BoardCommandApiError(C.INVALID_SPEC, 'Expected at least two unique non-empty object IDs.')
     }
     const targets = new Set(ids.map((id) => this._target(canvas, id)))
     if ([...targets].some((object) => !this._policy.capabilitiesOf(object).group)) {
-      throw new BoardControllerError(C.INVALID_SPEC, 'Objects must be groupable top-level objects; nested grouping is not supported.')
+      throw new BoardCommandApiError(C.INVALID_SPEC, 'Objects must be groupable top-level objects; nested grouping is not supported.')
     }
     const members = canvas.getObjects().flatMap((object, index) => targets.has(object) ? [{ object, index }] : [])
     const snapshots = members.map(({ object }) => ({ object, snapshot: snapshotObject(object) }))
@@ -429,27 +429,27 @@ export class BoardController {
     this._assertCanMutate()
     if (!Array.isArray(ids) || !ids.length || Array.from(ids).some((id) => typeof id !== 'string' || !id.trim())
       || new Set(ids).size !== ids.length) {
-      throw new BoardControllerError(C.INVALID_SPEC, 'Expected a non-empty array of unique object IDs.')
+      throw new BoardCommandApiError(C.INVALID_SPEC, 'Expected a non-empty array of unique object IDs.')
     }
-    if (!spec || spec.type !== 'formula') throw new BoardControllerError(C.INVALID_SPEC, 'Expected a formula spec.')
+    if (!spec || spec.type !== 'formula') throw new BoardCommandApiError(C.INVALID_SPEC, 'Expected a formula spec.')
     validateCreateSpec(spec)
     const targets = new Set(ids.map((id) => this._target(canvas, id)))
     const lease = this._lifecycle?.capture()
     let materializedSpec
     try { materializedSpec = normalizeExplicitPaint(normalizeCreateOrigins(structuredClone(spec))) } catch (cause) {
-      throw new BoardControllerError(C.INVALID_SPEC, 'Cannot clone object spec.', { cause })
+      throw new BoardCommandApiError(C.INVALID_SPEC, 'Cannot clone object spec.', { cause })
     }
     const [next] = await this._materialize([materializedSpec])
     let committed = false
     try {
       if (this._canvas() !== canvas || (lease && !this._lifecycle.assertCurrent(lease))) {
-        throw new BoardControllerError(C.NOT_READY, 'Board changed while rendering.')
+        throw new BoardCommandApiError(C.NOT_READY, 'Board changed while rendering.')
       }
       if ([...targets].some((object) => !canvas.getObjects().includes(object))) {
-        throw new BoardControllerError(C.COMMIT_FAILED, 'Objects changed while rendering.')
+        throw new BoardCommandApiError(C.COMMIT_FAILED, 'Objects changed while rendering.')
       }
       this._assertCanMutate()
-      regenerateMathBoardObjectIds([next], { boardObjectPolicy: this._policy })
+      regenerateMathBoardObjectIds([next], { boardKindRegistry: this._policy })
       this._prepareCreatedObject(next, materializedSpec)
       if (options.fit?.box) fitObjectToBox(next, options.fit)
       next.setCoords()
@@ -501,7 +501,7 @@ export class BoardController {
     this._assertCanMutate()
     if (!Array.isArray(ids) || Array.from(ids).some((id) => typeof id !== 'string' || !id.trim())
       || new Set(ids).size !== ids.length) {
-      throw new BoardControllerError(C.INVALID_SPEC, 'Expected an array of unique non-empty object IDs.')
+      throw new BoardCommandApiError(C.INVALID_SPEC, 'Expected an array of unique non-empty object IDs.')
     }
     // Resolve the complete request before reading or changing selection geometry.
     const targets = new Set(ids.map((id) => this._target(canvas, id)))
@@ -576,7 +576,7 @@ export class BoardController {
       }
     } else bounds = object.getBoundingRect()
     if (!['left', 'top', 'width', 'height'].every(key => Number.isFinite(bounds[key]))) {
-      throw new BoardControllerError(C.INVALID_SPEC, 'Cannot measure nonfinite geometry.')
+      throw new BoardCommandApiError(C.INVALID_SPEC, 'Cannot measure nonfinite geometry.')
     }
     return { id, ...structuredClone(bounds) }
   }
@@ -629,7 +629,7 @@ export class BoardController {
 
   observe(detail = 'full') {
     const canvas = this._canvas()
-    return { ...serializeBoardState({ canvas, boardObjectPolicy: this._policy, boardId: this._getBoardId() || null, detail }),
+    return { ...serializeBoardState({ canvas, boardKindRegistry: this._policy, boardId: this._getBoardId() || null, detail }),
       stable: this._isStable() }
   }
 }

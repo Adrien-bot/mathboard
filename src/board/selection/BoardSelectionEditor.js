@@ -37,11 +37,11 @@ const FILL_INK_TYPES = ["IText", "Text", "Textbox"];
  * committing an eraser gesture. Each edit is one undo step, committed through
  * BoardCommitter like every other board change.
  */
-export class SelectionMutations {
-  constructor({ getCanvas, history, boardObjectPolicy, getDefaultInk, onCommittedOperation = () => {}, lifecycle = null }) {
+export class BoardSelectionEditor {
+  constructor({ getCanvas, history, boardKindRegistry, getDefaultInk, onCommittedOperation = () => {}, lifecycle = null }) {
     this._getCanvas = getCanvas;
     this._history = history;
-    this._policy = boardObjectPolicy;
+    this._policy = boardKindRegistry;
     this._getDefaultInk = getDefaultInk;
     this._lifecycle = lifecycle;
     this._committer = new BoardCommitter({
@@ -97,7 +97,7 @@ export class SelectionMutations {
     const objects = active.getObjects().slice();
     if (objects.length < 2) return false;
     // UI grouping intentionally permits an existing Board Group. The
-    // programmable BoardController grouping policy is different.
+    // programmable BoardCommandApi grouping policy is different.
     const members = objects.map((object) => ({
       object,
       index: canvas.getObjects().indexOf(object),

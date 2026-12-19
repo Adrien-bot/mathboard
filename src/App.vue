@@ -68,7 +68,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     <!-- <img alt="Vue logo" src="./assets/logo.png"> -->
     <div :inert="!boardSessionReady || showFormulaModal || showShareStampModal || Boolean(stampModal) || showBoardSharePanel || showCloudPanel || librarySidebarMode === 'overlay' || showPlotModal">
-      <DrawBoard
+      <BoardCanvas
         :id="'board'"
         :selectedTool="selectedTool"
         :selectedShape="selectedShape"
@@ -79,7 +79,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :selected-color="selectedColor"
         :line-style="lineStyle"
         :selection-panel-suspended="showPlotModal || showFormulaModal || showShareStampModal || Boolean(stampModal) || showBoardSharePanel"
-        ref="drawBoardRef"
+        ref="boardCanvasRef"
         @request-formula="onRequestFormula"
         @edit-formula="onEditFormula"
         @edit-plot="onEditPlot"
@@ -98,7 +98,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @document-changed="notifyLiveDocumentChanged"
         @laser-point="sendLiveLaserPoint"
       />
-      <ToolsPanel
+      <ToolRail
         :selectedTool="selectedTool"
         :selected-shape="selectedShape"
         :selected-kit="selectedKit"
@@ -212,10 +212,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script>
 import { computed, defineAsyncComponent, inject, markRaw, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
-import DrawBoard from './components/DrawBoard.vue'
+import BoardCanvas from './components/BoardCanvas.vue'
 import MathBoardWordmark from './components/MathBoardWordmark.vue'
 import LibrarySidebar from './components/LibrarySidebar.vue'
-import ToolsPanel from './components/ToolsPanel.vue'
+import ToolRail from './components/ToolRail.vue'
 import { DEFAULT_LINE_STYLE, normalizeLineStyle } from './config/lineStyles.js'
 // Deferred until opened: FormulaModal brings the KaTeX preview renderer.
 const FormulaModal = defineAsyncComponent(() => import('./components/FormulaModal.vue'))
@@ -303,10 +303,10 @@ function detectFullscreenSupport() {
 export default {
   name: 'App',
   components: {
-    DrawBoard,
+    BoardCanvas,
     MathBoardWordmark,
     LibrarySidebar,
-    ToolsPanel,
+    ToolRail,
     FormulaModal,
     PlotModal,
     ShareStampModal,
@@ -322,7 +322,7 @@ export default {
   setup() {
     const desktopRuntime = isDesktopRuntime()
     const boardSessionReady = ref(false)
-    // Persisted presentation preferences. DrawBoard adapts objects authored with
+    // Persisted presentation preferences. BoardCanvas adapts objects authored with
     // the automatic board ink when boardTheme changes; explicit ink stays put.
     const { uiTheme: initialUiTheme, boardTheme: initialBoardTheme } = loadThemePreferences()
     const uiTheme = ref(initialUiTheme)
@@ -337,13 +337,13 @@ export default {
     const onColorSelected = (value, options = {}) => {
       if (value === null) {
         selectedColor.value = null
-        drawBoardRef.value?.recolorSelection(null, options)
+        boardCanvasRef.value?.recolorSelection(null, options)
         return
       }
       const normalized = normalizeHexColor(value)
       if (!normalized) return
       selectedColor.value = normalized
-      drawBoardRef.value?.recolorSelection(normalized, options)
+      boardCanvasRef.value?.recolorSelection(normalized, options)
     }
 
     // Line style menu under the colour selector: new strokes and shapes use it,
@@ -351,7 +351,7 @@ export default {
     const lineStyle = ref({ ...DEFAULT_LINE_STYLE })
     const onLineStyleSelected = (change) => {
       lineStyle.value = normalizeLineStyle({ ...lineStyle.value, ...change })
-      drawBoardRef.value?.restyleSelection(change)
+      boardCanvasRef.value?.restyleSelection(change)
     }
 
     // Mirror selection ink into the palette only. Never recolor here.
@@ -367,12 +367,12 @@ export default {
     const selectedShape = ref('rectangle')
     // Stamps tool: the kit chosen in the rail submenu, placed with a click on the board.
     const selectedKit = ref(listKits()[0]?.id ?? null)
-    const drawBoardRef = ref(null)
+    const boardCanvasRef = ref(null)
     const fullscreenRootRef = ref(null)
     const {
       showPlotModal, editingPlotSpec, plotBusy, plotError,
       onOpenPlot, onEditPlot, onSubmitPlot, closePlotModal,
-    } = usePlotEditor({ drawBoardRef, selectedTool, trackEvent })
+    } = usePlotEditor({ boardCanvasRef, selectedTool, trackEvent })
     const mathBoardServices = inject(MATHBOARD_SERVICES, null)
     const texifyService = mathBoardServices?.texifyService ?? null
     // markRaw: services are handed to components, never made reactive.
@@ -381,16 +381,16 @@ export default {
     const {
       texifyReview, onTexifyRegion, onTexifyEmpty, acceptTexify, acceptLatex, retryTexify,
       cancelTexify, editTexify, isEditingTexify, resumeTexifyReview, handleTexifyKeyDown, noteFormulaEdited,
-    } = useTexify({ drawBoardRef, selectedTool, trackEvent, texifyService, texifyCorrections })
+    } = useTexify({ boardCanvasRef, selectedTool, trackEvent, texifyService, texifyCorrections })
     const showFormulaModal = ref(false)
     const formulaModalMode = ref(ANALYTICS_FORMULA_MODES.CREATE)
     const {
       showBoardSharePanel, boardShareBusy, boardShareUrl, boardShareError, boardShareWarning,
       openBoardSharePanel, closeBoardSharePanel, requestBoardShareLink,
       onBoardShareCopied, onBoardShareCopyFailed,
-    } = useBoardSharePanel({ boardSessionReady, drawBoardRef, desktopRuntime, trackEvent })
+    } = useBoardSharePanel({ boardSessionReady, boardCanvasRef, desktopRuntime, trackEvent })
     const { liveState, liveAvailable, startLive, stopLive, resumeLive, notifyLiveDocumentChanged, setLiveAllowDrawing, sendLiveLaserPoint } =
-      useLiveSession({ drawBoardRef, desktopRuntime })
+      useLiveSession({ boardCanvasRef, desktopRuntime })
     const liveActive = computed(() => isLiveActive(liveState.value.status))
     const showShareStampModal = ref(false)
     const shareStampUrl = ref('')
@@ -411,7 +411,7 @@ export default {
       if (recoveringConflict.value) return
       recoveringConflict.value = true
       try {
-        await drawBoardRef.value.recoverConflictedBoardAsCopy()
+        await boardCanvasRef.value.recoverConflictedBoardAsCopy()
         boardError.value = null
       } catch (error) {
         boardError.value = error?.message || 'Could not save a recovery copy.'
@@ -425,7 +425,7 @@ export default {
       onSidebarClosed, onSidebarModeChanged,
     } = useBoardLibrary({
       isReady: boardSessionReady,
-      getWorkspace: () => drawBoardRef.value?.getBoardWorkspace(),
+      getWorkspace: () => boardCanvasRef.value?.getBoardLibrary(),
       // Resolved only on interaction, after useLibrarySidebar initializes below.
       getSidebar: () => librarySidebar,
       resetSelectedTool: () => { selectedTool.value = 'select' },
@@ -435,7 +435,7 @@ export default {
       syncAvailable, showCloudPanel, syncStatus, syncEnabled, accessHash, syncSetupBusy, syncSetupError,
       storageOverview, storageBusy, storageError, siteConfigured,
       openCloudPanel, closeCloudPanel, enableSync, disableSync, syncNow, loadStorage, deleteCloudBoard, deleteShareLink,
-    } = useBoardSync({ boardSessionReady, drawBoardRef, desktopRuntime, onBoardsChanged: () => onActiveBoardChanged() })
+    } = useBoardSync({ boardSessionReady, boardCanvasRef, desktopRuntime, onBoardsChanged: () => onActiveBoardChanged() })
     const cloudTriggerLabel = computed(() => {
       if (!syncEnabled.value) return 'Cloud sync (off)'
       if (syncStatus.value.state === 'error') return 'Cloud sync paused: ' + (syncStatus.value.error || 'open for details')
@@ -477,7 +477,7 @@ export default {
       fullscreenInitialized = true
       // Preserve canvas zoom and pan when either fullscreen mechanism resizes.
       nextTick(() => {
-        drawBoardRef.value?.updateCanvasSize?.()
+        boardCanvasRef.value?.updateCanvasSize?.()
       })
     }
     const syncWebFullscreenState = () => {
@@ -505,7 +505,7 @@ export default {
     const waitForBoardReady = () => new Promise((resolve) => {
       const start = performance.now()
       const tick = () => {
-        if (drawBoardRef.value?.isCanvasReady()) {
+        if (boardCanvasRef.value?.isCanvasReady()) {
           resolve(true)
           return
         }
@@ -523,7 +523,7 @@ export default {
     }
 
     const { bootstrapStampFromUrl, bootstrapSharedBoardFromUrl } = useBoardLinkBootstrap({
-      drawBoardRef,
+      boardCanvasRef,
       boardError,
       selectedTool,
       desktopRuntime,
@@ -534,8 +534,8 @@ export default {
 
     const bootstrapLocalBoard = async () => {
       const ready = await waitForBoardReady()
-      if (!ready || !drawBoardRef.value) throw new Error('Board is not ready for local storage.')
-      const result = await drawBoardRef.value.bootstrapPersistence()
+      if (!ready || !boardCanvasRef.value) throw new Error('Board is not ready for local storage.')
+      const result = await boardCanvasRef.value.bootstrapPersistence()
       if (result?.restoreFailure) {
         boardError.value = result.restoreFailure.recoverable
           ? 'MathBoard could not restore your previous board. A new local board was opened, and the previous board was kept for recovery.'
@@ -571,7 +571,7 @@ export default {
           const stop = watch(boardSessionReady, (ready) => { if (ready) { stop(); resolve() } })
         })
         try {
-          disconnectDesktopFork.push(await connectDesktopFlush(() => drawBoardRef.value?.flushForDesktopExit()))
+          disconnectDesktopFork.push(await connectDesktopFlush(() => boardCanvasRef.value?.flushForDesktopExit()))
           disconnectDesktopFork.push(await connectDesktopOpenFiles(async (file) => {
             await whenBoardReady()
             await onBoardLibraryAction({ action: 'import', files: [file] })
@@ -594,8 +594,8 @@ export default {
           if (stampLoaded) {
             // Stamp URL starts a new session: keep canvas, mint a new local board id.
             const ready = await waitForBoardReady()
-            if (!ready || !drawBoardRef.value) throw new Error('Board is not ready for Stamp adoption.')
-            await drawBoardRef.value.bootstrapPersistence({ adoptCurrent: true })
+            if (!ready || !boardCanvasRef.value) throw new Error('Board is not ready for Stamp adoption.')
+            await boardCanvasRef.value.bootstrapPersistence({ adoptCurrent: true })
           } else {
             await bootstrapLocalBoard()
           }
@@ -611,7 +611,7 @@ export default {
         await nextTick()
         try {
           const { connectDesktopBoardBridge } = await import('./platform/desktopBoardBridge.js')
-          const disconnect = await connectDesktopBoardBridge(() => drawBoardRef.value, { trackEvent })
+          const disconnect = await connectDesktopBoardBridge(() => boardCanvasRef.value, { trackEvent })
           if (componentUnmounted) disconnect()
           else disconnectDesktopBoardBridge = disconnect
         } catch (error) {
@@ -675,13 +675,13 @@ export default {
 
     const openShareStampLink = () => {
       boardError.value = null
-      if (!drawBoardRef.value) {
+      if (!boardCanvasRef.value) {
         trackStampShareFailure(ANALYTICS_STAMP_SHARE_FAILURE_STAGES.EXPORT_SELECTION)
         return
       }
       let payload
       try {
-        payload = drawBoardRef.value.exportSelectionToStamp()
+        payload = boardCanvasRef.value.exportSelectionToStamp()
       } catch (error) {
         // No selection is a silent no-op; other failures surface in English.
         if (/Nothing is selected/i.test(error?.message || '')) return
@@ -728,8 +728,8 @@ export default {
           event.preventDefault()
           return
         }
-        if (drawBoardRef.value?.isTextEditing()) {
-          drawBoardRef.value.exitTextEditing()
+        if (boardCanvasRef.value?.isTextEditing()) {
+          boardCanvasRef.value.exitTextEditing()
           event.preventDefault()
           return
         }
@@ -739,7 +739,7 @@ export default {
           event.preventDefault()
           return
         }
-        drawBoardRef.value?.cancelTransientAction()
+        boardCanvasRef.value?.cancelTransientAction()
         event.preventDefault()
         return
       }
@@ -752,7 +752,7 @@ export default {
         || librarySidebarMode.value === 'overlay'
         || (librarySidebarMode.value === 'pinned' && event.target?.closest?.('.library-sidebar-panel'))
         || shouldIgnoreGlobalShortcut(event)
-        || drawBoardRef.value?.isTextEditing()
+        || boardCanvasRef.value?.isTextEditing()
       ) return
 
       if (isSpacePanKey(event)) {
@@ -809,27 +809,27 @@ export default {
       }
       if (isDuplicateShortcut(event)) {
         event.preventDefault()
-        drawBoardRef.value?.duplicateSelection()
+        boardCanvasRef.value?.duplicateSelection()
         return
       }
       if (isSelectAllShortcut(event)) {
         event.preventDefault()
-        drawBoardRef.value?.selectAll()
+        boardCanvasRef.value?.selectAll()
         return
       }
       if (isDeleteShortcut(event)) {
         event.preventDefault()
-        drawBoardRef.value?.deleteSelection()
+        boardCanvasRef.value?.deleteSelection()
         return
       }
       if (isGroupShortcut(event)) {
         event.preventDefault()
-        drawBoardRef.value?.groupSelection()
+        boardCanvasRef.value?.groupSelection()
         return
       }
       if (isUngroupShortcut(event)) {
         event.preventDefault()
-        drawBoardRef.value?.ungroupSelection()
+        boardCanvasRef.value?.ungroupSelection()
         return
       }
       if (isShareStampLinkShortcut(event)) {
@@ -868,11 +868,11 @@ export default {
     })
 
     const onUndo = () => {
-      drawBoardRef.value?.undo()
+      boardCanvasRef.value?.undo()
     }
 
     const onRedo = () => {
-      drawBoardRef.value?.redo()
+      boardCanvasRef.value?.redo()
     }
 
     // Custom stamps (issue #33): save a selection, manage the library, shortcuts.
@@ -886,7 +886,7 @@ export default {
     }
     const openSaveStamp = () => {
       try {
-        pendingStampEncoded = drawBoardRef.value.exportSelectionToStamp()
+        pendingStampEncoded = boardCanvasRef.value.exportSelectionToStamp()
       } catch (error) {
         boardError.value = error?.code ? stampErrorMessage(error.code) : (error?.message || 'Could not save this selection as a stamp.')
         return
@@ -910,7 +910,7 @@ export default {
       closeStampModal()
     }
     const insertCustomStampByShortcut = async (stamp) => {
-      const result = await drawBoardRef.value?.insertCustomStamp(stamp.id)
+      const result = await boardCanvasRef.value?.insertCustomStamp(stamp.id)
       if (result && !result.ok) boardError.value = result.message || 'Could not insert stamp.'
     }
     // A deleted custom stamp cannot stay the Stamps tool's choice.
@@ -947,7 +947,7 @@ export default {
       && !showBoardSharePanel.value && !showCloudPanel.value && !showPlotModal.value
       && librarySidebarMode.value !== 'overlay'
     const { pictureBusy, pdfPicker, importFiles, insertPdfPage, cancelPdfPicker } = usePictureImport({
-      drawBoardRef, boardError, selectedTool, canImport: canImportPicture,
+      boardCanvasRef, boardError, selectedTool, canImport: canImportPicture,
     })
     const openPicturePicker = () => {
       if (!canImportPicture()) return
@@ -1097,23 +1097,23 @@ export default {
     }
 
     const onZoomIn = () => {
-      drawBoardRef.value?.zoomIn()
+      boardCanvasRef.value?.zoomIn()
       updateZoomLevel()
     }
 
     const onZoomOut = () => {
-      drawBoardRef.value?.zoomOut()
+      boardCanvasRef.value?.zoomOut()
       updateZoomLevel()
     }
 
     const onResetZoom = () => {
-      drawBoardRef.value?.resetZoom()
+      boardCanvasRef.value?.resetZoom()
       zoomLevel.value = 1
     }
 
     const updateZoomLevel = () => {
-      if (drawBoardRef.value) {
-        zoomLevel.value = drawBoardRef.value.getZoom()
+      if (boardCanvasRef.value) {
+        zoomLevel.value = boardCanvasRef.value.getZoom()
       }
     }
 
@@ -1132,14 +1132,14 @@ export default {
         // One gesture: replace the formula on the command log; do not remove first.
         // Removing here would drop the existing formula if the new render failed.
         const formulaId = getMathBoardObjectId(editingElement.value)
-        drawBoardRef.value?.replaceFormula(editingElement.value, formulaData)
+        boardCanvasRef.value?.replaceFormula(editingElement.value, formulaData)
           .then((replaced) => { if (replaced && formulaId) noteFormulaEdited(formulaId, formulaData.latex) })
         editingElement.value = null
-      } else if (drawBoardRef.value && drawBoardRef.value.addFormulaToCanvas) {
+      } else if (boardCanvasRef.value && boardCanvasRef.value.addFormulaToCanvas) {
         // Add new formula
-        drawBoardRef.value.addFormulaToCanvas(formulaData, formulaPosition.value);
+        boardCanvasRef.value.addFormulaToCanvas(formulaData, formulaPosition.value);
       } else {
-        console.error('drawBoardRef or addFormulaToCanvas not available');
+        console.error('boardCanvasRef or addFormulaToCanvas not available');
       }
       
       showFormulaModal.value = false
@@ -1170,7 +1170,7 @@ export default {
       openSaveStamp,
       openStampSettings,
       saveCustomStamp,
-      drawBoardRef,
+      boardCanvasRef,
       fullscreenRootRef,
       showPlotModal, editingPlotSpec, plotBusy, plotError, onOpenPlot, onEditPlot, onSubmitPlot, closePlotModal,
       showFormulaModal,

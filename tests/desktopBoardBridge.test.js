@@ -19,27 +19,27 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { BoardLifecycle } from '../src/board/BoardLifecycle.js'
+import { BoardReadiness } from '../src/board/BoardReadiness.js'
 import { executeDesktopBoardCommand } from '../src/board/agent/desktop-commands.js'
 
 function addressed(board) {
   board.getBoardId = () => 'mb_active'
-  board.getBoardDocumentCommands = () => ({
-    executeOnBoard: command => executeDesktopBoardCommand(board.getBoardController(), command),
+  board.getBoardStoredCommandApi = () => ({
+    executeOnBoard: command => executeDesktopBoardCommand(board.getBoardCommandApi(), command),
   })
   return board
 }
 
 test('desktop bridge routes an addressed inactive request and echoes its board ID', async () => {
   const { connectDesktopBoardBridge } = await import('../src/platform/desktopBoardBridge.js')
-  const lifecycle = new BoardLifecycle()
+  const lifecycle = new BoardReadiness()
   let onRequest
   const calls = []
   const routed = []
   const contexts = []
   const board = { readiness: lifecycle, sessionReady: true,
     getBoardId: () => 'mb_active',
-    getBoardDocumentCommands: () => ({ executeOnBoard: async (command, context) => {
+    getBoardStoredCommandApi: () => ({ executeOnBoard: async (command, context) => {
       routed.push(command)
       contexts.push(context)
       return { boardId: command.boardId, objects: [] }
@@ -72,13 +72,13 @@ test('desktop bridge routes an addressed inactive request and echoes its board I
 
 test('desktop bridge rejects absent and legacy board targets before dispatch', async () => {
   const { connectDesktopBoardBridge } = await import('../src/platform/desktopBoardBridge.js')
-  const lifecycle = new BoardLifecycle()
+  const lifecycle = new BoardReadiness()
   let onRequest
   const calls = []
   let dispatched = 0
   const board = { readiness: lifecycle, sessionReady: true,
     getBoardId: () => 'mb_active',
-    getBoardDocumentCommands: () => ({ executeOnBoard: () => { dispatched += 1 } }),
+    getBoardStoredCommandApi: () => ({ executeOnBoard: () => { dispatched += 1 } }),
   }
   const disconnect = await connectDesktopBoardBridge(() => board, {
     rendererGeneration: 'renderer-1',
@@ -99,12 +99,12 @@ test('desktop bridge rejects absent and legacy board targets before dispatch', a
 
 test('oversized result after an addressed write reports uncertain outcome', async () => {
   const { connectDesktopBoardBridge } = await import('../src/platform/desktopBoardBridge.js')
-  const lifecycle = new BoardLifecycle()
+  const lifecycle = new BoardReadiness()
   let onRequest
   let replyJson
   const board = { readiness: lifecycle, sessionReady: true,
     getBoardId: () => 'mb_active',
-    getBoardDocumentCommands: () => ({ executeOnBoard: async () => ({ payload: 'x'.repeat(7 * 1024 * 1024) }) }),
+    getBoardStoredCommandApi: () => ({ executeOnBoard: async () => ({ payload: 'x'.repeat(7 * 1024 * 1024) }) }),
   }
   const disconnect = await connectDesktopBoardBridge(() => board, {
     rendererGeneration: 'renderer-1',
@@ -124,11 +124,11 @@ test('oversized result after an addressed write reports uncertain outcome', asyn
 
 test('desktop bridge executes a correlated native observe and returns one bounded reply', async () => {
   const { connectDesktopBoardBridge } = await import('../src/platform/desktopBoardBridge.js')
-  const lifecycle = new BoardLifecycle()
+  const lifecycle = new BoardReadiness()
   const calls = []
   let onRequest
   const board = addressed({ readiness: lifecycle, sessionReady: true,
-    getBoardController: () => ({ observe: () => ({ stable: true, objects: [] }) }) })
+    getBoardCommandApi: () => ({ observe: () => ({ stable: true, objects: [] }) }) })
   const disconnect = await connectDesktopBoardBridge(() => board, {
     rendererGeneration: 'renderer-1',
     subscribe: async (event, handler) => { if (event === 'mathboard-board-request') onRequest = handler; return () => {} },
@@ -153,7 +153,7 @@ test('desktop bridge executes a correlated native observe and returns one bounde
 
 test('desktop bridge attaches capture tracking before native requests can run', async () => {
   const { connectDesktopBoardBridge } = await import('../src/platform/desktopBoardBridge.js')
-  const lifecycle = new BoardLifecycle()
+  const lifecycle = new BoardReadiness()
   let attachments = 0
   const board = addressed({ readiness: lifecycle, sessionReady: true })
   const disconnect = await connectDesktopBoardBridge(() => board, {
@@ -173,12 +173,12 @@ test('desktop bridge attaches capture tracking before native requests can run', 
 
 test('desktop bridge never executes a stale or excluded board command', async () => {
   const { connectDesktopBoardBridge } = await import('../src/platform/desktopBoardBridge.js')
-  const lifecycle = new BoardLifecycle()
+  const lifecycle = new BoardReadiness()
   let onRequest
   let creations = 0
   const calls = []
   const board = addressed({ readiness: lifecycle, sessionReady: true,
-    getBoardController: () => ({ create: () => { creations += 1 } }) })
+    getBoardCommandApi: () => ({ create: () => { creations += 1 } }) })
   const disconnect = await connectDesktopBoardBridge(() => board, {
     rendererGeneration: 'renderer-1',
     subscribe: async (event, handler) => { if (event === 'mathboard-board-request') onRequest = handler; return () => {} },
@@ -205,7 +205,7 @@ test('desktop bridge never executes a stale or excluded board command', async ()
 
 test('desktop bridge reports failed native registration and removes its listener', async () => {
   const { connectDesktopBoardBridge } = await import('../src/platform/desktopBoardBridge.js')
-  const lifecycle = new BoardLifecycle()
+  const lifecycle = new BoardReadiness()
   let unlistened = false
   const board = addressed({ readiness: lifecycle, sessionReady: true })
   await assert.rejects(() => connectDesktopBoardBridge(() => board, {
@@ -219,12 +219,12 @@ test('desktop bridge reports failed native registration and removes its listener
 
 test('a repeated native request ID never executes a write twice', async () => {
   const { connectDesktopBoardBridge } = await import('../src/platform/desktopBoardBridge.js')
-  const lifecycle = new BoardLifecycle()
+  const lifecycle = new BoardReadiness()
   let onRequest
   let creates = 0
   const replies = []
   const board = addressed({ readiness: lifecycle, sessionReady: true,
-    getBoardController: () => ({ create: () => { creates += 1; return { id: 'new', type: 'rect' } } }) })
+    getBoardCommandApi: () => ({ create: () => { creates += 1; return { id: 'new', type: 'rect' } } }) })
   const disconnect = await connectDesktopBoardBridge(() => board, {
     rendererGeneration: 'renderer-1',
     subscribe: async (event, handler) => { if (event === 'mathboard-board-request') onRequest = handler; return () => {} },
@@ -246,12 +246,12 @@ test('a repeated native request ID never executes a write twice', async () => {
 
 test('an expired queued request is rejected before any board mutation', async () => {
   const { connectDesktopBoardBridge } = await import('../src/platform/desktopBoardBridge.js')
-  const lifecycle = new BoardLifecycle()
+  const lifecycle = new BoardReadiness()
   let onRequest
   let creations = 0
   const replies = []
   const board = addressed({ readiness: lifecycle, sessionReady: true,
-    getBoardController: () => ({ create: () => { creations += 1; return { id: 'new', type: 'rect' } } }) })
+    getBoardCommandApi: () => ({ create: () => { creations += 1; return { id: 'new', type: 'rect' } } }) })
   const disconnect = await connectDesktopBoardBridge(() => board, {
     rendererGeneration: 'renderer-1',
     subscribe: async (event, handler) => { if (event === 'mathboard-board-request') onRequest = handler; return () => {} },
@@ -272,7 +272,7 @@ test('an expired queued request is rejected before any board mutation', async ()
 
 test('native cancellation epoch aborts an active read and suppresses its reply', async () => {
   const { connectDesktopBoardBridge } = await import('../src/platform/desktopBoardBridge.js')
-  const lifecycle = new BoardLifecycle()
+  const lifecycle = new BoardReadiness()
   const handlers = new Map()
   const replies = []
   let finishRead
@@ -280,7 +280,7 @@ test('native cancellation epoch aborts an active read and suppresses its reply',
   const entered = new Promise(resolve => { enteredRead = resolve })
   const board = { readiness: lifecycle, sessionReady: true,
     getBoardId: () => 'mb_active',
-    getBoardDocumentCommands: () => ({ executeOnBoard: (_request, context) => {
+    getBoardStoredCommandApi: () => ({ executeOnBoard: (_request, context) => {
       enteredRead(context)
       return new Promise(resolve => { finishRead = resolve })
     } }),
@@ -313,12 +313,12 @@ test('native cancellation epoch aborts an active read and suppresses its reply',
 
 test('an earlier cancellation event does not abort a request admitted in a newer epoch', async () => {
   const { connectDesktopBoardBridge } = await import('../src/platform/desktopBoardBridge.js')
-  const lifecycle = new BoardLifecycle()
+  const lifecycle = new BoardReadiness()
   const handlers = new Map()
   const replies = []
   const board = { readiness: lifecycle, sessionReady: true,
     getBoardId: () => 'mb_active',
-    getBoardDocumentCommands: () => ({ executeOnBoard: async (_request, context) => {
+    getBoardStoredCommandApi: () => ({ executeOnBoard: async (_request, context) => {
       assert.equal(context.signal.aborted, false)
       return { boardId: 'mb_active', objects: [] }
     } }),
@@ -344,14 +344,14 @@ test('an earlier cancellation event does not abort a request admitted in a newer
 
 test('generic cancellation works for non-MCP native requests and never cancels plain requests', async () => {
   const { connectDesktopBoardBridge } = await import('../src/platform/desktopBoardBridge.js')
-  const lifecycle = new BoardLifecycle()
+  const lifecycle = new BoardReadiness()
   const handlers = new Map()
   const replies = []
   const entered = []
   const pending = []
   const board = { readiness: lifecycle, sessionReady: true,
     getBoardId: () => 'mb_active',
-    getBoardDocumentCommands: () => ({ executeOnBoard: (_request, context) => {
+    getBoardStoredCommandApi: () => ({ executeOnBoard: (_request, context) => {
       entered.push(context)
       return new Promise(resolve => { pending.push(resolve) })
     } }),
@@ -406,13 +406,13 @@ test('generic cancellation works for non-MCP native requests and never cancels p
 
 test('native cancellation ignores malformed events and applies to queued requests on disposal', async () => {
   const { connectDesktopBoardBridge } = await import('../src/platform/desktopBoardBridge.js')
-  const lifecycle = new BoardLifecycle()
+  const lifecycle = new BoardReadiness()
   const handlers = new Map()
   const seen = []
   let finish
   const board = { readiness: lifecycle, sessionReady: true,
     getBoardId: () => 'mb_active',
-    getBoardDocumentCommands: () => ({ executeOnBoard: (_request, context) => {
+    getBoardStoredCommandApi: () => ({ executeOnBoard: (_request, context) => {
       seen.push(context.signal)
       return new Promise(resolve => { finish = resolve })
     } }),
@@ -441,16 +441,16 @@ test('native cancellation ignores malformed events and applies to queued request
 
 test('native board bridge routes library operations through the shared workspace contract', async () => {
   const { connectDesktopBoardBridge } = await import('../src/platform/desktopBoardBridge.js')
-  const lifecycle = new BoardLifecycle()
+  const lifecycle = new BoardReadiness()
   const replies = []
   let onRequest
   const board = {
     readiness: lifecycle, sessionReady: true,
     getBoardId: () => 'mb_active',
-    getBoardWorkspace: () => ({
+    getBoardLibrary: () => ({
       list: async () => [{ id: 'mb_active', title: 'Algebra', isActive: true }],
     }),
-    getBoardDocumentCommands: () => ({ executeOnBoard: () => {
+    getBoardStoredCommandApi: () => ({ executeOnBoard: () => {
       throw new Error('Library commands must not use the document executor')
     } }),
   }
@@ -479,14 +479,14 @@ test('native board bridge routes library operations through the shared workspace
 
 test('a library create reports its result after its own lifecycle transition', async () => {
   const { connectDesktopBoardBridge } = await import('../src/platform/desktopBoardBridge.js')
-  const lifecycle = new BoardLifecycle()
+  const lifecycle = new BoardReadiness()
   let activeBoardId = 'mb_active'
   let onRequest, onCancel
   let grantEpoch = 0
   const calls = []
   const board = { readiness: lifecycle, sessionReady: true,
     getBoardId: () => activeBoardId,
-    getBoardWorkspace: () => ({
+    getBoardLibrary: () => ({
       create: () => lifecycle.transition(async () => {
         activeBoardId = 'mb_created'
         return { id: 'mb_created', title: 'MCP Test', isActive: true }
@@ -531,14 +531,14 @@ test('a library create reports its result after its own lifecycle transition', a
 
 test('native Off revokes a pending board transition without losing its normal context-change receipt', async () => {
   const { connectDesktopBoardBridge } = await import('../src/platform/desktopBoardBridge.js')
-  const lifecycle = new BoardLifecycle()
+  const lifecycle = new BoardReadiness()
   const handlers = new Map()
   const replies = []
   let finish
   let admittedSignal
   const board = { readiness: lifecycle, sessionReady: true,
     getBoardId: () => 'mb_active',
-    getBoardWorkspace: () => ({
+    getBoardLibrary: () => ({
       create: (_args, { signal } = {}) => {
         admittedSignal = signal
         return new Promise(resolve => { finish = resolve })
@@ -573,14 +573,14 @@ test('native Off revokes a pending board transition without losing its normal co
 
 test('native MCP analytics follows accepted successful broker replies only', async () => {
   const { connectDesktopBoardBridge } = await import('../src/platform/desktopBoardBridge.js')
-  const lifecycle = new BoardLifecycle()
+  const lifecycle = new BoardReadiness()
   let onRequest
   let rejectReply = false
   let oversized = false
   const events = []
   const board = { readiness: lifecycle, sessionReady: true,
     getBoardId: () => 'mb_active',
-    getBoardDocumentCommands: () => ({ executeOnBoard: async () =>
+    getBoardStoredCommandApi: () => ({ executeOnBoard: async () =>
       oversized ? { payload: 'x'.repeat(7 * 1024 * 1024) } : { objects: [] } }),
   }
   const disconnect = await connectDesktopBoardBridge(() => board, {

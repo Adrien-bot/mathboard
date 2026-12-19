@@ -25,7 +25,7 @@ import {
 } from '../src/board/kinds/index.js'
 import { defineKind } from '../src/board/kinds/defineKind.js'
 import { BOARD_OBJECT_TYPES } from '../src/board/objects/constants.js'
-import { BOARD_OBJECT_KINDS } from '../src/board/BoardObjectPolicy.js'
+import { BOARD_OBJECT_KINDS } from '../src/board/BoardKindRegistry.js'
 import { selectionActions } from '../src/config/selectionActions.js'
 import { STAMP_ERROR_CODES, STAMP_MATRIX_VERSION, STAMP_VERSION, validateStampDocument } from '../src/stamps/schema.js'
 import { BOARD_LATEX_MAX_LENGTH, BOARD_TEXT_MAX_LENGTH } from '../src/board/persistence/schema.js'

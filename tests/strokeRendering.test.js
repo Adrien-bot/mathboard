@@ -20,10 +20,10 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Group, Path, Rect } from 'fabric'
-import { BoardObjectPolicy } from '../src/board/BoardObjectPolicy.js'
+import { BoardKindRegistry } from '../src/board/BoardKindRegistry.js'
 import { configureStrokeRendering } from '../src/board/objects/strokeRendering.js'
 
-const policy = new BoardObjectPolicy()
+const policy = new BoardKindRegistry()
 
 test('pen strokes skip the per-object cache', () => {
   const stroke = new Path('M 0 0 Q 5 5 10 0', { stroke: '#000', fill: null })

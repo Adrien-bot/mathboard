@@ -17,8 +17,8 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-import { BoardControllerError, BOARD_CONTROLLER_ERROR_CODES as C } from '../BoardControllerError.js'
-const invalid = (message) => { throw new BoardControllerError(C.INVALID_SPEC, message) }
+import { BoardCommandApiError, BOARD_COMMAND_API_ERROR_CODES as C } from '../BoardCommandApiError.js'
+const invalid = (message) => { throw new BoardCommandApiError(C.INVALID_SPEC, message) }
 export function validateLayoutOptions(options) {
   const allowed = ['ids', 'direction', 'gap', 'margin', 'left', 'top']
   if (!options || Object.getPrototypeOf(options) !== Object.prototype || Object.keys(options).some(k => !allowed.includes(k))) invalid('Invalid layout options.')

@@ -29,9 +29,9 @@ export class HistoryRefusedError extends Error {
  * The one place where a change to the open board becomes an undo step.
  *
  * Every change goes through here, whoever makes it:
- * - the UI: selection actions (SelectionMutations), objects drawn by a
- *   gesture or inserted by the app (DrawBoard: pen, shapes, text, stamps, pictures)
- * - the agent/MCP API (BoardController)
+ * - the UI: selection actions (BoardSelectionEditor), objects drawn by a
+ *   gesture or inserted by the app (BoardCanvas: pen, shapes, text, stamps, pictures)
+ * - the agent/MCP API (BoardCommandApi)
  *
  * A commit is: apply the change with history listening off, record the
  * history command it produced, and roll the canvas back if any of that

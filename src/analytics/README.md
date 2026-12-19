@@ -36,7 +36,7 @@ Do not add `stamps` as a library category before F031 actually exists. When that
 
 ## Board operation ownership
 
-`src/board/analytics/BoardOperationAnalytics.js` is the single translator from committed board effects to the existing product-event taxonomy. It receives only categorical root kinds, an approved shape when relevant, and a trusted invocation channel. It never sees Fabric objects, text, LaTeX, coordinates, IDs, or arbitrary metadata. `BoardController` reports an effect only after its injected history recorder accepts the command. Direct UI gestures report to the same translator after their own history boundary. Provider delivery errors cannot change an editor operation.
+`src/board/analytics/BoardOperationAnalytics.js` is the single translator from committed board effects to the existing product-event taxonomy. It receives only categorical root kinds, an approved shape when relevant, and a trusted invocation channel. It never sees Fabric objects, text, LaTeX, coordinates, IDs, or arbitrary metadata. `BoardCommandApi` reports an effect only after its injected history recorder accepts the command. Direct UI gestures report to the same translator after their own history boundary. Provider delivery errors cannot change an editor operation.
 
 The `ui` channel retains `board_engaged` and the 5/20/50 action milestones. `local_agent` and future `mcp` operations do not count as human engagement or human product actions. These channels are internal in this phase and are not sent to Simple Analytics metadata. UI intent and failure funnels remain with their interaction owners.
 
@@ -144,7 +144,7 @@ The Graph tool uses the existing product-event adapter and committed board-opera
 | A valid submitted save rejects | `plot_save_failed` | `mode=create\|edit` |
 | Accepted Plot root deletion | `object_deleted` | Existing fixed root counts plus `plot_count` |
 
-`plot_submitted` is intent, not a successful mutation. `BoardController` and direct UI mutation owners report successful changes only after an accepted history command; `BoardOperationAnalytics` translates those effects centrally. A no-op edit, failed operation, or Undo replay never emits `plot_edited`. A rejected save leaves the editor available for retry or cancellation. Closing after a failed attempt can legitimately produce both a failure and a cancellation; a successful save never emits cancellation.
+`plot_submitted` is intent, not a successful mutation. `BoardCommandApi` and direct UI mutation owners report successful changes only after an accepted history command; `BoardOperationAnalytics` translates those effects centrally. A no-op edit, failed operation, or Undo replay never emits `plot_edited`. A rejected save leaves the editor available for retry or cancellation. Closing after a failed attempt can legitimately produce both a failure and a cancellation; a successful save never emits cancellation.
 
 `object_created` remains **one event per accepted create command**, not one per individual root. Mixed-root batches remain `object_type=mixed`; no recursive Plot counting is added. `object_deleted` counts only top-level roots. A Plot inside a Group is counted as the Group root, not a nested Plot. The JavaScript deletion schema retains a zero-valued `plot_count`, although Simple Analytics may omit zero fields.
 
@@ -311,7 +311,7 @@ path_count + shape_count + text_count
 
 `object_type` is the sole type for homogeneous selections and `mixed` for heterogeneous selections. Allowed values: `path`, `shape`, `text`, `formula`, `plot`, `group`, `unknown`, `mixed`.
 
-Classification uses `BoardObjectPolicy.kindOf()` only. Groups are counted atomically; members are not recursively counted. Stamps deleted as board groups count as `group`. Non-allowlisted kinds fall into `unknown_count`.
+Classification uses `BoardKindRegistry.kindOf()` only. Groups are counted atomically; members are not recursively counted. Stamps deleted as board groups count as `group`. Non-allowlisted kinds fall into `unknown_count`.
 
 Homogeneous example (3 pencil strokes) as built by MathBoard:
 

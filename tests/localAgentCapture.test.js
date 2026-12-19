@@ -152,8 +152,8 @@ test('disposing capture cancels a pending paint and rejects new screenshots', as
 
 test('capture readiness closes for an in-progress board transition', async () => {
   const { isCaptureStable } = await import('../agent/dev/capture/visual-capture.js')
-  const { BoardLifecycle } = await import('../src/board/BoardLifecycle.js')
-  const lifecycle = new BoardLifecycle()
+  const { BoardReadiness } = await import('../src/board/BoardReadiness.js')
+  const lifecycle = new BoardReadiness()
   const board = { canvas: { getActiveObject: () => null }, sessionReady: true,
     readInteractionState: () => ({}), readiness: lifecycle }
   let finish

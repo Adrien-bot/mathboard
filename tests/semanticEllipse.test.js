@@ -22,8 +22,8 @@ import assert from 'node:assert/strict'
 import { Ellipse, ActiveSelection } from 'fabric'
 import { installFabricDomStub } from './helpers/fabric-dom-stub.js'
 import { makeControllerCanvas } from './helpers/controller-canvas.js'
-import { BoardController } from '../src/board/BoardController.js'
-import { BoardObjectPolicy } from '../src/board/BoardObjectPolicy.js'
+import { BoardCommandApi } from '../src/board/BoardCommandApi.js'
+import { BoardKindRegistry } from '../src/board/BoardKindRegistry.js'
 import { validateBoardDocument } from '../src/board/persistence/schema.js'
 import { serializeBoardDocument } from '../src/board/persistence/serializeBoardDocument.js'
 import { materializeBoardDocument } from '../src/board/persistence/materializeBoardDocument.js'
@@ -33,13 +33,13 @@ import { validateStampDocument } from '../src/stamps/schema.js'
 import { applyAutoInk, applyExplicitInk, paletteColorFromObject } from '../src/config/colors.js'
 
 installFabricDomStub()
-const policy = new BoardObjectPolicy()
+const policy = new BoardKindRegistry()
 const spec = { type: 'ellipse', rx: 70, ry: 35, left: 180, top: 140,
   stroke: '#123456', fill: '#ffeedd', mathboardInkMode: 'fixed' }
 function setup() {
   const canvas = makeControllerCanvas()
   const history = []
-  const controller = new BoardController({ getCanvas: () => canvas, boardObjectPolicy: policy,
+  const controller = new BoardCommandApi({ getCanvas: () => canvas, boardKindRegistry: policy,
     buildFormula: async () => null, pushHistoryCommand: (command) => history.push(command), isMutationStable: () => true })
   return { canvas, controller, history }
 }
@@ -51,7 +51,7 @@ test('semantic ellipse preserves radii, explicit origins, paint and identity acr
   assert.equal(node.ry, 35)
   assert.equal(node.originX, 0.25)
   assert.equal(policy.kindOf(canvas.getObjects()[0]), 'shape')
-  const doc = serializeBoardDocument({ canvas, boardObjectPolicy: policy })
+  const doc = serializeBoardDocument({ canvas, boardKindRegistry: policy })
   const restored = await materializeBoardDocument(doc, { buildFormula: async () => null })
   assert.equal(restored.objects[0].mathboardId, node.id)
   assert.deepEqual(restored.objects[0].getBoundingRect(), canvas.getObjects()[0].getBoundingRect())
@@ -111,7 +111,7 @@ test('ellipse AUTO recolors all painted surfaces, preserving absent paint', () =
 test('ellipse geometry validation also guards document and Stamp imports', async () => {
   const { canvas, controller } = setup()
   await controller.create(spec)
-  const doc = serializeBoardDocument({ canvas, boardObjectPolicy: policy })
+  const doc = serializeBoardDocument({ canvas, boardKindRegistry: policy })
   const stamp = stampDocumentFromObjects(canvas.getObjects())
   for (const invalid of [-1, null, undefined, Infinity]) {
     const badDoc = structuredClone(doc)
@@ -127,9 +127,9 @@ test('nested transformed ellipses preserve local geometry, child IDs and distinc
   const { canvas, controller } = setup()
   const root = await controller.create({ type: 'group', left: 450, top: 250, angle: 35,
     scaleY: 0.7, objects: [spec, { ...spec, left: 420, fill: null }] })
-  const doc = serializeBoardDocument({ canvas, boardObjectPolicy: policy })
+  const doc = serializeBoardDocument({ canvas, boardKindRegistry: policy })
   const restored = await materializeBoardDocument(doc, { buildFormula: async () => null })
-  const again = serializeBoardDocument({ canvas: makeControllerCanvas(restored.objects), boardObjectPolicy: policy })
+  const again = serializeBoardDocument({ canvas: makeControllerCanvas(restored.objects), boardKindRegistry: policy })
   assert.deepEqual(again, doc)
   assert.equal(again.objects[0].objects[0].id, root.objects[0].id)
   assert.equal(again.objects[0].objects[0].fill, '#ffeedd')

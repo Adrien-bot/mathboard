@@ -79,7 +79,7 @@ test('HTTP derivation uses aligned scene origins, measured frame, and retained h
   // Real runtime viewport changes must not rewrite semantic scene positions.
   await page.evaluate(() => {
     const root = document.querySelector('#app').__vue_app__._instance.proxy
-    root.drawBoardRef.canvas.setViewportTransform([1.5, 0, 0, 1.5, 80, -40])
+    root.boardCanvasRef.canvas.setViewportTransform([1.5, 0, 0, 1.5, 80, -40])
   })
   expect((await command(request, 'observe')).objects.find((o) => o.id === created[6].id).left).toBe(180)
 })
@@ -98,7 +98,7 @@ test('missed initial editing exit recovers liveness without a reset API', async 
   // Simulate an interrupted editor that missed Fabric's editing:exited callback.
   // Access stays in the development browser test, with no production hooks.
   await page.evaluate(() => {
-    const board = document.querySelector('#app').__vue_app__._instance.proxy.drawBoardRef.$.proxy
+    const board = document.querySelector('#app').__vue_app__._instance.proxy.boardCanvasRef.$.proxy
     const text = board._textInsertion.pending
     if (!text?.isEditing) throw new Error('Expected initial text editing')
     text.off('editing:exited')

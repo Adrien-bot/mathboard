@@ -15,7 +15,7 @@ test('pure document authoring materializes with C3 formula, text, rect and plot 
     const { IndexedDbBoardRepository, createBoardRecord } = await import('/src/storage/local/IndexedDbBoardRepository.js')
     const { createEmptyBoardDocument } = await import('/src/board/persistence/schema.js')
     const { executeDocumentCommand } = await import('/src/board/agent/document-commands.js')
-    const service = document.querySelector('#board').__vueParentComponent.proxy.getBoardDocumentCommands()
+    const service = document.querySelector('#board').__vueParentComponent.proxy.getBoardStoredCommandApi()
     const repository = new IndexedDbBoardRepository()
     const specs = [
       { type: 'text', text: 'Quadratic equation', fontSize: 24, left: 20, top: 10, fill: '#123456' },

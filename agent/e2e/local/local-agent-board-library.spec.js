@@ -29,7 +29,7 @@ async function send(request, method, params = {}) {
 
 async function viewportTransform(page) {
   return page.evaluate(() => document.querySelector('#app').__vue_app__._instance.proxy
-    .drawBoardRef.canvas.viewportTransform.slice())
+    .boardCanvasRef.canvas.viewportTransform.slice())
 }
 
 test('board views use icon-only tabs with accessible tooltips and a right-aligned Trash', async ({ page }) => {
@@ -690,7 +690,7 @@ test('pin and unpin preserve Fabric scene while switching between modal and dock
   const before = await canvas.boundingBox()
   // Preserve the center at non-default zoom and a non-zero pan.
   await page.evaluate(() => document.querySelector('#app').__vue_app__._instance.proxy
-    .drawBoardRef.canvas.setViewportTransform([1.5, 0, 0, 1.5, 80, -40]))
+    .boardCanvasRef.canvas.setViewportTransform([1.5, 0, 0, 1.5, 80, -40]))
   const viewportBefore = await viewportTransform(page)
 
   const trigger = page.getByRole('button', { name: 'Open Board library' })

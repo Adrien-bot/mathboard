@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 */
 
 import { createMathBoardObjectId } from '../ids.js'
-import { BoardControllerError, BOARD_CONTROLLER_ERROR_CODES as C } from '../BoardControllerError.js'
+import { BoardCommandApiError, BOARD_COMMAND_API_ERROR_CODES as C } from '../BoardCommandApiError.js'
 import { validateCreateSpec, validateObjectPatch } from '../objects/validateCreateSpec.js'
 import { normalizeCreateOrigins } from '../objects/normalizeCreateOrigins.js'
 import { normalizeExplicitPaint, normalizeUpdatePaint } from '../objects/normalizeExplicitPaint.js'
@@ -20,7 +20,7 @@ const MAX_BATCH = 100
 const MAX_COMMAND_BYTES = 64 * 1024
 
 function fail(code) {
-  throw new BoardControllerError(code, code)
+  throw new BoardCommandApiError(code, code)
 }
 
 function record(value) {

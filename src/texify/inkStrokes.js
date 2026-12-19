@@ -18,7 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 import { util } from 'fabric'
-import { BOARD_OBJECT_KINDS } from '../board/BoardObjectPolicy.js'
+import { BOARD_OBJECT_KINDS } from '../board/BoardKindRegistry.js'
 
 /**
  * Pen strokes as plain point lists in scene coordinates.
@@ -119,9 +119,9 @@ function overlapRatio(bounds, region) {
  * Top-level pen strokes at least `minOverlap` inside `region` (scene coordinates).
  * Text, formulas, shapes, plots and groups are never collected.
  */
-export function collectInkStrokes(objects, region, boardObjectPolicy, { minOverlap = 0.5 } = {}) {
+export function collectInkStrokes(objects, region, boardKindRegistry, { minOverlap = 0.5 } = {}) {
   if (!region || !(region.width > 0) || !(region.height > 0)) return []
-  return objects.filter((object) => boardObjectPolicy.kindOf(object) === BOARD_OBJECT_KINDS.PATH
+  return objects.filter((object) => boardKindRegistry.kindOf(object) === BOARD_OBJECT_KINDS.PATH
     && object.visible !== false
     && overlapRatio(object.getBoundingRect(), region) >= minOverlap)
 }

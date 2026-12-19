@@ -7,12 +7,12 @@ import {
   FORMULA_SELECTION_PADDING,
 } from '../src/formulas/FormulaObject.js'
 import { FORMULA_TYPE } from '../src/formulas/constants.js'
-import { BoardObjectPolicy } from '../src/board/BoardObjectPolicy.js'
+import { BoardKindRegistry } from '../src/board/BoardKindRegistry.js'
 import { serializeFabricObject } from '../src/stamps/serialize.js'
 
 installFabricDomStub()
 
-const policy = new BoardObjectPolicy()
+const policy = new BoardKindRegistry()
 
 function path(opts) {
   return new Path('M 0 0 L 10 0', opts)

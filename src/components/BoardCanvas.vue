@@ -52,6 +52,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script>
+/*
+ * BoardCanvas: the drawing surface. It creates the Fabric canvas, wires
+ * pointer and keyboard events to the tools, and hands the real work to
+ * services (see docs/architecture.md):
+ *   BoardCommitter (every change = one undo step), BoardSelectionEditor,
+ *   BoardInsertionEditor, BoardInkService, BoardViewportController,
+ *   BoardSelectionPanelController, BoardSessionService, BoardCommandApi.
+ * Other modules may only use the members listed in `expose:` below.
+ */
 import { workspaceSafeArea } from "../board/layout/workspaceSafeArea.js";
 import { TexifyRegionController } from "../board/interactions/TexifyRegionController.js";
 import { markRaw, nextTick, toRaw } from "vue";
@@ -72,9 +81,9 @@ import { paletteColorFromSelection } from "../config/colors";
 import { BOARD_THEMES, INK_MODE_AUTO, INK_MODE_FIXED, normalizeBoardTheme } from "../config/themes";
 import { configureStrokeRendering } from '../board/objects/strokeRendering.js';
 import { buildFormulaFromSemanticSpec } from "../formulas/buildFormulaFromSemanticSpec.js";
-import { BoardController, BOARD_CONTROLLER_ERROR_CODES } from "../board/BoardController.js";
-import { BoardLifecycle } from "../board/BoardLifecycle.js";
-import { BoardDocumentCommandService } from "../board/BoardDocumentCommandService.js";
+import { BoardCommandApi, BOARD_COMMAND_API_ERROR_CODES } from "../board/BoardCommandApi.js";
+import { BoardReadiness } from "../board/BoardReadiness.js";
+import { BoardStoredCommandApi } from "../board/BoardStoredCommandApi.js";
 import { MATHBOARD_SERVICES } from "../core/serviceKeys.js";
 import {
   ensureMathBoardObjectId,
@@ -99,7 +108,7 @@ import { creationInkProps } from "../board/objects/creationInk.js";
 import { BASE_LINE_WIDTH, DEFAULT_LINE_STYLE, strokeStyleProps } from "../config/lineStyles.js";
 import { resolveStampEncoding } from "../stamps/resolveStampEncoding.js";
 import { BoardInsertionEditor } from "../board/insertion/BoardInsertionEditor.js";
-import { MatrixEditingController, CLOSED_MATRIX_CELL_EDITOR } from "../matrices/MatrixEditingController.js";
+import { MatrixCellController, CLOSED_MATRIX_CELL_EDITOR } from "../matrices/MatrixCellController.js";
 import {
   snapshotObject,
   applySnapshot,
@@ -107,7 +116,7 @@ import {
   gestureObjects,
 } from "../history/commandLog";
 import { BoardHistory } from "../history/BoardHistory.js";
-import { SelectionMutations } from "../board/interactions/SelectionMutations.js";
+import { BoardSelectionEditor } from "../board/selection/BoardSelectionEditor.js";
 import { ShapeGesture } from "../board/interactions/ShapeGesture.js";
 import { EraserToolController } from '../board/interactions/EraserToolController.js';
 import { LaserToolController } from '../board/interactions/LaserToolController.js';
@@ -154,7 +163,7 @@ const CANVAS_EVENTS = [
 
 
 export default {
-  name: "DrawBoard",
+  name: "BoardCanvas",
   // The board's public API: the only members App, composables, the live
   // session, the agent bridge and the desktop bridge may use through the ref.
   // Vue hides everything else. Tests and E2E instrumentation reach internals
@@ -174,10 +183,10 @@ export default {
     "zoomIn", "zoomOut", "resetZoom", "getZoom", "updateCanvasSize", "isCanvasReady",
     // Saved board (session)
     "bootstrapPersistence", "bootstrapSharedBoard", "captureBoardDocument", "flushPersistence",
-    "recoverConflictedBoardAsCopy", "getBoardId", "getBoardWorkspace", "getBoardSync",
+    "recoverConflictedBoardAsCopy", "getBoardId", "getBoardLibrary", "getBoardSync",
     "getPersistenceStatus", "flushForDesktopExit",
     // Agent, capture and desktop bridges (canvas is read-only for them)
-    "getBoardController", "getBoardDocumentCommands", "readInteractionState",
+    "getBoardCommandApi", "getBoardStoredCommandApi", "readInteractionState",
     "readiness", "formulaRenderer", "canvas", "sessionReady",
     // Live viewing (fork)
     "addLiveStudentStroke",
@@ -256,7 +265,7 @@ export default {
     // Services stay off data() so they are not reactive proxies.
     this.formulaRenderer = this.mathBoardServices.formulaRenderer;
     this._pendingFormulaRenders = 0;
-    this._boardObjectPolicy = this.mathBoardServices.boardObjectPolicy;
+    this._kindRegistry = this.mathBoardServices.boardKindRegistry;
     this._ink = new BoardInkService({
       getCanvas: () => this.canvas,
       getThemeName: () => this.boardTheme,
@@ -264,13 +273,13 @@ export default {
       getBrushInk: () => this.activeInk,
       getLineStyle: () => this.lineStyle,
       formulaRenderer: this.formulaRenderer,
-      objectPolicy: this._boardObjectPolicy,
+      kindRegistry: this._kindRegistry,
       suspendHistory: (flag) => this._boardHistory.setSuspended(flag),
     });
-    this._matrixEditing = new MatrixEditingController({
+    this._matrixCells = new MatrixCellController({
       getCanvas: () => this.canvas,
-      boardObjectPolicy: this._boardObjectPolicy,
-      getBoardController: () => this._ensureBoardController('ui'),
+      boardKindRegistry: this._kindRegistry,
+      getBoardCommandApi: () => this._ensureCommandApi('ui'),
       isBoardReady: () => this.readiness.isReady(),
       getSelectedTool: () => this.selectedTool,
       getCreationInk: (type) => this.creationInk(type),
@@ -283,7 +292,7 @@ export default {
       onInsertCompleted: () => this.$emit('matrix-insert-completed'),
     });
     this._plotRenderCoordinator = this.mathBoardServices.plotRenderCoordinator;
-    this.readiness = new BoardLifecycle({
+    this.readiness = new BoardReadiness({
       onReadyChanged: (ready) => {
         if (this.canvas?.upperCanvasEl) {
           this.canvas.upperCanvasEl.style.pointerEvents = ready ? '' : 'none';
@@ -292,7 +301,7 @@ export default {
     });
     this._session = new BoardSessionService({
       getCanvas: () => this.canvas,
-      objectPolicy: this._boardObjectPolicy,
+      kindRegistry: this._kindRegistry,
       readiness: this.readiness,
       buildFormula: (spec) => this._buildFormulaFromSemanticSpec(spec),
       onBoardReplaced: () => {
@@ -308,7 +317,7 @@ export default {
     this._insertion = new BoardInsertionEditor({
       getCanvas: () => this.canvas,
       readiness: this.readiness,
-      objectPolicy: this._boardObjectPolicy,
+      kindRegistry: this._kindRegistry,
       ink: this._ink,
       viewCenter: () => this._viewport.centerScenePoint(),
       buildFormula: (spec) => this._buildFormulaFromSemanticSpec(spec),
@@ -322,16 +331,16 @@ export default {
       runWithoutHistory: (change) => this._boardHistory.runSuspended(change),
       onCommitted: (effect) => this._recordUiOperation(effect),
     });
-    this._selectionMutations = new SelectionMutations({
+    this._selectionEditor = new BoardSelectionEditor({
       getCanvas: () => this.canvas,
       history: this._boardHistory,
-      boardObjectPolicy: this._boardObjectPolicy,
+      boardKindRegistry: this._kindRegistry,
       getDefaultInk: () => this.boardThemeConfig.defaultInk,
       onCommittedOperation: (effect) => this._recordUiOperation(effect),
       lifecycle: this.readiness,
     });
-    this._documentCommands = null;
-    this._boardControllers = new Map();
+    this._storedCommandApi = null;
+    this._commandApis = new Map();
     this._tools = null;
     this._activeTool = null;
     this._boardAnalytics = createBoardOperationAnalytics({
@@ -351,8 +360,8 @@ export default {
       return insertStudentStroke(spec, {
         getCanvas: () => (this.sessionReady ? this.canvas : null),
         isStable: () => this._isBoardInteractionStable(),
-        policy: this._boardObjectPolicy,
-        assignIds: (object) => regenerateMathBoardObjectIds([object], { boardObjectPolicy: this._boardObjectPolicy }),
+        policy: this._kindRegistry,
+        assignIds: (object) => regenerateMathBoardObjectIds([object], { boardKindRegistry: this._kindRegistry }),
         prepare: (object) => {
           this._ink.applyAutoInkToTree(object);
           this._ink.applyObjectChrome(object);
@@ -383,20 +392,20 @@ export default {
     getBoardSync(callbacks) {
       return this._session.sync(callbacks);
     },
-    getBoardController(context) {
-      if (!context) return this._ensureBoardController('local_agent');
+    getBoardCommandApi(context) {
+      if (!context) return this._ensureCommandApi('local_agent');
       const guard = context.guard || (() => {
         if (context.signal?.aborted || Date.now() >= context.expiresAtMs)
           throw Object.assign(new Error('Plot request expired.'), { code: 'command_timeout' });
       });
       const buildPlot = this._plotRenderCoordinator.forRequest({ ...context, guard });
-      return this._ensureBoardController('local_agent', guard, undefined, buildPlot);
+      return this._ensureCommandApi('local_agent', guard, undefined, buildPlot);
     },
-    getBoardDocumentCommands() {
-      if (this._documentCommands) return this._documentCommands;
-      this._documentCommands = new BoardDocumentCommandService({
+    getBoardStoredCommandApi() {
+      if (this._storedCommandApi) return this._storedCommandApi;
+      this._storedCommandApi = new BoardStoredCommandApi({
         repository: this._session.repository,
-        boardObjectPolicy: this._boardObjectPolicy,
+        boardKindRegistry: this._kindRegistry,
         lifecycle: this.readiness,
         getActiveBoardId: () => this.getBoardId(),
         getActiveRevision: () => this._session.revision,
@@ -404,7 +413,7 @@ export default {
         getActiveCommitSequence: () => this._boardHistory.committedSequence(),
         flushActiveThrough: (version) => this._session.flushThrough(version),
         getActiveController: (guard, buildFormula, interactionChannel, buildPlot) =>
-          this._ensureBoardController(interactionChannel, guard, buildFormula, buildPlot),
+          this._ensureCommandApi(interactionChannel, guard, buildFormula, buildPlot),
         plotRenderCoordinator: this._plotRenderCoordinator,
         buildFormula: (spec) => buildFormulaFromSemanticSpec(spec, {
           defaultInk: this.boardThemeConfig.defaultInk,
@@ -415,16 +424,16 @@ export default {
         onCommittedOperation: (effect, interactionChannel) =>
           this._boardAnalytics.record(effect, { interactionChannel }),
       });
-      return this._documentCommands;
+      return this._storedCommandApi;
     },
-    getBoardWorkspace() {
+    getBoardLibrary() {
       return this._session.library();
     },
-    _ensureBoardController(interactionChannel = 'local_agent', commitGuard, boundedBuildFormula, boundedBuildPlot) {
-      if (!commitGuard && this._boardControllers.has(interactionChannel)) return this._boardControllers.get(interactionChannel);
-      const controller = new BoardController({
+    _ensureCommandApi(interactionChannel = 'local_agent', commitGuard, boundedBuildFormula, boundedBuildPlot) {
+      if (!commitGuard && this._commandApis.has(interactionChannel)) return this._commandApis.get(interactionChannel);
+      const controller = new BoardCommandApi({
         getCanvas: () => this.canvas,
-        boardObjectPolicy: this._boardObjectPolicy,
+        boardKindRegistry: this._kindRegistry,
         buildFormula: boundedBuildFormula || ((spec) => this._buildFormulaFromSemanticSpec(spec)),
         buildPlot: boundedBuildPlot,
         pushHistoryCommand: (command) => this._boardHistory.record(command),
@@ -442,7 +451,7 @@ export default {
         lifecycle: this.readiness,
         commitGuard,
       });
-      if (!commitGuard) this._boardControllers.set(interactionChannel, controller);
+      if (!commitGuard) this._commandApis.set(interactionChannel, controller);
       return controller;
     },
     _recordUiOperation(effect) {
@@ -474,7 +483,7 @@ export default {
       // or a context switch), clear it so it does not permanently block mutations.
       this._textInsertion?.clearStale();
       if (this._textInsertion?.hasPending() || this._pendingTransform || this._pendingText) return false;
-      if (this._matrixEditing.isEditing()) return false;
+      if (this._matrixCells.isEditing()) return false;
       return !this.canvas.getActiveObject()?.isEditing;
     },
 
@@ -507,18 +516,18 @@ export default {
       path.mathboardInkMode = this.inkMode;
     },
     configureObjectRendering({ target }) {
-      configureStrokeRendering(target, this._boardObjectPolicy);
+      configureStrokeRendering(target, this._kindRegistry);
     },
     configureObjectHitTesting({ target }) {
       // Formulas, plots and text retain their bounding-box editing behavior.
-      if (this._boardObjectPolicy.isPath(target)
-        || this._boardObjectPolicy.isShape(target)
-        || this._boardObjectPolicy.isBoardGroup(target)) {
+      if (this._kindRegistry.isPath(target)
+        || this._kindRegistry.isShape(target)
+        || this._kindRegistry.isBoardGroup(target)) {
         target.perPixelTargetFind = true;
       }
     },
     restyleSelection(change) {
-      return this._selectionMutations.restyle(change);
+      return this._selectionEditor.restyle(change);
     },
     createEvents() {
       CANVAS_EVENTS.forEach((event) => {
@@ -601,7 +610,7 @@ export default {
         [ACTION_IMAGE_UNLOCK]: () => this.setSelectedImageLocked(false),
       };
       // Anything else is a matrix action (add row, delete column...).
-      const run = actions[actionId] ?? (() => this._matrixEditing.onAction(actionId));
+      const run = actions[actionId] ?? (() => this._matrixCells.onAction(actionId));
       run();
     },
     _focusBoard() {
@@ -617,7 +626,7 @@ export default {
       // proxied objects (visible jump on Cmd/Ctrl+A).
       // Locked pictures stay out of Select all, like out of a selection box.
       const objects = this.canvas.getObjects().map((object) => toRaw(object))
-        .filter((object) => !(this._boardObjectPolicy.isImage(object) && object.mathboardLocked));
+        .filter((object) => !(this._kindRegistry.isImage(object) && object.mathboardLocked));
       if (!objects.length) return false;
 
       this.canvas.discardActiveObject();
@@ -653,7 +662,7 @@ export default {
     },
     _boardImageCanChangeLock(object, locked) {
       return Boolean(object && this.readiness.isReady()
-        && this._boardObjectPolicy.isImage(object)
+        && this._kindRegistry.isImage(object)
         && Boolean(object.mathboardLocked) !== Boolean(locked));
     },
     /** Adds a picture (one undo step). */
@@ -661,14 +670,14 @@ export default {
       return this._insertion.insertImage(picture);
     },
     async duplicateSelection() {
-      const changed = await this._selectionMutations.duplicate();
+      const changed = await this._selectionEditor.duplicate();
       if (changed) this.refreshSelectionPanel();
       return changed;
     },
     editSelection() {
       const active = this.canvas?.getActiveObject();
-      if (this._boardObjectPolicy.isPlot(active)) { this.requestPlotEdit(active); return; }
-      if (!active || active.isEditing || !this._boardObjectPolicy.isFormula(active)) return;
+      if (this._kindRegistry.isPlot(active)) { this.requestPlotEdit(active); return; }
+      if (!active || active.isEditing || !this._kindRegistry.isFormula(active)) return;
       this.$emit("edit-formula", {
         latex: active.latex,
         position: { x: active.left, y: active.top },
@@ -725,14 +734,14 @@ export default {
       return encodeObjectsAsStamp(sources);
     },
     groupSelection() {
-      const changed = this._selectionMutations.group();
+      const changed = this._selectionEditor.group();
       if (changed) {
         this._presentAfterUiCommit(() => this.refreshSelectionPanel());
       }
       return changed;
     },
     ungroupSelection() {
-      const changed = this._selectionMutations.ungroup();
+      const changed = this._selectionEditor.ungroup();
       if (changed) {
         this._presentAfterUiCommit(() => {
           const objects = this.canvas.getActiveObjects();
@@ -793,37 +802,37 @@ export default {
         this._stampPlacing = false;
       }
     },
-    // Matrix tool and cell editing live in MatrixEditingController; these are
+    // Matrix tool and cell editing live in MatrixCellController; these are
     // the entry points the template, App and tests use.
     onMatrixToolPointerDown(opt) {
-      return this._matrixEditing.onToolPointerDown(opt);
+      return this._matrixCells.onToolPointerDown(opt);
     },
     openMatrixCellEditor(object, row, col) {
-      return this._matrixEditing.openCell(object, row, col);
+      return this._matrixCells.openCell(object, row, col);
     },
     commitMatrixCell(direction) {
-      return this._matrixEditing.commitCell(direction);
+      return this._matrixCells.commitCell(direction);
     },
     cancelMatrixCell() {
-      this._matrixEditing.cancelCell();
+      this._matrixCells.cancelCell();
     },
     isMatrixCellEditing() {
-      return this._matrixEditing.isEditing();
+      return this._matrixCells.isEditing();
     },
     onMatrixCellKeydown(event) {
-      this._matrixEditing.onCellKeydown(event);
+      this._matrixCells.onCellKeydown(event);
     },
     onMatrixCellBlur() {
-      this._matrixEditing.onCellBlur();
+      this._matrixCells.onCellBlur();
     },
     convertMatrixToFormula(object) {
-      return this._matrixEditing.convertToFormula(object);
+      return this._matrixCells.convertToFormula(object);
     },
     requestPlotEdit(object) {
       this.$emit('edit-plot', { spec: plotSemanticProps(object.plotSpec), id: getMathBoardObjectId(object) });
     },
     async savePlot(spec, id, position) {
-      const controller = this._ensureBoardController('ui');
+      const controller = this._ensureCommandApi('ui');
       const props = plotSemanticProps(spec);
       if (id) return controller.update(id, props, { select: true });
       if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.y)) {
@@ -842,7 +851,7 @@ export default {
     },
     async addFormulaToCanvas(formulaData, position) {
       try {
-        await this._ensureBoardController('ui').create({
+        await this._ensureCommandApi('ui').create({
           type: 'formula',
           latex: formulaData.latex,
           left: position.x,
@@ -850,7 +859,7 @@ export default {
           ...this.creationInk('formula'),
         }, { select: true });
       } catch (error) {
-        if (error.code === BOARD_CONTROLLER_ERROR_CODES.FORMULA_RENDER_FAILED) {
+        if (error.code === BOARD_COMMAND_API_ERROR_CODES.FORMULA_RENDER_FAILED) {
           trackEvent(ANALYTICS_EVENTS.FORMULA_RENDER_FAILED, {
             mode: ANALYTICS_FORMULA_MODES.CREATE,
           });
@@ -863,11 +872,11 @@ export default {
       existing = toRaw(existing);
       if (!existing || !this.canvas) return false;
       try {
-        await this._ensureBoardController('ui').update(getMathBoardObjectId(existing), {
+        await this._ensureCommandApi('ui').update(getMathBoardObjectId(existing), {
           latex: formulaData.latex,
         });
       } catch (error) {
-        if (error.code === BOARD_CONTROLLER_ERROR_CODES.FORMULA_RENDER_FAILED) {
+        if (error.code === BOARD_COMMAND_API_ERROR_CODES.FORMULA_RENDER_FAILED) {
           trackEvent(ANALYTICS_EVENTS.FORMULA_RENDER_FAILED, {
             mode: ANALYTICS_FORMULA_MODES.EDIT,
           });
@@ -897,15 +906,15 @@ export default {
     async acceptTexify({ ids, latex, bounds }) {
       let result;
       try {
-        result = await this._ensureBoardController('ui').replaceWithFormula(ids, { type: 'formula', latex }, {
+        result = await this._ensureCommandApi('ui').replaceWithFormula(ids, { type: 'formula', latex }, {
           fit: { box: bounds, minScale: 0.5, maxScale: 3 },
         });
       } catch (error) {
-        if (error.code === BOARD_CONTROLLER_ERROR_CODES.FORMULA_RENDER_FAILED) {
+        if (error.code === BOARD_COMMAND_API_ERROR_CODES.FORMULA_RENDER_FAILED) {
           trackEvent(ANALYTICS_EVENTS.FORMULA_RENDER_FAILED, { mode: ANALYTICS_FORMULA_MODES.CREATE });
           throw new Error('This LaTeX could not be rendered. Edit it and try again.', { cause: error });
         }
-        if (error.code === BOARD_CONTROLLER_ERROR_CODES.OBJECT_NOT_FOUND) {
+        if (error.code === BOARD_COMMAND_API_ERROR_CODES.OBJECT_NOT_FOUND) {
           throw new Error('Some of the selected handwriting is gone. Cancel and select it again.', { cause: error });
         }
         throw new Error('The board changed while the formula was being placed. Try again.', { cause: error });
@@ -945,11 +954,11 @@ export default {
      * drag coalesces into one history entry; a swatch click is its own undo step.
      */
     recolorSelection(color, options = {}) {
-      return this._selectionMutations.recolor(color, options);
+      return this._selectionEditor.recolor(color, options);
     },
 
     deleteSelection() {
-      const removed = this._selectionMutations.delete();
+      const removed = this._selectionEditor.delete();
       if (!removed.length) return;
       this._presentAfterUiCommit(() => {
         this.refreshSelectionPanel();
@@ -1169,9 +1178,9 @@ export default {
       this.canvas.on('selection:cleared', this.onSelectionCleared);
       this.canvas.on('mouse:down', this.onPencilPointerDown);
       this.canvas.on('mouse:up', this.onSelectionPointerUp);
-      this._onMatrixPointerDownBefore = (opt) => this._matrixEditing.onPointerDownBefore(opt);
-      this._onMatrixPointerUp = (opt) => this._matrixEditing.onPointerUp(opt);
-      this._positionMatrixCellEditor = () => this._matrixEditing.positionEditor();
+      this._onMatrixPointerDownBefore = (opt) => this._matrixCells.onPointerDownBefore(opt);
+      this._onMatrixPointerUp = (opt) => this._matrixCells.onPointerUp(opt);
+      this._positionMatrixCellEditor = () => this._matrixCells.positionEditor();
       this.canvas.on('mouse:down:before', this._onMatrixPointerDownBefore);
       this.canvas.on('mouse:up', this._onMatrixPointerUp);
       this.canvas.on('after:render', this._positionMatrixCellEditor);
@@ -1183,18 +1192,18 @@ export default {
         if (target && target.isType(...FILL_INK_TYPES) && target.editable) {
           target.enterEditing();
           target.selectAll();
-        } else if (this._boardObjectPolicy.isPlot(target)) {
+        } else if (this._kindRegistry.isPlot(target)) {
           this.requestPlotEdit(target);
-        } else if (this._boardObjectPolicy.isMatrix(target)) {
-          this._matrixEditing.onDoubleClick(target, opt);
-        } else if (this._boardObjectPolicy.isImage(target) && target.mathboardLocked
+        } else if (this._kindRegistry.isMatrix(target)) {
+          this._matrixCells.onDoubleClick(target, opt);
+        } else if (this._kindRegistry.isImage(target) && target.mathboardLocked
           && this.selectedTool === 'select') {
           // A locked picture ignores clicks and selection boxes; double-click
           // selects it on purpose so the panel can offer Unlock.
           this.canvas.setActiveObject(target);
           this.canvas.requestRenderAll();
           this.refreshSelectionPanel();
-        } else if (target && this._boardObjectPolicy.isFormula(target)) {
+        } else if (target && this._kindRegistry.isFormula(target)) {
           // Edit formula
           this.$emit('edit-formula', { 
             latex: target.latex, 
@@ -1241,11 +1250,11 @@ export default {
       // localStorage 'mathboard.freeze' = 'off' turns it off for troubleshooting.
       if (!freezeDisabledByUser()) {
         this._strokeFreezer = new StrokeFreezer(this.canvas, {
-          isStroke: (object) => this._boardObjectPolicy.isPath(object),
+          isStroke: (object) => this._kindRegistry.isPath(object),
         }).install();
       }
       
-      this._ensureBoardController();
+      this._ensureCommandApi();
       this._shapeGesture = new ShapeGesture({
         canvas: this.canvas,
         getShape: () => this.selectedShape,
@@ -1260,15 +1269,15 @@ export default {
       });
       this._texifyRegion = new TexifyRegionController({
         canvas: this.canvas,
-        policy: this._boardObjectPolicy,
+        policy: this._kindRegistry,
         onOverlay: (overlay) => { this.texifyOverlay = overlay; },
         onRegion: (region) => this.$emit('texify-region', region),
         onEmpty: () => this.$emit('texify-empty'),
       });
       this._eraser = new EraserToolController({
         canvas: this.canvas,
-        policy: this._boardObjectPolicy,
-        onErase: (result) => this._selectionMutations.commitErase(result),
+        policy: this._kindRegistry,
+        onErase: (result) => this._selectionEditor.commitErase(result),
         setObjectsSelectable: (selectable) => this.setObjectsSelectable(selectable),
         isReady: () => this.sessionReady,
         spatialIndex: this._spatialIndex,

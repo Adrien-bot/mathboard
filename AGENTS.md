@@ -45,14 +45,16 @@ For the combined local Programmable Board acceptance/release gate (F014–F020 a
 ## Architecture
 
 - **Entrypoint**: `src/main.js` → `mountMathBoard()` in `src/app-bootstrap.js` (composition root). E2E entry `e2e/main.js` mounts the same bootstrap then installs the board hook.
-- **Services**: `createMathBoardServices()` builds `BoardObjectPolicy` and the formula renderer; `app.provide(MATHBOARD_SERVICES, …)` injects them. Keep services out of Vue `data()` so they are not reactive proxies.
+- **Services**: `createMathBoardServices()` builds `BoardKindRegistry` and the formula renderer; `app.provide(MATHBOARD_SERVICES, …)` injects them. Keep services out of Vue `data()` so they are not reactive proxies.
 - **App.vue** orchestrates all components, manages tool state, zoom, formula modal
 - **Components** live in `src/components/` — PascalCase filenames, PascalCase in templates
-- **DrawBoard.vue** is the core — wraps Fabric.js `Canvas`, manages zoom/pan/history/undo/redo/tools; orchestrates formula workflows but does not implement MathJax/Fabric SVG rendering details
-- **Object semantics**: MathBoard semantic classification is centralized in `src/board/BoardObjectPolicy.js`; product logic must not infer Formula or Board Group solely from Fabric runtime class/type. Formula precedes Group. ADR: `docs/adr/0004-semantic-object-model-and-renderer-boundaries.md`
+- **BoardCanvas.vue** is the drawing surface: it creates the Fabric `Canvas`, routes events to tools and delegates to board services (BoardCommitter, BoardSelectionEditor, BoardInsertionEditor, BoardInkService, BoardViewportController, BoardSelectionPanelController, BoardSessionService, BoardCommandApi). Other modules use only the members in its `expose:` list. Map of the pieces: `docs/architecture.md`
+- **Every board change goes through `BoardCommitter`** (`src/board/BoardCommitter.js`): apply with history suspended, record one command, roll back on failure. Do not push history commands from new code directly.
+- **Naming**: classes are `<Scope><Subject><Role>` (Role: Api, Service, Controller, Editor, Registry, or none for core mechanisms); components are `<Subject><Widget>`. Read `docs/naming.md` before naming a new class, service or component.
+- **Object semantics**: MathBoard semantic classification is centralized in `src/board/BoardKindRegistry.js`; product logic must not infer Formula or Board Group solely from Fabric runtime class/type. Formula precedes Group. ADR: `docs/adr/0004-semantic-object-model-and-renderer-boundaries.md`
 - **`fabricStaticCanvas.js`** is a **mixin** (not a component), provides `isDrawingMode` prop
 - **Event naming**: kebab-case (`@request-formula`, `@edit-formula`, `@text-editing-completed`)
-- **Tools** (select/pan/pencil/font/formula/shapes/stamps) communicate via props+events from ToolsPanel through App to DrawBoard
+- **Tools** (select/pan/pencil/font/formula/shapes/stamps) communicate via props+events from ToolRail through App to BoardCanvas
 - **Stamps**: portable base64url JSON in `src/stamps/` (v1 for plot-free selections; v2 for semantic plots); `insertStamp` adds a Group at viewport center with board-default AUTO ink for kit objects; `bootstrapFromStamp` clears board + resets history (URL `#s=`). Share selection: Ctrl/Cmd+Shift+L opens a modal with `#s=` URL (`exportSelectionToStamp`). About lists shipped shortcuts from `SHORTCUT_HELP` in `src/config/shortcuts.js`. ADR: `docs/adr/0003-stamp-transfer-format.md`
 - **New element colour**: anything the user creates takes the toolbar colour (FIXED ink) or, with Main selected, AUTO board ink. UI creation paths merge `creationInkProps(type, selectedColor)` from `src/board/objects/creationInk.js` into the create spec; a new element type follows the rule by default and opts out only by being listed in `CREATION_INK_OPT_OUT` (stamps/groups, pictures, plots). See `docs/element-colour.md`
 - **Custom stamps** (fork): selections saved by name in an app-wide library (`src/stamps/customStamps.js`, localStorage), listed in the Stamps menu, managed and given shortcuts from the menu's gear (`StampLibraryModal.vue`). Shortcut conflicts are checked against `src/config/shortcuts.js` in `src/stamps/stampShortcuts.js`: add new built-in shortcut classifiers to its `BUILT_IN` list. See `docs/custom-stamps.md`
@@ -65,8 +67,8 @@ For the combined local Programmable Board acceptance/release gate (F014–F020 a
 - **Undo/redo**: command log, one entry per gesture, limit 50. Decision: `docs/adr/0001-command-log-history.md`
 - **Pan**: manipulates `viewportTransform[4/5]` directly
 - **Zoom**: `canvas.setZoom()`, clamp 0.1–5x
-- **Shapes**: submenu in ToolsPanel; Rect, Circle, Line drawn via mouse drag
-- **Stamps / kits**: ToolsPanel stamp submenu (magic-wand) inserts built-in kits (`cartesianPlane`, `unitCircle`) with board default ink; URL `#s=<payload>` bootstraps on load then `replaceState`; Ctrl/Cmd+Shift+L shares the active selection as a deep link
+- **Shapes**: submenu in ToolRail; Rect, Circle, Line drawn via mouse drag
+- **Stamps / kits**: ToolRail stamp submenu (magic-wand) inserts built-in kits (`cartesianPlane`, `unitCircle`) with board default ink; URL `#s=<payload>` bootstraps on load then `replaceState`; Ctrl/Cmd+Shift+L shares the active selection as a deep link
 - **E2E selectors**: prefer semantic, user-facing locators (`role`, accessible name, labels). Do not add `data-testid`, `data-e2e`, `data-qa`, or equivalent test-only attributes to application source unless there is a documented architectural exception. Board observability lives in `e2e/instrumentation/` and is mounted only via `e2e/main.js` (Vite MODE=e2e); `src/` must not reference Playwright or `__MATHBOARD_E2E__`
 
 ## Deployment

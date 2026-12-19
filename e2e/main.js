@@ -29,4 +29,4 @@ const gate = installBootstrapGate()
 // Texify recognition is replaced by a deterministic engine: no model download in CI.
 const root = mountMathBoard({ services: { ...createMathBoardServices(), texifyService: createFakeTexifyService() } })
 // Instrumentation reads board internals, past the component's public `expose` list.
-installBoardE2eHook(() => root.drawBoardRef?.$.proxy, gate)
+installBoardE2eHook(() => root.boardCanvasRef?.$.proxy, gate)

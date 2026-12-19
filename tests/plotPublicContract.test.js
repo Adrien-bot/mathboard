@@ -23,8 +23,8 @@ import { getLocalAgentHelp } from '../agent/dev/command-contract.js'
 import { executeBoardCommand } from '../src/board/agent/command-registry.js'
 import { acceptsSchema } from './helpers/check-discovery-schema.js'
 import { DEFAULT_PLOT } from '../src/plots/plotSpec.js'
-import { BoardObjectPolicy } from '../src/board/BoardObjectPolicy.js'
-import { BoardController } from '../src/board/BoardController.js'
+import { BoardKindRegistry } from '../src/board/BoardKindRegistry.js'
+import { BoardCommandApi } from '../src/board/BoardCommandApi.js'
 import { installFabricDomStub } from './helpers/fabric-dom-stub.js'
 import { makeControllerCanvas } from './helpers/controller-canvas.js'
 installFabricDomStub()
@@ -95,8 +95,8 @@ test('public ingress rejects ignored fields before dispatch, recursively and in 
 
 test('plot edits reject invalid nested patches without changing history', async () => {
   const canvas = makeControllerCanvas(), history = []
-  const controller = new BoardController({
-    getCanvas: () => canvas, boardObjectPolicy: new BoardObjectPolicy(),
+  const controller = new BoardCommandApi({
+    getCanvas: () => canvas, boardKindRegistry: new BoardKindRegistry(),
     buildFormula: async () => { throw Error('Unexpected formula') },
     pushHistoryCommand: entry => history.push(entry), isMutationStable: () => true,
   })

@@ -54,7 +54,7 @@ function fixture(board) {
   let initialized = false
   let analyticsSawShareKey = false
   const bootstrap = useBoardLinkBootstrap({
-    drawBoardRef: { value: board },
+    boardCanvasRef: { value: board },
     boardError,
     selectedTool,
     desktopRuntime: false,

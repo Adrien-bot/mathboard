@@ -18,7 +18,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
 import { BoardPersistenceService } from '../persistence/BoardPersistenceService.js'
-import { BoardWorkspaceService } from '../BoardWorkspaceService.js'
+import { BoardLibraryService } from '../BoardLibraryService.js'
 import { createLocalBoardRepository, flushBoardBackups } from '../../platform/desktopBoardBackup.js'
 import { BoardSyncService } from '../../sync/BoardSyncService.js'
 import { createSyncApi } from '../../sync/syncApi.js'
@@ -35,8 +35,8 @@ export class BoardSessionService {
   /**
    * @param {object} options
    * @param {() => import('fabric').Canvas|null} options.getCanvas
-   * @param {import('../BoardObjectPolicy.js').BoardObjectPolicy} options.objectPolicy
-   * @param {import('../BoardLifecycle.js').BoardLifecycle} options.readiness
+   * @param {import('../BoardKindRegistry.js').BoardKindRegistry} options.kindRegistry
+   * @param {import('../BoardReadiness.js').BoardReadiness} options.readiness
    * @param {(spec: object) => Promise<object>} options.buildFormula
    * @param {() => void} options.onBoardReplaced a board was loaded: reset history, repaint AUTO ink
    * @param {(suspended: boolean) => void} options.suspendHistory
@@ -44,8 +44,8 @@ export class BoardSessionService {
    * @param {(board: object) => void} options.onActiveBoardChanged
    * @param {(status: object) => void} options.onStatusChanged save status (saving, clean, conflict...)
    */
-  constructor({ getCanvas, objectPolicy, readiness, buildFormula, onBoardReplaced, suspendHistory, isDocumentStable, onActiveBoardChanged, onStatusChanged }) {
-    this._options = { getCanvas, objectPolicy, readiness, buildFormula, onBoardReplaced, suspendHistory, isDocumentStable, onActiveBoardChanged, onStatusChanged }
+  constructor({ getCanvas, kindRegistry, readiness, buildFormula, onBoardReplaced, suspendHistory, isDocumentStable, onActiveBoardChanged, onStatusChanged }) {
+    this._options = { getCanvas, kindRegistry, readiness, buildFormula, onBoardReplaced, suspendHistory, isDocumentStable, onActiveBoardChanged, onStatusChanged }
     this._persistence = null
     this._repository = null
     this._sync = null
@@ -118,7 +118,7 @@ export class BoardSessionService {
 
   /** Board library actions: create, open, rename, archive. */
   library() {
-    if (!this._library) this._library = new BoardWorkspaceService(this.persistence)
+    if (!this._library) this._library = new BoardLibraryService(this.persistence)
     return this._library
   }
 
@@ -159,7 +159,7 @@ export class BoardSessionService {
     this._repository = createLocalBoardRepository()
     return new BoardPersistenceService({
       repository: this._repository,
-      boardObjectPolicy: o.objectPolicy,
+      boardKindRegistry: o.kindRegistry,
       getCanvas: o.getCanvas,
       buildFormula: o.buildFormula,
       resetHistory: o.onBoardReplaced,

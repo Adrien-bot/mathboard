@@ -22,8 +22,8 @@ import assert from 'node:assert/strict'
 import { ActiveSelection } from 'fabric'
 import { installFabricDomStub } from './helpers/fabric-dom-stub.js'
 import { makeControllerCanvas } from './helpers/controller-canvas.js'
-import { BoardController } from '../src/board/BoardController.js'
-import { BoardObjectPolicy } from '../src/board/BoardObjectPolicy.js'
+import { BoardCommandApi } from '../src/board/BoardCommandApi.js'
+import { BoardKindRegistry } from '../src/board/BoardKindRegistry.js'
 import { serializeBoardDocument } from '../src/board/persistence/serializeBoardDocument.js'
 import { materializeBoardDocument } from '../src/board/persistence/materializeBoardDocument.js'
 import { materializeStampDocument } from '../src/stamps/materialize.js'
@@ -33,13 +33,13 @@ import { validateBoardDocument } from '../src/board/persistence/schema.js'
 import { applyAutoInk, flattenInkTargets } from '../src/config/colors.js'
 
 installFabricDomStub()
-const policy = new BoardObjectPolicy()
+const policy = new BoardKindRegistry()
 const spec = { type: 'arrow', x1: 10, y1: 20, x2: 110, y2: 20, headLength: 20, headWidth: 12,
   stroke: '#1565c0', fill: '#ff8800', mathboardInkMode: 'fixed' }
 function setup() {
   const canvas = makeControllerCanvas()
   const history = []
-  const controller = new BoardController({ getCanvas: () => canvas, boardObjectPolicy: policy,
+  const controller = new BoardCommandApi({ getCanvas: () => canvas, boardKindRegistry: policy,
     buildFormula: async () => null, pushHistoryCommand: (entry) => history.push(entry), isMutationStable: () => true })
   return { controller, canvas, history }
 }
@@ -86,9 +86,9 @@ test('arrow transforms, clone, document and Stamp preserve semantic endpoints, p
   assert.equal(policy.kindOf(clone), 'shape')
   assert.equal(clone.mathboardShapeType, 'arrow')
   assert.deepEqual(clone.path, original.path)
-  const doc = serializeBoardDocument({ canvas, boardObjectPolicy: policy })
+  const doc = serializeBoardDocument({ canvas, boardKindRegistry: policy })
   const restored = await materializeBoardDocument(doc, { buildFormula: async () => null })
-  assert.deepEqual(serializeBoardDocument({ canvas: makeControllerCanvas(restored.objects), boardObjectPolicy: policy }), doc)
+  assert.deepEqual(serializeBoardDocument({ canvas: makeControllerCanvas(restored.objects), boardKindRegistry: policy }), doc)
   const stamp = stampDocumentFromObjects(canvas.getObjects())
   validateStampDocument(stamp)
   const copies = await materializeStampDocument(stamp, { buildFormula: async () => null })
@@ -102,7 +102,7 @@ test('arrow transforms, clone, document and Stamp preserve semantic endpoints, p
 test('arrow rejects invalid endpoints/head dimensions consistently before mutation and imports', async () => {
   const { controller, canvas, history } = setup()
   await controller.create(spec)
-  const doc = serializeBoardDocument({ canvas, boardObjectPolicy: policy })
+  const doc = serializeBoardDocument({ canvas, boardKindRegistry: policy })
   const stamp = stampDocumentFromObjects(canvas.getObjects())
   for (const patch of [{ x1: undefined }, { x2: NaN }, { y2: Infinity }, { x2: 10, y2: 20 },
     { headLength: 0 }, { headWidth: -1 }, { headLength: null }, { headWidth: Infinity }]) {
@@ -143,8 +143,8 @@ test('arrows remain atomic semantic descendants of transformed Board Groups', as
     objects: [spec, { type: 'text', text: 'Force', top: 50 }] })
   assert.equal(root.objects[0].type, 'arrow')
   assert.equal(root.objects[0].objects, undefined)
-  const doc = serializeBoardDocument({ canvas, boardObjectPolicy: policy })
+  const doc = serializeBoardDocument({ canvas, boardKindRegistry: policy })
   const restored = await materializeBoardDocument(doc, { buildFormula: async () => null })
-  assert.deepEqual(serializeBoardDocument({ canvas: makeControllerCanvas(restored.objects), boardObjectPolicy: policy }), doc)
+  assert.deepEqual(serializeBoardDocument({ canvas: makeControllerCanvas(restored.objects), boardKindRegistry: policy }), doc)
   assert.equal(policy.capabilitiesOf(restored.objects[0].getObjects()[0]).ungroup, false)
 })

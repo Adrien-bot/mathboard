@@ -38,8 +38,8 @@ export class BoardInsertionEditor {
   /**
    * @param {object} options
    * @param {() => import('fabric').Canvas|null} options.getCanvas
-   * @param {import('../BoardLifecycle.js').BoardLifecycle} options.readiness
-   * @param {import('../BoardObjectPolicy.js').BoardObjectPolicy} options.objectPolicy
+   * @param {import('../BoardReadiness.js').BoardReadiness} options.readiness
+   * @param {import('../BoardKindRegistry.js').BoardKindRegistry} options.kindRegistry
    * @param {import('../presentation/BoardInkService.js').BoardInkService} options.ink
    * @param {() => {x: number, y: number}} options.viewCenter scene point at the centre of the view
    * @param {(spec: object) => Promise<object>} options.buildFormula
@@ -48,10 +48,10 @@ export class BoardInsertionEditor {
    * @param {(object: object, options: object) => boolean} options.commitAdded records an added object
    * @param {() => void} options.refreshSelectionPanel
    */
-  constructor({ getCanvas, readiness, objectPolicy, ink, viewCenter, buildFormula, isSelectionTool, clearBoard, commitAdded, refreshSelectionPanel }) {
+  constructor({ getCanvas, readiness, kindRegistry, ink, viewCenter, buildFormula, isSelectionTool, clearBoard, commitAdded, refreshSelectionPanel }) {
     this._getCanvas = getCanvas
     this._readiness = readiness
-    this._policy = objectPolicy
+    this._kinds = kindRegistry
     this._ink = ink
     this._viewCenter = viewCenter
     this._buildFormula = buildFormula
@@ -163,15 +163,15 @@ export class BoardInsertionEditor {
     // A Formula may be implemented as a Fabric Group; only semantic Board
     // Groups count as an existing stamp wrapper.
     const root = resolveStampRoot(objects, {
-      isBoardGroup: (object) => this._policy.isBoardGroup(object),
+      isBoardGroup: (object) => this._kinds.isBoardGroup(object),
       wrap: (members) => new Group(members, { subTargetCheck: false, interactive: false }),
     })
     // A formula-only stamp gets a technical wrapper group. Fabric leaves child
     // padding out of the parent's selection box, so copy the formula's padding
     // onto the wrapper (it is not saved in the stamp).
-    if (this._policy.isBoardGroup(root)) {
+    if (this._kinds.isBoardGroup(root)) {
       const members = root.getObjects?.() ?? []
-      if (members.length === 1 && this._policy.isFormula(members[0])) {
+      if (members.length === 1 && this._kinds.isFormula(members[0])) {
         root.set('padding', members[0].padding ?? 0)
       }
     }

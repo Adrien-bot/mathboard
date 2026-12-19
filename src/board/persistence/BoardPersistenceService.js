@@ -80,13 +80,14 @@ export function normalizeBoardTitle(title) {
 }
 
 /**
- * Orchestrates BoardDocument serialize/save/load against a board repository.
- * Does not own Fabric rendering details.
+ * Autosave for the open board: serializes it to a BoardDocument, saves it to
+ * the repository (IndexedDB), loads boards back and detects conflicts with
+ * other tabs. BoardSessionService creates and owns it.
  */
 export class BoardPersistenceService {
   constructor({
     repository,
-    boardObjectPolicy,
+    boardKindRegistry,
     getCanvas,
     buildFormula,
     resetHistory,
@@ -104,7 +105,7 @@ export class BoardPersistenceService {
     pageLifecycle = globalThis.window,
   }) {
     this._repository = repository
-    this._boardObjectPolicy = boardObjectPolicy
+    this._kindRegistry = boardKindRegistry
     this._getCanvas = getCanvas
     this._buildFormula = buildFormula
     this._resetHistory = resetHistory
@@ -327,7 +328,7 @@ export class BoardPersistenceService {
     const canvas = this._getCanvas()
     return serializeBoardDocument({
       canvas,
-      boardObjectPolicy: this._boardObjectPolicy,
+      boardKindRegistry: this._kindRegistry,
       title: this.title || this._getTitle(),
     })
   }

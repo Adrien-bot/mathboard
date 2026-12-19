@@ -28,7 +28,7 @@ import { snapPointToAngle } from '../src/board/geometry/angleConstraints.js'
 import { snapshotObject } from '../src/history/commandLog.js'
 import { BoardHistory } from '../src/history/BoardHistory.js'
 import { makeControllerCanvas } from './helpers/controller-canvas.js'
-import { BoardObjectPolicy } from '../src/board/BoardObjectPolicy.js'
+import { BoardKindRegistry } from '../src/board/BoardKindRegistry.js'
 import { serializeBoardDocument } from '../src/board/persistence/serializeBoardDocument.js'
 import { materializeBoardDocument } from '../src/board/persistence/materializeBoardDocument.js'
 import { stampDocumentFromObjects } from '../src/stamps/serialize.js'
@@ -129,7 +129,7 @@ test('arrow geometry is reversible with one modify command and preserved after d
   assert.deepEqual(obj.path[3], ['L', obj.x2, obj.y2])
   assert.equal(obj.fill, '#ff8800')
 
-  const document = serializeBoardDocument({ canvas, boardObjectPolicy: new BoardObjectPolicy() })
+  const document = serializeBoardDocument({ canvas, boardKindRegistry: new BoardKindRegistry() })
   const restored = await materializeBoardDocument(document, { buildFormula: async () => null })
   near(at(restored.objects[0], 'start'), originalStart)
   near(at(restored.objects[0], 'end'), target)

@@ -22,7 +22,7 @@ export const ERASER_CURSOR = (() => {
 /**
  * The eraser tool (E) and the pen's eraser end. Owns the erase gesture, the
  * cursor while the tool is active, and the pointer capture used when the pen
- * is flipped over, so DrawBoard only switches it on and off.
+ * is flipped over, so BoardCanvas only switches it on and off.
  */
 export class EraserToolController {
   /**

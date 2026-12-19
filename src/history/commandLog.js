@@ -19,9 +19,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { util } from "fabric";
 import { STYLE_KEYS } from "../board/objects/constants.js";
-import { BoardObjectPolicy } from "../board/BoardObjectPolicy.js";
+import { BoardKindRegistry } from "../board/BoardKindRegistry.js";
 
-const snapshotPolicy = new BoardObjectPolicy();
+const snapshotPolicy = new BoardKindRegistry();
 
 export const HISTORY_LIMIT = 50;
 

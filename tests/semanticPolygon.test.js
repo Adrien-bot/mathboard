@@ -22,8 +22,8 @@ import assert from 'node:assert/strict'
 import { ActiveSelection, Polygon } from 'fabric'
 import { installFabricDomStub } from './helpers/fabric-dom-stub.js'
 import { makeControllerCanvas } from './helpers/controller-canvas.js'
-import { BoardController } from '../src/board/BoardController.js'
-import { BoardObjectPolicy } from '../src/board/BoardObjectPolicy.js'
+import { BoardCommandApi } from '../src/board/BoardCommandApi.js'
+import { BoardKindRegistry } from '../src/board/BoardKindRegistry.js'
 import { serializeBoardDocument } from '../src/board/persistence/serializeBoardDocument.js'
 import { materializeBoardDocument } from '../src/board/persistence/materializeBoardDocument.js'
 import { materializeStampDocument } from '../src/stamps/materialize.js'
@@ -33,13 +33,13 @@ import { validateBoardDocument } from '../src/board/persistence/schema.js'
 import { applyAutoInk, paletteColorFromObject } from '../src/config/colors.js'
 
 installFabricDomStub()
-const policy = new BoardObjectPolicy()
+const policy = new BoardKindRegistry()
 const spec = { type: 'polygon', points: [{ x: -40, y: 10 }, { x: 140, y: 10 }, { x: -40, y: 150 }],
   left: 220, top: 180, fill: '#fff0aa', stroke: '#1565c0', mathboardInkMode: 'fixed' }
 function setup() {
   const canvas = makeControllerCanvas()
   const history = []
-  const controller = new BoardController({ getCanvas: () => canvas, boardObjectPolicy: policy,
+  const controller = new BoardCommandApi({ getCanvas: () => canvas, boardKindRegistry: policy,
     buildFormula: async () => null, pushHistoryCommand: (entry) => history.push(entry), isMutationStable: () => true })
   return { controller, canvas, history }
 }
@@ -53,9 +53,9 @@ test('filled semantic polygon has detached points and round-trips intrinsic geom
   node.points[1].y = 999
   assert.deepEqual(controller.get(node.id).points, spec.points)
   assert.equal(policy.kindOf(canvas.getObjects()[0]), 'shape')
-  const doc = serializeBoardDocument({ canvas, boardObjectPolicy: policy })
+  const doc = serializeBoardDocument({ canvas, boardKindRegistry: policy })
   const restored = await materializeBoardDocument(doc, { buildFormula: async () => null })
-  assert.deepEqual(serializeBoardDocument({ canvas: makeControllerCanvas(restored.objects), boardObjectPolicy: policy }), doc)
+  assert.deepEqual(serializeBoardDocument({ canvas: makeControllerCanvas(restored.objects), boardKindRegistry: policy }), doc)
   const stamp = stampDocumentFromObjects(canvas.getObjects())
   validateStampDocument(stamp)
   const copies = await materializeStampDocument(stamp, { buildFormula: async () => null })
@@ -67,7 +67,7 @@ test('filled semantic polygon has detached points and round-trips intrinsic geom
 test('polygon rejects invalid point arrays before creation and at both import boundaries', async () => {
   const { controller, canvas, history } = setup()
   await controller.create(spec)
-  const doc = serializeBoardDocument({ canvas, boardObjectPolicy: policy })
+  const doc = serializeBoardDocument({ canvas, boardKindRegistry: policy })
   const stamp = stampDocumentFromObjects(canvas.getObjects())
   for (const points of [undefined, null, [], spec.points.slice(1), new Array(3),
     [{ x: 0, y: 0 }, { x: Infinity, y: 1 }, { x: 2, y: 3 }],
@@ -116,9 +116,9 @@ test('transformed group-local polygons retain points and child identity on remat
   const { controller, canvas } = setup()
   const group = await controller.create({ type: 'group', left: 300, top: 240, scaleX: 1.2, angle: 26,
     objects: [spec, { ...spec, left: 510, top: 260, fill: null }] })
-  const doc = serializeBoardDocument({ canvas, boardObjectPolicy: policy })
+  const doc = serializeBoardDocument({ canvas, boardKindRegistry: policy })
   const restored = await materializeBoardDocument(doc, { buildFormula: async () => null })
-  const again = serializeBoardDocument({ canvas: makeControllerCanvas(restored.objects), boardObjectPolicy: policy })
+  const again = serializeBoardDocument({ canvas: makeControllerCanvas(restored.objects), boardKindRegistry: policy })
   assert.deepEqual(again, doc)
   assert.equal(again.objects[0].objects[0].id, group.objects[0].id)
   assert.deepEqual(again.objects[0].objects[0].points, spec.points)

@@ -21,9 +21,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Rect } from 'fabric'
 import { installFabricDomStub } from './helpers/fabric-dom-stub.js'
-import { BoardObjectPolicy } from '../src/board/BoardObjectPolicy.js'
+import { BoardKindRegistry } from '../src/board/BoardKindRegistry.js'
 import { ensureMathBoardObjectId } from '../src/board/ids.js'
-import { BoardLifecycle } from '../src/board/BoardLifecycle.js'
+import { BoardReadiness } from '../src/board/BoardReadiness.js'
 import { indexedDB as fakeIndexedDB } from 'fake-indexeddb'
 import { openMathBoardDb } from '../src/storage/local/indexedDb.js'
 import { IndexedDbBoardRepository, createBoardRecord } from '../src/storage/local/IndexedDbBoardRepository.js'
@@ -91,7 +91,7 @@ function makeService({ canvas = makeCanvas(), repository = makeRepository(), isD
   resetHistory = () => {}, suspendHistory = () => {}, pageLifecycle, localStorage = new MapStorage() } = {}) {
   return new BoardPersistenceService({
     repository,
-    boardObjectPolicy: new BoardObjectPolicy(),
+    boardKindRegistry: new BoardKindRegistry(),
     getCanvas: () => canvas,
     buildFormula: async () => null,
     resetHistory,
@@ -272,7 +272,7 @@ test('failed flush blocks opening another board and preserves the current canvas
 })
 
 test('opening a board blocks new work before reading storage and invalidates the previous lease', async () => {
-  const lifecycle = new BoardLifecycle()
+  const lifecycle = new BoardReadiness()
   const old = lifecycle.capture()
   const document = { format: 'mathboard-board', version: 1, title: 'Target', objects: [] }
   let finishRead
@@ -296,7 +296,7 @@ test('opening a board blocks new work before reading storage and invalidates the
 })
 
 test('an unrecoverable canvas replacement leaves the board lifecycle closed', async () => {
-  const lifecycle = new BoardLifecycle()
+  const lifecycle = new BoardReadiness()
   const keep = new Rect({ width: 10, height: 10 })
   const canvas = makeCanvas([keep])
   canvas.add = () => { throw new Error('canvas cannot restore') }
@@ -311,7 +311,7 @@ test('an unrecoverable canvas replacement leaves the board lifecycle closed', as
 })
 
 test('failed new-board canvas installation preserves the active board and objects', async () => {
-  const lifecycle = new BoardLifecycle()
+  const lifecycle = new BoardReadiness()
   const first = new Rect({ width: 10, height: 10 })
   const second = new Rect({ width: 20, height: 20 })
   const canvas = makeCanvas([first, second])
@@ -338,7 +338,7 @@ test('failed new-board canvas installation preserves the active board and object
 })
 
 test('a failed repaint after replacement keeps the new board identity and a usable lifecycle', async () => {
-  const lifecycle = new BoardLifecycle()
+  const lifecycle = new BoardReadiness()
   const canvas = makeCanvas([new Rect({ width: 10, height: 10 })])
   canvas.requestRenderAll = () => { throw new Error('paint failed') }
   const document = { format: 'mathboard-board', version: 1, title: 'B', objects: [] }
@@ -354,7 +354,7 @@ test('a failed repaint after replacement keeps the new board identity and a usab
 })
 
 test('failed history reset after canvas replacement fails closed', async () => {
-  const lifecycle = new BoardLifecycle()
+  const lifecycle = new BoardReadiness()
   const canvas = makeCanvas([new Rect({ width: 10, height: 10 })])
   const document = { format: 'mathboard-board', version: 1, title: 'B', objects: [] }
   const repository = makeRepository(new Map([['mb_b', { id: 'mb_b', title: 'B', document }]]))
@@ -368,7 +368,7 @@ test('failed history reset after canvas replacement fails closed', async () => {
 })
 
 test('failed history resume after canvas replacement fails closed', async () => {
-  const lifecycle = new BoardLifecycle()
+  const lifecycle = new BoardReadiness()
   const canvas = makeCanvas([new Rect({ width: 10, height: 10 })])
   const document = { format: 'mathboard-board', version: 1, title: 'B', objects: [] }
   const repository = makeRepository(new Map([['mb_b', { id: 'mb_b', title: 'B', document }]]))
@@ -404,7 +404,7 @@ test('bootstrap preserves failed restore metadata while opening a fallback board
   const repository = makeRepository()
   const service = new BoardPersistenceService({
     repository,
-    boardObjectPolicy: new BoardObjectPolicy(),
+    boardKindRegistry: new BoardKindRegistry(),
     getCanvas: () => makeCanvas(),
     buildFormula: async () => null,
     resetHistory: () => {},
@@ -444,7 +444,7 @@ test('bootstrap keeps an unloadable board as recoverable', async () => {
     document: { format: 'mathboard-board', version: 999, title: 'Corrupt', objects: [] },
   }]])
   const service = new BoardPersistenceService({
-    repository: makeRepository(records), boardObjectPolicy: new BoardObjectPolicy(),
+    repository: makeRepository(records), boardKindRegistry: new BoardKindRegistry(),
     getCanvas: () => makeCanvas(), buildFormula: async () => null,
     resetHistory: () => {}, suspendHistory: () => {}, sessionStorage,
   })
@@ -466,7 +466,7 @@ test('opening the recovery board clears recovery metadata', async () => {
     document: { format: 'mathboard-board', version: 1, title: 'Recovered', objects: [] },
   }]])
   const service = new BoardPersistenceService({
-    repository: makeRepository(records), boardObjectPolicy: new BoardObjectPolicy(),
+    repository: makeRepository(records), boardKindRegistry: new BoardKindRegistry(),
     getCanvas: () => makeCanvas(), buildFormula: async () => null,
     resetHistory: () => {}, suspendHistory: () => {}, sessionStorage,
   })
@@ -487,7 +487,7 @@ test('a fresh tab session bootstraps a new board and records it as active', asyn
   const sessionStorage = new MapStorage()
   const records = new Map()
   const service = new BoardPersistenceService({
-    repository: makeRepository(records), boardObjectPolicy: new BoardObjectPolicy(),
+    repository: makeRepository(records), boardKindRegistry: new BoardKindRegistry(),
     getCanvas: () => makeCanvas(), buildFormula: async () => null,
     resetHistory: () => {}, suspendHistory: () => {}, sessionStorage,
     now: () => '2026-10-14T00:00:00.000Z',
@@ -523,7 +523,7 @@ test('a fresh tab session reopens the most recent unarchived board without writi
   repository.list = async () => [...records.values()]
     .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
   const service = new BoardPersistenceService({
-    repository, boardObjectPolicy: new BoardObjectPolicy(),
+    repository, boardKindRegistry: new BoardKindRegistry(),
     getCanvas: () => makeCanvas(), buildFormula: async () => null,
     resetHistory: () => {}, suspendHistory: () => {}, sessionStorage,
   })
@@ -551,7 +551,7 @@ test('bootstrap creates a board when all existing boards are archived', async ()
   ])
   const repository = makeRepository(records)
   const service = new BoardPersistenceService({
-    repository, boardObjectPolicy: new BoardObjectPolicy(),
+    repository, boardKindRegistry: new BoardKindRegistry(),
     getCanvas: () => makeCanvas(), buildFormula: async () => null,
     resetHistory: () => {}, suspendHistory: () => {}, sessionStorage,
   })
@@ -590,7 +590,7 @@ test('an active tab session restores its existing board without creating a repla
   }]])
   const repository = makeRepository(records)
   const service = new BoardPersistenceService({
-    repository, boardObjectPolicy: new BoardObjectPolicy(),
+    repository, boardKindRegistry: new BoardKindRegistry(),
     getCanvas: () => makeCanvas(), buildFormula: async () => null,
     resetHistory: () => {}, suspendHistory: () => {}, sessionStorage,
     now: () => '2026-10-14T00:00:00.000Z',
@@ -611,7 +611,7 @@ test('adopting the current canvas creates a retained board owned by this tab', a
   const records = new Map()
   const repository = makeRepository(records)
   const service = new BoardPersistenceService({
-    repository, boardObjectPolicy: new BoardObjectPolicy(),
+    repository, boardKindRegistry: new BoardKindRegistry(),
     getCanvas: () => makeCanvas(), buildFormula: async () => null,
     resetHistory: () => {}, suspendHistory: () => {}, sessionStorage,
     now: () => '2026-10-14T00:00:00.000Z',
@@ -651,7 +651,7 @@ test('flush marks all persisted legacy records saved after writing', async () =>
   ])
   const repository = makeRepository(records)
   const service = new BoardPersistenceService({
-    repository, boardObjectPolicy: new BoardObjectPolicy(),
+    repository, boardKindRegistry: new BoardKindRegistry(),
     getCanvas: () => makeCanvas([saved]), buildFormula: async () => null,
     resetHistory: () => {}, suspendHistory: () => {}, sessionStorage,
     now: () => '2026-10-14T00:00:00.000Z',
@@ -696,7 +696,7 @@ test('bootstrap retains all historical scratch boards without age-based pruning'
   ])
   const repository = makeRepository(records)
   const service = new BoardPersistenceService({
-    repository, boardObjectPolicy: new BoardObjectPolicy(),
+    repository, boardKindRegistry: new BoardKindRegistry(),
     getCanvas: () => makeCanvas(), buildFormula: async () => null,
     resetHistory: () => {}, suspendHistory: () => {}, sessionStorage,
     now: () => '2026-10-14T00:00:00.000Z',
@@ -727,7 +727,7 @@ test('bootstrap does not create a board if the library cannot be listed', async 
     throw new Error('list failed')
   }
   const service = new BoardPersistenceService({
-    repository, boardObjectPolicy: new BoardObjectPolicy(),
+    repository, boardKindRegistry: new BoardKindRegistry(),
     getCanvas: () => makeCanvas(), buildFormula: async () => null,
     resetHistory: () => {}, suspendHistory: () => {}, sessionStorage,
     now: () => '2026-10-14T00:00:00.000Z',

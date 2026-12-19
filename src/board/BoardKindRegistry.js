@@ -47,11 +47,11 @@ export const BOARD_OBJECT_KINDS = Object.freeze({
 })
 
 /**
- * Translates a Fabric runtime object into MathBoard product semantics.
- * The answers come from the kind definitions; this class keeps the
- * historical `isX()` entry points used across the app.
+ * Answers "what kind of board object is this?" (formula, plot, matrix,
+ * group, shape...) for a Fabric object. The answers come from the kind
+ * definitions in kinds/index.js; never infer a kind from the Fabric class.
  */
-export class BoardObjectPolicy {
+export class BoardKindRegistry {
   isActiveSelection(object) {
     return isActiveSelection(object)
   }
