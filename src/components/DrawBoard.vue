@@ -56,10 +56,10 @@ import { workspaceSafeArea } from "../board/layout/workspaceSafeArea.js";
 import { TexifyRegionController } from "../board/interactions/TexifyRegionController.js";
 import { markRaw, nextTick, toRaw } from "vue";
 import { plotSemanticProps } from '../plots/plotSpec.js';
-import { applyBoardTheme, installBoardRendering } from '../board/presentation/boardRendering.js';
-import { Canvas, PencilBrush, Shadow, InteractiveFabricObject, ActiveSelection, Group } from "fabric";
-import { wheelZoomLevel } from "../board/viewport/wheelZoom.js";
-import { installStrokeSimplification } from "../board/objects/strokeSimplify.js";
+import { installBoardRendering } from '../board/presentation/boardRendering.js';
+import { Canvas, ActiveSelection, Group } from "fabric";
+import { BoardInkService } from '../board/presentation/BoardInkService.js';
+import { BoardViewportController } from "../board/viewport/BoardViewportController.js";
 import { TiledBoardRenderer, createTileWorker, tileWorkerDisabledByUser, tilesDisabledByUser } from "../board/viewport/tiledRenderer.js";
 import { installMutationFeed } from "../board/objects/mutationFeed.js";
 import { BoardSpatialIndex, spatialIndexDisabledByUser } from "../board/viewport/spatialIndex.js";
@@ -68,11 +68,9 @@ import { StrokeFreezer, freezeDisabledByUser } from "../board/objects/strokeFree
 // Tools whose pointer handling never reads Fabric's hit target.
 import * as fabric from "fabric";
 import fabricStaticCanvas from "./fabricStaticCanvas";
-import { paletteColorFromSelection, syncObjectAutoInk } from "../config/colors";
+import { paletteColorFromSelection } from "../config/colors";
 import { BOARD_THEMES, INK_MODE_AUTO, INK_MODE_FIXED, normalizeBoardTheme } from "../config/themes";
-import { extendedShapeInkPatch } from '../board/objects/shapeInk.js';
 import { configureStrokeRendering } from '../board/objects/strokeRendering.js';
-import { createBoardGridPattern } from '../board/presentation/createBoardGridPattern.js';
 import { buildFormulaFromSemanticSpec } from "../formulas/buildFormulaFromSemanticSpec.js";
 import { BoardController, BOARD_CONTROLLER_ERROR_CODES } from "../board/BoardController.js";
 import { BoardLifecycle } from "../board/BoardLifecycle.js";
@@ -86,11 +84,6 @@ import {
 import { BoardPersistenceService } from "../board/persistence/BoardPersistenceService.js";
 import { BoardWorkspaceService } from "../board/BoardWorkspaceService.js";
 import { createLocalBoardRepository, flushBoardBackups } from "../platform/desktopBoardBackup.js";
-import {
-  applySelectionObjectChrome,
-  selectionChromeForBoard,
-  selectionObjectChromeForBoard,
-} from "../config/selectionChrome";
 import {
   ACTION_DELETE,
   ACTION_DUPLICATE,
@@ -157,10 +150,7 @@ import { BoardSyncService } from "../sync/BoardSyncService.js";
 import { createSyncApi } from "../sync/syncApi.js";
 import { readSyncSettings } from "../sync/syncSettings.js";
 
-// Objects whose board ink lives on "stroke" (pencil strokes, shapes).
-// Prefer Fabric class names; isType() also accepts legacy lowercase aliases.
-const STROKE_INK_TYPES = ["Path", "Rect", "Circle", "Line"];
-// Objects whose board ink lives on "fill".
+// Text objects (their ink lives on "fill").
 const FILL_INK_TYPES = ["IText", "Text", "Textbox"];
 
 // Constants
@@ -174,15 +164,6 @@ const CANVAS_EVENTS = [
   "dragover", "dragenter", "dragleave", "drop"
 ];
 
-// Ink colors deliberately omitted: the default ink follows the active board theme
-// for objects created afterwards (see boardThemeConfig().defaultInk).
-const DEFAULT_BRUSH_CONFIG = {
-  width: 2,
-  shadowBlur: 0,
-  shadowOffsetX: 0,
-  shadowOffsetY: 0,
-  shadowColor: "#000000"
-};
 
 
 export default {
@@ -210,8 +191,6 @@ export default {
     return {
       canvas: null,
       type: "canvas",
-      windowWidth: 0,
-      windowHeight: 0,
       selectionPanel: {
         visible: false,
         x: 0,
@@ -238,7 +217,7 @@ export default {
     this._boardHistory = new BoardHistory({
       getCanvas: () => this.canvas,
       onDocumentChanged: () => this._notifyDocumentChanged(),
-      syncAutoInk: () => this.syncAutoInk(this.boardThemeConfig),
+      syncAutoInk: () => this._ink.repaintAutoInk(),
     });
     this._pendingTransform = null;
     this._pendingText = null;
@@ -251,11 +230,28 @@ export default {
     this._panGesture = null;
     this._touchNavigation = null;
     this._textInsertion = null;
-    this._wasSidebarPinned = false;
+    this._viewport = new BoardViewportController({
+      getCanvas: () => this.canvas,
+      measureRoot: () => this.$refs.boardRoot?.getBoundingClientRect() ?? null,
+      isSidebarPinned: () => this.sidebarPinned,
+      isReady: () => this.sessionReady,
+      onViewChanged: () => this.refreshSelectionPanel(),
+      onWheelZoom: (zoom) => this.$emit('zoom-changed', zoom),
+    });
     // Services stay off data() so they are not reactive proxies.
     this._formulaRenderer = this.mathBoardServices.formulaRenderer;
     this._pendingFormulaRenders = 0;
     this._boardObjectPolicy = this.mathBoardServices.boardObjectPolicy;
+    this._ink = new BoardInkService({
+      getCanvas: () => this.canvas,
+      getThemeName: () => this.boardTheme,
+      getTheme: () => this.boardThemeConfig,
+      getBrushInk: () => this.activeInk,
+      getLineStyle: () => this.lineStyle,
+      formulaRenderer: this._formulaRenderer,
+      objectPolicy: this._boardObjectPolicy,
+      suspendHistory: (flag) => this._boardHistory.setSuspended(flag),
+    });
     this._matrixEditing = new MatrixEditingController({
       getCanvas: () => this.canvas,
       boardObjectPolicy: this._boardObjectPolicy,
@@ -321,8 +317,8 @@ export default {
         policy: this._boardObjectPolicy,
         assignIds: (object) => regenerateMathBoardObjectIds([object], { boardObjectPolicy: this._boardObjectPolicy }),
         prepare: (object) => {
-          this._applyBoardDefaultInkToObjectTree(object);
-          applySelectionObjectChrome(object, selectionObjectChromeForBoard(this.boardTheme));
+          this._ink.applyAutoInkToTree(object);
+          this._ink.applyObjectChrome(object);
         },
         runOutsideHistory: (fn) => this._boardHistory.runSuspended(fn),
         getId: getMathBoardObjectId,
@@ -353,7 +349,7 @@ export default {
         resetHistory: () => {
           this._resetHistory();
           // Loaded AUTO ink and graph surfaces belong to the destination board theme.
-          this.syncAutoInk(this.boardThemeConfig);
+          this._ink.repaintAutoInk();
         },
         suspendHistory: (flag) => this._boardHistory.setSuspended(flag),
         isDocumentStable: () => this._isBoardInteractionStable(),
@@ -419,8 +415,8 @@ export default {
           defaultInk: this.boardThemeConfig.defaultInk,
           render: (args) => this._formulaRenderer.render(args),
         }),
-        prepareCreatedObject: (object) => this._applyBoardDefaultInkToObjectTree(object),
-        prepareUpdatedObject: (object) => this._syncObjectAutoInk(object, this.boardThemeConfig),
+        prepareCreatedObject: (object) => this._ink.applyAutoInkToTree(object),
+        prepareUpdatedObject: (object) => this._ink.repaintObject(object),
         onCommittedOperation: (effect, interactionChannel) =>
           this._boardAnalytics.record(effect, { interactionChannel }),
       });
@@ -442,11 +438,11 @@ export default {
         pushHistoryCommand: (command) => this._boardHistory.record(command),
         runWithoutHistory: (callback) => this._boardHistory.runSuspended(callback),
         prepareCreatedObject: (object) => {
-          this._applyBoardDefaultInkToObjectTree(object);
-          applySelectionObjectChrome(object, selectionObjectChromeForBoard(this.boardTheme));
+          this._ink.applyAutoInkToTree(object);
+          this._ink.applyObjectChrome(object);
         },
         afterMutation: () => this.refreshSelectionPanel(),
-        prepareUpdatedObject: (object) => this._syncObjectAutoInk(object, this.boardThemeConfig),
+        prepareUpdatedObject: (object) => this._ink.repaintObject(object),
         isMutationStable: () => this.sessionReady && this._isBoardInteractionStable(),
         getBoardId: () => this.getBoardId(),
         getLayoutSafeArea: () => workspaceSafeArea(this.canvas, this.$el.closest("#app")),
@@ -524,26 +520,6 @@ export default {
       canvas.width = canvas.offsetWidth;
       canvas.height = canvas.offsetHeight;
     },
-    setBackgroundPattern() {
-      this.canvas.backgroundColor = createBoardGridPattern(this.boardThemeConfig);
-      this.canvas.renderAll();
-    },
-    /**
-     * Recolor every object authored with the board default ink to the given board
-     * theme. Objects without the AUTO ink mode (explicit user colors, imported
-     * documents) are left untouched, and no history entry is pushed.
-     * Walks into permanent Groups (and ActiveSelection) so stamp kits follow theme.
-     */
-    _syncObjectAutoInk(object, config) {
-      syncObjectAutoInk(object, config, {
-        formulaRenderer: this._formulaRenderer,
-        objectPolicy: this._boardObjectPolicy,
-      });
-    },
-    syncAutoInk(config) {
-      const services = { formulaRenderer: this._formulaRenderer, boardObjectPolicy: this._boardObjectPolicy };
-      this.canvas.forEachObject((object) => applyBoardTheme(object, config, services));
-    },
     markPathInk({ path }) {
       if (!path) return;
       path.mathboardInkMode = this.inkMode;
@@ -559,19 +535,6 @@ export default {
         target.perPixelTargetFind = true;
       }
     },
-    applyBrushColor() {
-      if (this.canvas?.freeDrawingBrush) {
-        this.canvas.freeDrawingBrush.color = this.activeInk;
-      }
-    },
-    applyBrushLineStyle() {
-      const brush = this.canvas?.freeDrawingBrush;
-      if (!brush) return;
-      const { strokeWidth, strokeDashArray } = strokeStyleProps(this.lineStyle);
-      brush.width = strokeWidth;
-      // The brush keeps round caps, so dotted strokes draw as dots.
-      brush.strokeDashArray = strokeDashArray;
-    },
     restyleSelection(change) {
       return this._selectionMutations.restyle(change);
     },
@@ -582,34 +545,7 @@ export default {
       });
     },
     updateCanvasSize() {
-      if (!this.canvas || !this.$refs.boardRoot) return;
-      // Measure the actual drawing viewport; pinning may resize it without window.resize.
-      const { width, height } = this.$refs.boardRoot.getBoundingClientRect();
-      const nextWidth = Math.max(1, Math.round(width));
-      const nextHeight = Math.max(1, Math.round(height));
-      const previousWidth = this.canvas.getWidth();
-      if (previousWidth === nextWidth && this.canvas.getHeight() === nextHeight) return;
-      this.windowWidth = nextWidth;
-      this.windowHeight = nextHeight;
-      // Fabric 7 removed setWidth/setHeight; use setDimensions.
-      this.canvas.setDimensions({ width: nextWidth, height: nextHeight });
-      if (nextWidth !== previousWidth && (this.sidebarPinned || this._wasSidebarPinned)) {
-        // Keep the same scene point at the horizontal center as the usable
-        // viewport grows/shrinks. Scene objects, zoom and history stay intact.
-        const vpt = this.canvas.viewportTransform.slice();
-        vpt[4] += (nextWidth - previousWidth) / 2;
-        this.canvas.setViewportTransform(vpt);
-      }
-      this._wasSidebarPinned = this.sidebarPinned;
-      this.canvas.renderAll();
-      this.canvas.calcOffset();
-      this.refreshSelectionPanel();
-    },
-    getWindowWidth() {
-      this.updateCanvasSize();
-    },
-    getWindowHeight() {
-      this.updateCanvasSize();
+      this._viewport?.resize();
     },
     setObjectsSelectable(selectable) {
       this.canvas.forEachObject((obj) => {
@@ -628,38 +564,6 @@ export default {
       const tool = this._tools?.get(toolId);
       if (tool) tool.applyCursor();
       else this.setCursor(CURSOR_TYPES.default, CURSOR_TYPES.move);
-    },
-    /**
-     * Selection outline and handles follow the board theme. Object ink is not
-     * part of this patch, and the command log is not touched.
-     */
-    applySelectionChrome() {
-      if (!this.canvas) return;
-      const chrome = selectionChromeForBoard(this.boardTheme);
-      const {
-        selectionColor,
-        selectionBorderColor,
-        selectionLineWidth,
-        selectionDashArray,
-      } = chrome;
-      const objectChrome = selectionObjectChromeForBoard(this.boardTheme);
-      Object.assign(InteractiveFabricObject.ownDefaults, objectChrome);
-      this.canvas.selectionColor = selectionColor;
-      this.canvas.selectionBorderColor = selectionBorderColor;
-      this.canvas.selectionLineWidth = selectionLineWidth;
-      this.canvas.selectionDashArray = selectionDashArray;
-
-      this._boardHistory.setSuspended(true);
-      try {
-        this.canvas.forEachObject((obj) => applySelectionObjectChrome(obj, objectChrome));
-        const active = this.canvas.getActiveObject();
-        if (active?.isType?.("ActiveSelection")) {
-          applySelectionObjectChrome(active, objectChrome);
-        }
-      } finally {
-        this._boardHistory.setSuspended(false);
-      }
-      this.canvas.requestRenderAll();
     },
     _panelAllowed() {
       if (this.selectionPanelSuspended || this._selectionGesture || this._panGesture?.isActive()
@@ -788,7 +692,7 @@ export default {
       // Apply native selection chrome (including side-control visibility) on selection.
       const active = this.canvas?.getActiveObject();
       if (active) {
-        applySelectionObjectChrome(active, selectionObjectChromeForBoard(this.boardTheme));
+        this._ink.applyObjectChrome(active);
       }
       this._syncGeometryEditing();
       this.emitSelectionColor();
@@ -921,9 +825,9 @@ export default {
         viewWidth: canvas.getWidth() / zoom,
         viewHeight: canvas.getHeight() / zoom,
       });
-      const center = this._viewportCenterScenePoint();
+      const center = this._viewport.centerScenePoint();
       object.set({ scaleX: scale, scaleY: scale, left: center.x, top: center.y, originX: 'center', originY: 'center' });
-      applySelectionObjectChrome(object, selectionObjectChromeForBoard(this.boardTheme));
+      this._ink.applyObjectChrome(object);
       object.selectable = this.selectedTool === 'select' || this.selectedTool === 'pan';
       object.setCoords();
       canvas.add(object);
@@ -953,15 +857,6 @@ export default {
     },
     isBoardEmpty() {
       return !this.canvas || this.canvas.getObjects().length === 0;
-    },
-    _viewportCenterScenePoint() {
-      const vpt = this.canvas.viewportTransform;
-      const width = this.canvas.getWidth();
-      const height = this.canvas.getHeight();
-      return {
-        x: (width / 2 - vpt[4]) / vpt[0],
-        y: (height / 2 - vpt[5]) / vpt[3],
-      };
     },
     async _buildFormulaFromSemanticSpec(spec) {
       return buildFormulaFromSemanticSpec(spec, {
@@ -1003,7 +898,7 @@ export default {
       return root;
     },
     _placeGroupAtViewportCenter(group) {
-      const center = this._viewportCenterScenePoint();
+      const center = this._viewport.centerScenePoint();
       group.set({
         left: center.x,
         top: center.y,
@@ -1011,67 +906,6 @@ export default {
         originY: "center",
       });
       group.setCoords();
-    },
-    /**
-     * Native kits mark ink as AUTO. Apply the board default ink so stamps
-     * follow the theme Main color instead of baked placeholder hex values.
-     * Explicit FIXED colors from imported stamps are left alone.
-     */
-    _applyBoardDefaultInkToObjectTree(root) {
-      if (!root) return;
-      const ink = this.boardThemeConfig.defaultInk;
-      const walk = (object) => {
-        if (!object) return;
-
-        if (this._boardObjectPolicy.isPlot(object)) {
-          object.applyTheme(this.boardThemeConfig);
-          return;
-        }
-        if (this._boardObjectPolicy.isMatrix(object)) {
-          if (object.mathboardInkMode !== INK_MODE_FIXED) {
-            object.mathboardInkMode = INK_MODE_AUTO;
-            object.applyInk(ink);
-          }
-          return;
-        }
-        if (this._boardObjectPolicy.isFormula(object)) {
-          if (object.mathboardInkMode !== INK_MODE_FIXED) {
-            object.mathboardInkMode = INK_MODE_AUTO;
-            this._formulaRenderer.syncInk(object, this.boardThemeConfig);
-          }
-          return;
-        }
-
-        if (this._boardObjectPolicy.isBoardGroup(object)) {
-          const members = typeof object.getObjects === "function" ? object.getObjects() : [];
-          members.forEach(walk);
-          return;
-        }
-
-        if (object.mathboardInkMode === INK_MODE_FIXED) return;
-
-        const extended = extendedShapeInkPatch(object, ink);
-        if (extended) {
-          object.set({ ...extended, mathboardInkMode: INK_MODE_AUTO });
-          return;
-        }
-        if (object.isType?.(...STROKE_INK_TYPES)) {
-          const patch = { stroke: ink, mathboardInkMode: INK_MODE_AUTO };
-          if (
-            object.isType("Circle")
-            && object.fill
-            && object.fill !== "transparent"
-          ) {
-            patch.fill = ink;
-          }
-          object.set(patch);
-          return;
-        }
-        if (object.isType?.(...FILL_INK_TYPES)) {
-          object.set({ fill: ink, mathboardInkMode: INK_MODE_AUTO });
-        }
-      };
-      walk(root);
     },
     /**
      * Insert a stamp without clearing the board. One history `add` for the group.
@@ -1099,7 +933,7 @@ export default {
 
       const group = this._wrapAsStampGroup(objects);
       regenerateMathBoardObjectIds(group);
-      this._applyBoardDefaultInkToObjectTree(group);
+      this._ink.applyAutoInkToTree(group);
       if (at) {
         group.set({ left: at.x, top: at.y, originX: "center", originY: "center" });
         group.setCoords();
@@ -1161,7 +995,7 @@ export default {
         this._clearBoardContents();
         const group = this._wrapAsStampGroup(objects);
         regenerateMathBoardObjectIds(group);
-        this._applyBoardDefaultInkToObjectTree(group);
+        this._ink.applyAutoInkToTree(group);
         this._placeGroupAtViewportCenter(group);
         this.canvas.add(group);
         this.canvas.setActiveObject(group);
@@ -1199,8 +1033,7 @@ export default {
       if (changed) {
         this._presentAfterUiCommit(() => {
           const objects = this.canvas.getActiveObjects();
-          const chrome = selectionObjectChromeForBoard(this.boardTheme);
-          objects.forEach((object) => applySelectionObjectChrome(object, chrome));
+          objects.forEach((object) => this._ink.applyObjectChrome(object));
           this.refreshSelectionPanel();
         });
       }
@@ -1606,63 +1439,19 @@ export default {
       }
     },
     onWheelZoom(event) {
-      if (!this.sessionReady || !this.canvas) return;
-      // Capture native wheel events on the board root, preventing page scroll
-      // while zooming. Fabric owns the canvas viewport transform.
-      event.preventDefault();
-      event.stopPropagation();
-      const currentZoom = this.canvas.getZoom();
-      const nextZoom = wheelZoomLevel(currentZoom, event.deltaY, event.deltaMode);
-      if (nextZoom === currentZoom) return;
-      this.canvas.zoomToPoint(this.canvas.getViewportPoint(event), nextZoom);
-      this.canvas.requestRenderAll();
-      this.refreshSelectionPanel();
-      this.$emit('zoom-changed', nextZoom);
+      this._viewport.zoomWithWheel(event);
     },
     zoomIn() {
-      const currentZoom = this.canvas.getZoom();
-      const newZoom = currentZoom * 1.1;
-      if (newZoom > 5) return; // Limite massimo di zoom
-      this.canvas.setZoom(newZoom);
-      this.canvas.requestRenderAll();
-      this.refreshSelectionPanel();
+      this._viewport.zoomIn();
     },
     zoomOut() {
-      const currentZoom = this.canvas.getZoom();
-      const newZoom = currentZoom / 1.1;
-      if (newZoom < 0.1) return; // Limite minimo di zoom
-      this.canvas.setZoom(newZoom);
-      this.canvas.requestRenderAll();
-      this.refreshSelectionPanel();
+      this._viewport.zoomOut();
     },
     resetZoom() {
-      this.canvas.setZoom(1);
-      this.canvas.viewportTransform[4] = 0; // Reset pan X
-      this.canvas.viewportTransform[5] = 0; // Reset pan Y
-      this.canvas.requestRenderAll();
-      this.refreshSelectionPanel();
+      this._viewport.reset();
     },
     getZoom() {
-      return this.canvas.getZoom();
-    },
-    initializeBrush() {
-      const brush = new PencilBrush(this.canvas);
-      // Explicit palette ink wins; otherwise new strokes follow the board theme.
-      brush.color = this.activeInk;
-      brush.width = DEFAULT_BRUSH_CONFIG.width;
-      brush.shadow = new Shadow({
-        blur: DEFAULT_BRUSH_CONFIG.shadowBlur,
-        offsetX: DEFAULT_BRUSH_CONFIG.shadowOffsetX,
-        offsetY: DEFAULT_BRUSH_CONFIG.shadowOffsetY,
-        affectStroke: true,
-        color: DEFAULT_BRUSH_CONFIG.shadowColor,
-      });
-      // Fabric draws a straight line while Shift is held; Shift+pen is the
-      // laser here instead (lines have their own L shortcut).
-      brush.straightLineKey = null;
-      installStrokeSimplification(brush);
-      this.canvas.freeDrawingBrush = brush;
-      this.applyBrushLineStyle();
+      return this._viewport.getZoom();
     },
     setupEventListeners() {
       // Pencil strokes are Path objects built by the brush. "before:path:created"
@@ -1849,9 +1638,9 @@ export default {
           stamps: this.onStampToolPointerDown,
         },
       });
-      this.initializeBrush();
-      this.setBackgroundPattern();
-      this.applySelectionChrome();
+      this._ink.setupBrush();
+      this._ink.paintBackground();
+      this._ink.applySelectionChrome();
       this.createEvents();
       this.canvas.on('mouse:move', (opt) => { if (opt.scenePoint) this._lastPointerScene = opt.scenePoint; });
       this.canvas.upperCanvasEl?.addEventListener('pointerleave', () => { this._lastPointerScene = null; });
@@ -1964,25 +1753,17 @@ export default {
     },
     lineStyle: {
       deep: true,
-      handler() { this.applyBrushLineStyle(); },
+      handler() { this._ink.updateBrushLineStyle(); },
     },
     selectedColor() {
       // Brush only. The current selection is recolored from the palette event,
       // including a second click on the color that is already active.
-      this.applyBrushColor();
+      this._ink.updateBrushInk();
     },
     boardTheme() {
-      if (!this.canvas) return;
-      
-      // Presentation-only update: repaint the grid/background, refresh the brush
-      // ink for FUTURE strokes and recolor the objects authored with the board
-      // default ink. Explicitly colored objects are never touched and no history
-      // entry is pushed.
-      this.setBackgroundPattern();
-      this.applyBrushColor();
-      this.applySelectionChrome();
-      this.syncAutoInk(this.boardThemeConfig);
-      this.canvas.requestRenderAll();
+      // Presentation only: grid, brush, selection chrome and AUTO-ink objects
+      // follow the theme. Fixed colours stay; no history entry is pushed.
+      this._ink.applyTheme();
     },
     selectedTool(newTool) {
       this._eraser?.stopPenEraser();

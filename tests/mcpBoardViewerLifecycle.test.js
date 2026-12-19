@@ -15,7 +15,8 @@ import { materializeBoardDocument } from '../src/board/persistence/materializeBo
 import { BOARD_THEMES } from '../src/config/themes.js'
 
 let component
-let drawBoardComponent
+// Loaded through Vite: the ink service's imports pull in KaTeX styles.
+let BoardInkService
 let viteServer
 
 before(async () => {
@@ -28,7 +29,7 @@ before(async () => {
     appType: 'custom',
   })
   component = (await viteServer.ssrLoadModule('/agent/mcp-app/viewer/McpBoardViewer.vue')).default
-  drawBoardComponent = (await viteServer.ssrLoadModule('/src/components/DrawBoard.vue')).default
+  BoardInkService = (await viteServer.ssrLoadModule('/src/board/presentation/BoardInkService.js')).BoardInkService
 })
 
 after(async () => {
@@ -681,10 +682,11 @@ test('viewer theme changes preserve an AUTO rectangle with an explicitly absent 
   const canvas = { backgroundColor: '', renderAll() {} }
   withGridDocument(() => component.methods.applyThemeToObjects.call(viewer, canvas, viewerObjects))
 
-  drawBoardComponent.methods._syncObjectAutoInk.call({
-    _boardObjectPolicy: new BoardObjectPolicy(),
-    _formulaRenderer: { syncInk() {} },
-  }, editorObjects[0], BOARD_THEMES.dark)
+  new BoardInkService({
+    getTheme: () => BOARD_THEMES.dark,
+    objectPolicy: new BoardObjectPolicy(),
+    formulaRenderer: { syncInk() {} },
+  }).repaintObject(editorObjects[0])
 
   assert.equal(editorObjects[0].stroke, null)
   assert.equal(viewerObjects[0].stroke, editorObjects[0].stroke)
@@ -698,14 +700,15 @@ test('viewer and editor recolor formulas only when their semantic ink mode is AU
   const viewerSync = []
   const editorSync = []
   viewer.services.formulaRenderer.syncInk = formula => viewerSync.push(formula.mathboardInkMode)
-  const drawBoard = {
-    _boardObjectPolicy: new BoardObjectPolicy(),
-    _formulaRenderer: { syncInk: formula => editorSync.push(formula.mathboardInkMode) },
-  }
+  const editorInk = new BoardInkService({
+    getTheme: () => BOARD_THEMES.dark,
+    objectPolicy: new BoardObjectPolicy(),
+    formulaRenderer: { syncInk: formula => editorSync.push(formula.mathboardInkMode) },
+  })
   const formula = { objectKind: 'formula', latex: 'x=2' }
   const syncBoth = () => {
     component.methods.applyThemeToObjects.call(viewer, canvas, [formula])
-    drawBoardComponent.methods._syncObjectAutoInk.call(drawBoard, formula, BOARD_THEMES.dark)
+    editorInk.repaintObject(formula)
   }
 
   withGridDocument(() => {
