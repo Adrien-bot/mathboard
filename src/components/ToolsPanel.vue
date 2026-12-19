@@ -339,35 +339,72 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <div
           v-if="showColorPopover"
           class="color-popover"
-          role="group"
-          aria-label="Pen colors"
           @click.stop
         >
-          <button
-            v-for="preset in colorPresets"
-            :key="preset.id"
-            type="button"
-            class="swatch"
-              :class="{
-                selected: isPresetSelected(preset),
-                white: (preset.id === 'main' && mainInkIsLight) || preset.id === 'yellow',
-              }"
-            :style="{ background: swatchColor(preset) }"
-            :aria-label="preset.label"
-            :title="`${preset.label} (${presetShortcut(preset)})`"
-            :aria-pressed="isPresetSelected(preset)"
-            @click="chooseColor(preset.value)"
-          ></button>
+          <div class="color-popover-row" role="group" aria-label="Pen colors">
+            <button
+              v-for="preset in colorPresets"
+              :key="preset.id"
+              type="button"
+              class="swatch"
+                :class="{
+                  selected: isPresetSelected(preset),
+                  white: (preset.id === 'main' && mainInkIsLight) || preset.id === 'yellow',
+                }"
+              :style="{ background: swatchColor(preset) }"
+              :aria-label="preset.label"
+              :title="`${preset.label} (${presetShortcut(preset)})`"
+              :aria-pressed="isPresetSelected(preset)"
+              @click="chooseColor(preset.value)"
+            ></button>
+          </div>
+          <!-- Line style for new strokes and shapes, and the selection. -->
+          <div class="color-popover-row line-style-row" role="group" aria-label="Line styles">
+            <button
+              v-for="dash in lineDashes"
+              :key="dash.id"
+              type="button"
+              class="line-style-option"
+              :class="{ selected: lineStyle.dash === dash.id }"
+              :aria-label="`${dash.label} line`"
+              :title="`${dash.label} line`"
+              :aria-pressed="lineStyle.dash === dash.id"
+              @click="$emit('line-style-selected', { dash: dash.id })"
+            >
+              <svg width="28" height="20" viewBox="0 0 28 20" aria-hidden="true">
+                <line x1="4" y1="10" x2="24" y2="10" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                  :stroke-dasharray="previewDash(dash.id, 'fine')" />
+              </svg>
+            </button>
+            <span class="line-style-divider" aria-hidden="true"></span>
+            <button
+              v-for="width in lineWidths"
+              :key="width.id"
+              type="button"
+              class="line-style-option"
+              :class="{ selected: lineStyle.width === width.id }"
+              :aria-label="`${width.label} thickness`"
+              :title="`${width.label} thickness`"
+              :aria-pressed="lineStyle.width === width.id"
+              @click="$emit('line-style-selected', { width: width.id })"
+            >
+              <svg width="28" height="20" viewBox="0 0 28 20" aria-hidden="true">
+                <line x1="5" y1="10" x2="23" y2="10" stroke="currentColor" stroke-linecap="round"
+                  :stroke-width="previewWidth(width.id)" />
+              </svg>
+            </button>
+          </div>
         </div>
       </transition>
     </div>
-    
+
   </div>
 </template>
 
 <script>
 import { getToolShortcutHint } from '../config/shortcuts.js'
 import { COLOR_PRESETS } from '../config/colors.js'
+import { DEFAULT_LINE_STYLE, LINE_DASHES, LINE_WIDTHS } from '../config/lineStyles.js'
 import { listKits } from '../stamps/registry.js'
 import { customStampLibrary } from '../stamps/customStampStore.js'
 import { formatShortcut } from '../stamps/stampShortcuts.js'
@@ -402,12 +439,17 @@ export default {
     mainInkIsLight: {
       type: Boolean,
       default: false
+    },
+    lineStyle: {
+      type: Object,
+      default: () => ({ ...DEFAULT_LINE_STYLE })
     }
   },
   emits: [
     'tool-selected',
     'shape-selected',
     'color-selected',
+    'line-style-selected',
     'kit-selected',
     'manage-stamps',
     'insert-picture',
@@ -422,6 +464,8 @@ export default {
       // rail buttons; Escape, a click elsewhere or picking an item closes it.
       pinnedMenu: null,
       showColorPopover: false,
+      lineDashes: LINE_DASHES,
+      lineWidths: LINE_WIDTHS,
       colorPresets: COLOR_PRESETS,
       stampKits: listKits(),
       customStamps: customStampLibrary.items,
@@ -508,6 +552,16 @@ export default {
         this.closeMenus();
         this.showColorPopover = false;
       }
+    },
+    /** Menu previews: a readable 2 / 3.5 / 5.5 px instead of the board's sizes. */
+    previewWidth(widthId) {
+      return { fine: 2, medium: 3.5, bold: 5.5 }[widthId] ?? 2;
+    },
+    previewDash(dashId, widthId) {
+      const w = this.previewWidth(widthId);
+      if (dashId === 'dashed') return `${2 * w} ${2.5 * w}`;
+      if (dashId === 'dotted') return `0 ${2.5 * w}`;
+      return null;
     },
     select: function (element) {
       this.selected = element;
@@ -864,8 +918,8 @@ export default {
   border: none;
   border-radius: 8px;
   display: flex;
-  flex-direction: row;
-  align-items: center;
+  flex-direction: column;
+  align-items: flex-start;
   gap: 0;
   padding: 6px 4px;
   white-space: nowrap;
@@ -886,6 +940,50 @@ export default {
 .swatch.selected {
   outline: 2px solid var(--text-primary);
   outline-offset: 2px;
+}
+
+.color-popover-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.line-style-row {
+  gap: 2px;
+  padding: 2px 0 0;
+  margin-top: 2px;
+  border-top: 1px solid var(--border-color);
+}
+
+.line-style-option {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.line-style-option:hover {
+  background-color: var(--hover-bg);
+}
+
+.line-style-option.selected {
+  background-color: var(--selected-bg);
+  color: var(--selected-text);
+}
+
+.line-style-divider {
+  width: 1px;
+  height: 22px;
+  margin: 0 4px;
+  background: var(--border-color);
 }
 
 /* Constrained layout: keep the rail vertical with Select, Pan and Pen. */

@@ -28,7 +28,7 @@ test('Shift+P selects the laser; P (even upper case from Caps Lock) stays the pe
   assert.equal(isLaserShortcut(key('P', { shiftKey: true, repeat: true })), false)
   assert.equal(isLaserShortcut(key('o', { shiftKey: true })), false)
   const tools = SHORTCUT_HELP.find(group => group.group === 'Tools').items
-  assert.equal(tools.find(item => item.id === 'laser').keys, 'Shift+P')
+  assert.equal(tools.find(item => item.id === 'laser').keys, 'Shift+P, or hold Shift while drawing')
 })
 
 test('laser points fade out completely after five seconds', () => {

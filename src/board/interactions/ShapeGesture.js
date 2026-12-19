@@ -25,11 +25,12 @@ const LEFT_TOP_ORIGIN = { originX: "left", originY: "top" };
 
 /** Retains the live temporary Fabric object, origin and event listeners. */
 export class ShapeGesture {
-  constructor({ canvas, getShape, getInk, getInkMode, onCommitted, onComplete }) {
+  constructor({ canvas, getShape, getInk, getInkMode, getStrokeStyle = () => null, onCommitted, onComplete }) {
     this.canvas = canvas;
     this.getShape = getShape;
     this.getInk = getInk;
     this.getInkMode = getInkMode;
+    this.getStrokeStyle = getStrokeStyle;
     this.onCommitted = onCommitted;
     this.onComplete = onComplete;
     this.active = false;
@@ -46,17 +47,20 @@ export class ShapeGesture {
     const props = {
       fill: "transparent", stroke: this.getInk(), strokeWidth: 2, selectable: false,
     };
+    // Line style menu (dash + thickness). The vector arrow is a filled outline,
+    // so it keeps its own look.
+    const style = type === "vector-arrow" ? {} : (this.getStrokeStyle(type) || {});
     let shape;
     if (type === "rectangle") {
-      shape = new Rect({ left: x, top: y, width: 0, height: 0, ...LEFT_TOP_ORIGIN, ...props });
+      shape = new Rect({ left: x, top: y, width: 0, height: 0, ...LEFT_TOP_ORIGIN, ...props, ...style });
     } else if (type === "ellipse") {
-      shape = new Ellipse({ left: x, top: y, rx: 0, ry: 0, ...LEFT_TOP_ORIGIN, ...props });
+      shape = new Ellipse({ left: x, top: y, rx: 0, ry: 0, ...LEFT_TOP_ORIGIN, ...props, ...style });
     } else if (type === "vector-arrow") {
       shape = new ArrowObject([], {
         ...props, fill: props.stroke, x1: x, y1: y, x2: x, y2: y,
       });
     } else if (type === "arrow") {
-      shape = new Line([x, y, x, y], { ...LEFT_TOP_ORIGIN, ...props, strokeWidth: 3 });
+      shape = new Line([x, y, x, y], { ...LEFT_TOP_ORIGIN, ...props, strokeWidth: 3, ...style });
     } else {
       return null;
     }
@@ -132,10 +136,12 @@ export class ShapeGesture {
       return false;
     }
     if (makeCircle) {
-      const { left, top, rx: radius, stroke, strokeWidth, fill, mathboardInkMode } = shape;
+      const {
+        left, top, rx: radius, stroke, strokeWidth, fill, mathboardInkMode, strokeDashArray, strokeLineCap,
+      } = shape;
       this.canvas.remove(shape);
       shape = new Circle({
-        left, top, radius, stroke, strokeWidth, fill, mathboardInkMode,
+        left, top, radius, stroke, strokeWidth, fill, mathboardInkMode, strokeDashArray, strokeLineCap,
         selectable: false, ...LEFT_TOP_ORIGIN,
       });
       this.canvas.add(shape);

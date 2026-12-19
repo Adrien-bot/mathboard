@@ -120,6 +120,8 @@ function snapshotForE2e(obj, { includeChildren = true } = {}) {
     inkMode: obj.mathboardInkMode ?? null,
     stroke: typeof obj.stroke === 'string' ? obj.stroke : null,
     fill: typeof obj.fill === 'string' ? obj.fill : null,
+    strokeWidth: Number.isFinite(obj.strokeWidth) ? obj.strokeWidth : null,
+    strokeDashArray: Array.isArray(obj.strokeDashArray) ? [...obj.strokeDashArray] : null,
     renderedInkIsLight: obj.mathboardRenderedInkIsLight === undefined
       ? null
       : Boolean(obj.mathboardRenderedInkIsLight),

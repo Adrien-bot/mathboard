@@ -205,7 +205,7 @@ export const SHORTCUT_HELP = [
       { id: 'select', label: 'Select', keys: 'V' },
       { id: 'pan', label: 'Pan', keys: 'H / hold Space' },
       { id: 'pen', label: 'Pen', keys: 'P' },
-      { id: 'laser', label: 'Laser pointer (fades after 5 s, not saved)', keys: 'Shift+P' },
+      { id: 'laser', label: 'Laser pointer (fades after 5 s, not saved)', keys: 'Shift+P, or hold Shift while drawing' },
       { id: 'eraser', label: 'Eraser (or the pen\'s eraser end)', keys: 'E' },
       { id: 'text', label: 'Text', keys: 'T' },
       { id: 'texify', label: 'Texify (handwriting to formula)', keys: 'X' },

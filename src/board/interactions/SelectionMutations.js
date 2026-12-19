@@ -22,7 +22,8 @@ import { ensureMathBoardObjectId, regenerateMathBoardObjectIds } from "../ids.js
 import { FORMULA_CLONE_PROPS } from "../../formulas/constants.js";
 import { DUPLICATE_OFFSET } from "../../config/selectionActions.js";
 import { applyAutoInk, applyExplicitInk, flattenInkTargets } from "../../config/colors.js";
-import { isExtendedShape } from "../objects/shapeInk.js";
+import { isExtendedShape, hasPaint } from "../objects/shapeInk.js";
+import { BASE_LINE_WIDTH, BASE_STROKE_WIDTH, restyleProps } from "../../config/lineStyles.js";
 import { snapshotObject, applySnapshot } from "../../history/commandLog.js";
 
 /**
@@ -31,6 +32,7 @@ import { snapshotObject, applySnapshot } from "../../history/commandLog.js";
  * categorical effects only after history accepts a command.
  */
 const STROKE_INK_TYPES = ["Path", "Rect", "Circle", "Line"];
+const LINE_STYLE_TYPES = ["Path", "Rect", "Circle", "Line", "Ellipse", "Polygon"];
 const FILL_INK_TYPES = ["IText", "Text", "Textbox"];
 
 export class SelectionMutations {
@@ -399,6 +401,64 @@ export class SelectionMutations {
     } catch (error) {
       // BoardHistory restores its log/coalesced tip. Revert every live target,
       // including ones painted before another target raised an exception.
+      snapshots.forEach(({ object, before }) => {
+        object.set(before);
+        object.dirty = true;
+      });
+      canvas.requestRenderAll();
+      throw error;
+    }
+    this._presentAfterCommit(canvas);
+    return true;
+  }
+
+  _lineStyleSnapshot(object) {
+    if (!object || this._policy.isFormula(object) || this._policy.isArrow(object)) return null;
+    if (!object.isType(...LINE_STYLE_TYPES) || !hasPaint(object.stroke)) return null;
+    return {
+      strokeWidth: object.strokeWidth,
+      strokeDashArray: Array.isArray(object.strokeDashArray) ? [...object.strokeDashArray] : null,
+      strokeLineCap: object.strokeLineCap,
+    };
+  }
+
+  /**
+   * Line style menu: change the dash pattern or thickness of the selected
+   * strokes and outlines. One undo step; recorded like a recolor because it
+   * is the same "set these props" command.
+   */
+  restyle(change) {
+    if (!this._canMutate()) return false;
+    const canvas = this._getCanvas();
+    const active = canvas?.getActiveObject();
+    if (!active) return false;
+    const snapshots = flattenInkTargets([active]).map((object) => ({
+      object, before: this._lineStyleSnapshot(object),
+    })).filter(({ before }) => before !== null);
+    if (!snapshots.length) return false;
+    const entries = [];
+    try {
+      snapshots.forEach(({ object, before }) => {
+        const base = object.isType("Line") ? BASE_LINE_WIDTH : BASE_STROKE_WIDTH;
+        const props = restyleProps(object, change, base);
+        const after = { ...before, ...props };
+        const same = after.strokeWidth === before.strokeWidth
+          && after.strokeLineCap === before.strokeLineCap
+          && JSON.stringify(after.strokeDashArray) === JSON.stringify(before.strokeDashArray);
+        if (same) return;
+        object.set(after);
+        object.setCoords?.();
+        object.dirty = true;
+        entries.push({ object, before, after });
+      });
+      if (!entries.length) return false;
+      if (active.isType("ActiveSelection") || active.isType("Group")) {
+        active.set("dirty", true);
+      }
+      if (!this._history.record({ type: "recolor", entries })) {
+        throw new Error("Selection line style could not be recorded.");
+      }
+    } catch (error) {
       snapshots.forEach(({ object, before }) => {
         object.set(before);
         object.dirty = true;
