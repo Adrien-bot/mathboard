@@ -59,6 +59,7 @@ import { plotSemanticProps } from '../plots/plotSpec.js';
 import { applyBoardTheme, installBoardRendering } from '../board/presentation/boardRendering.js';
 import { Canvas, PencilBrush, Shadow, InteractiveFabricObject, ActiveSelection, Group } from "fabric";
 import { wheelZoomLevel } from "../board/viewport/wheelZoom.js";
+import { installStrokeSimplification } from "../board/objects/strokeSimplify.js";
 
 // Tools whose pointer handling never reads Fabric's hit target.
 const TOOLS_WITHOUT_TARGET_FIND = new Set(['pencil', 'laser', 'pan', 'eraser', 'graph', 'stamps']);
@@ -1818,6 +1819,7 @@ export default {
         affectStroke: true,
         color: DEFAULT_BRUSH_CONFIG.shadowColor,
       });
+      installStrokeSimplification(brush);
       this.canvas.freeDrawingBrush = brush;
     },
     setupEventListeners() {
