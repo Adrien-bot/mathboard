@@ -79,7 +79,7 @@ for (const action of ['group', 'ungroup', 'delete']) {
     assert.deepEqual(effects, action === 'delete'
       ? [{ kind: 'delete', objectKinds: ['shape', 'shape'] }]
       : [{ kind: action }]);
-    assert.deepEqual(logged, ['Board selection refresh failed after commit.']);
+    assert.deepEqual(logged, ['Board refresh failed.']);
   });
 }
 

@@ -249,8 +249,8 @@ test('committed effects fire once after accepted history, including when present
     console.error = original
   }
   assert.deepEqual(logged, [
-    'Board refresh failed.', 'Board mutation committed, but post-commit refresh failed.',
-    'Board refresh failed.', 'Board mutation committed, but post-commit refresh failed.',
+    'Board refresh failed.', 'Board presentation failed after commit.',
+    'Board refresh failed.', 'Board presentation failed after commit.',
   ])
 })
 

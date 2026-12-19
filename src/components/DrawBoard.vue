@@ -128,6 +128,7 @@ import { LaserToolController } from '../board/interactions/LaserToolController.j
 import { insertStudentStroke } from '../live/insertStudentStroke.js';
 import { TextInsertionSession } from "../board/interactions/TextInsertionSession.js";
 import { PanGesture } from "../board/interactions/PanGesture.js";
+import { BoardCommitter } from "../board/BoardCommitter.js";
 import { CURSOR_TYPES } from "../board/tools/BoardTool.js";
 import { createBoardTools } from "../board/tools/createBoardTools.js";
 import { TouchNavigation } from "../board/interactions/TouchNavigation.js";
@@ -277,6 +278,11 @@ export default {
           this.canvas.upperCanvasEl.style.pointerEvents = ready ? '' : 'none';
         }
       },
+    });
+    this._committer = new BoardCommitter({
+      recordCommand: (command, options) => this._boardHistory.record(command, options),
+      runWithoutHistory: (change) => this._boardHistory.runSuspended(change),
+      onCommitted: (effect) => this._recordUiOperation(effect),
     });
     this._selectionMutations = new SelectionMutations({
       getCanvas: () => this.canvas,
@@ -921,12 +927,13 @@ export default {
       object.selectable = this.selectedTool === 'select' || this.selectedTool === 'pan';
       object.setCoords();
       canvas.add(object);
-      if (!this._recordAdd(object)) return { ok: false, message: "The picture could not be added." };
-      if (object.selectable) canvas.setActiveObject(object);
-      this._presentAfterUiCommit(() => {
-        canvas.requestRenderAll();
-        this.refreshSelectionPanel();
+      const added = this._commitAdded(object, {
+        present: () => {
+          if (object.selectable) canvas.setActiveObject(object);
+          this.refreshSelectionPanel();
+        },
       });
+      if (!added) return { ok: false, message: "The picture could not be added." };
       return { ok: true, object };
     },
     async duplicateSelection() {
@@ -1101,12 +1108,11 @@ export default {
       }
       this.canvas.add(group);
       this.canvas.setActiveObject(group);
-      if (!this._recordAdd(group)) return { ok: false, message: "Stamp could not be committed." };
-      this._recordUiOperation({ kind: 'create', objectKinds: ['stamp'] });
-      this._presentAfterUiCommit(() => {
-        this.canvas.requestRenderAll();
-        this.refreshSelectionPanel();
+      const added = this._commitAdded(group, {
+        effect: { kind: 'create', objectKinds: ['stamp'] },
+        present: () => this.refreshSelectionPanel(),
       });
+      if (!added) return { ok: false, message: "Stamp could not be committed." };
       return { ok: true, group };
     },
     _resetHistory() {
@@ -1159,14 +1165,12 @@ export default {
         this._placeGroupAtViewportCenter(group);
         this.canvas.add(group);
         this.canvas.setActiveObject(group);
-        if (!this._recordAdd(group, { transitionToken: token })) {
-          return { ok: false, message: "Stamp could not be committed." };
-        }
-        this._recordUiOperation({ kind: 'create', objectKinds: ['stamp_template'] });
-        this._presentAfterUiCommit(() => {
-          this.canvas.requestRenderAll();
-          this.refreshSelectionPanel();
+        const added = this._commitAdded(group, {
+          transitionToken: token,
+          effect: { kind: 'create', objectKinds: ['stamp_template'] },
+          present: () => this.refreshSelectionPanel(),
         });
+        if (!added) return { ok: false, message: "Stamp could not be committed." };
         return { ok: true, group };
       });
     },
@@ -1490,24 +1494,21 @@ export default {
       if (this._cancelGeometryTransform()) return true;
       return this.clearSelection();
     },
-    _recordAdd(object, { transitionToken = null } = {}) {
+    /**
+     * Commits an object that is already on the canvas (pen stroke, shape,
+     * text, stamp, picture) as one undo step; takes it off again if the board
+     * isn't accepting changes or history refuses it.
+     */
+    _commitAdded(object, { effect, present, transitionToken = null } = {}) {
       if (!object || !this.canvas) return false;
       this._ensureObjectId(object);
-      const index = this.canvas.getObjects().indexOf(object);
-      if (index < 0) return false;
-      let committed = false;
-      if (this._boardLifecycle.isReady() || this._boardLifecycle.assertTransition(transitionToken)) {
-        try {
-          committed = this._boardHistory.record({ type: 'add', object, index }) === true;
-        } catch (error) {
-          console.error('Board object could not be recorded.', error);
-        }
+      if (!this._boardLifecycle.isReady() && !this._boardLifecycle.assertTransition(transitionToken)) {
+        if (this.canvas.getActiveObjects().includes(object)) this.canvas.discardActiveObject();
+        this.canvas.remove(object);
+        this.canvas.requestRenderAll();
+        return false;
       }
-      if (committed) return true;
-      if (this.canvas.getActiveObjects().includes(object)) this.canvas.discardActiveObject();
-      this.canvas.remove(object);
-      this.canvas.requestRenderAll();
-      return false;
+      return this._committer.commitAdded(this.canvas, object, { effect, present });
     },
     _runHistory(direction) {
       if (!this.canvas) return null;
@@ -1536,9 +1537,7 @@ export default {
     },
     onPathCreated({ path }) {
       this._pencilGesture = false;
-      if (this._recordAdd(path)) {
-        this._recordUiOperation({ kind: 'create', objectKinds: ['path'] });
-      }
+      this._commitAdded(path, { effect: { kind: 'create', objectKinds: ['path'] } });
     },
     onBeforeTransform({ transform }) {
       if (!this._selectionGesture) {
@@ -1768,9 +1767,7 @@ export default {
         getStrokeStyle: (shapeType) => strokeStyleProps(
           this.lineStyle, shapeType === 'arrow' ? BASE_LINE_WIDTH : undefined),
         onCommitted: (shape, shapeType) => {
-          if (this._recordAdd(shape)) {
-            this._recordUiOperation({ kind: 'create', objectKinds: ['shape'], shape: shapeType });
-          }
+          this._commitAdded(shape, { effect: { kind: 'create', objectKinds: ['shape'], shape: shapeType } });
         },
         onComplete: () => this.$emit('shape-drawing-completed'),
       });
@@ -1827,9 +1824,7 @@ export default {
           trackEvent(ANALYTICS_EVENTS.TEXT_CREATION_CANCELLED);
         },
         onCommitted: (text) => {
-          if (this._recordAdd(text)) {
-            this._recordUiOperation({ kind: 'create', objectKinds: ['text'] });
-          }
+          this._commitAdded(text, { effect: { kind: 'create', objectKinds: ['text'] } });
         },
         onComplete: () => this.$emit('text-editing-completed'),
       });

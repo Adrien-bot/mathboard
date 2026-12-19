@@ -31,6 +31,7 @@ import { snapshotObject, snapshotsEqual, applySnapshot } from '../history/comman
 import { serializeBoardState } from './observe/serializeBoardState.js'
 import { withPlotStatus } from './observe/publicPlotStatus.js'
 import { BoardControllerError, BOARD_CONTROLLER_ERROR_CODES as C } from './BoardControllerError.js'
+import { BoardCommitter } from './BoardCommitter.js'
 
 export { BoardControllerError, BOARD_CONTROLLER_ERROR_CODES } from './BoardControllerError.js'
 
@@ -50,7 +51,12 @@ function findNode(nodes, id) {
   return null
 }
 
-/** Canvas-bound local application API. Mutations commit through the injected history boundary. */
+/**
+ * Command API on the open board: create, update, group, delete, layout and
+ * observe objects by id, with validated specs. Used by the agent/MCP and by
+ * UI features that work from specs (formulas, matrices, Texify). Every
+ * change commits through BoardCommitter as one undo step.
+ */
 export class BoardController {
   constructor({ getCanvas, boardObjectPolicy, buildFormula, buildPlot, pushHistoryCommand,
     runWithoutHistory = (fn) => fn(), prepareCreatedObject = () => {},
@@ -63,8 +69,8 @@ export class BoardController {
     this._policy = boardObjectPolicy
     this._buildFormula = buildFormula
     this._buildPlot = buildPlot
-    this._pushHistoryCommand = pushHistoryCommand
     this._runWithoutHistory = runWithoutHistory
+    this._committer = new BoardCommitter({ recordCommand: pushHistoryCommand, runWithoutHistory, onCommitted: onCommittedOperation })
     this._prepareCreatedObject = prepareCreatedObject
     this._afterMutation = afterMutation
     this._prepareUpdatedObject = prepareUpdatedObject
@@ -164,38 +170,21 @@ export class BoardController {
 
   _commit(canvas, change, rollback, command, readResult, effect, lease) {
     this._assertCanMutate(lease)
-    const previous = canvas.renderOnAddRemove
-    canvas.renderOnAddRemove = false
     let result
-    let committed = false
     try {
-      this._runWithoutHistory(change)
-      result = readResult()
-      const entry = typeof command === 'function' ? command() : command
-      if (entry) {
-        if (this._pushHistoryCommand(entry) === false) throw new Error('History command declined.')
-        committed = true
-      }
+      this._committer.commit({
+        canvas,
+        change: () => {
+          change()
+          result = readResult()
+        },
+        command,
+        rollback,
+        effect,
+        present: () => this._afterMutation(),
+      })
     } catch (cause) {
-      try {
-        this._runWithoutHistory(rollback)
-      } catch (rollbackError) {
-        console.error('Board rollback failed.', rollbackError)
-      }
       throw new BoardControllerError(C.COMMIT_FAILED, 'Board mutation could not be committed.', { cause })
-    } finally {
-      canvas.renderOnAddRemove = previous
-      try { canvas.requestRenderAll() } catch (error) {
-        console.error('Board refresh failed.', error)
-      }
-    }
-    try { this._afterMutation() } catch (error) {
-      console.error('Board mutation committed, but post-commit refresh failed.', error)
-    }
-    if (committed && effect) {
-      try { this._onCommittedOperation(effect) } catch (error) {
-        console.error('Board analytics callback failed.', error)
-      }
     }
     return result
   }
