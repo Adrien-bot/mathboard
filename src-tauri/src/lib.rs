@@ -185,6 +185,10 @@ pub fn run() {
             }
         });
 
+    let builder = builder.on_page_load(|webview, payload| {
+        fork_desktop::on_page_load(webview, payload);
+    });
+
     // Preserve the secondary WebView across both the native close control and
     // the in-window Close button. Closing a live WKWebView can race WebKit's
     // asynchronous obscured-content-insets dispatch on macOS.
