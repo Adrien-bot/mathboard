@@ -197,7 +197,7 @@ function expectInkClearOfViewerControls(surface) {
 
 async function localBoardRecords(page) {
   return page.evaluate(() => new Promise((resolve, reject) => {
-    const request = indexedDB.open('mathboard', 1)
+    const request = indexedDB.open('mathboard')
     request.onerror = () => reject(new Error('local_board_database_unavailable'))
     request.onsuccess = () => {
       const database = request.result
@@ -206,13 +206,19 @@ async function localBoardRecords(page) {
         resolve([])
         return
       }
-      const transaction = database.transaction('boards', 'readonly')
+      // Boards keep their objects in the boardChunks store (database v2).
+      const stores = ['boards', 'boardChunks'].filter(name => database.objectStoreNames.contains(name))
+      const transaction = database.transaction(stores, 'readonly')
       const rows = transaction.objectStore('boards').getAll()
-      rows.onsuccess = () => {
+      const chunks = stores.includes('boardChunks') ? transaction.objectStore('boardChunks').getAll() : null
+      transaction.oncomplete = () => {
         database.close()
-        resolve(rows.result)
+        const byKey = new Map((chunks?.result || []).map(chunk => [chunk.key, chunk]))
+        resolve(rows.result.map(({ chunks: ids, ...record }) => (Array.isArray(ids)
+          ? { ...record, document: { ...record.document, objects: ids.flatMap(id => byKey.get(`${record.id}:${id}`)?.objects || []) } }
+          : record)))
       }
-      rows.onerror = () => {
+      transaction.onerror = () => {
         database.close()
         reject(new Error('local_board_read_failed'))
       }
