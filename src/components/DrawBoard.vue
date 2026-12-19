@@ -81,9 +81,7 @@ import {
   getMathBoardObjectId,
   regenerateMathBoardObjectIds,
 } from "../board/ids.js";
-import { BoardPersistenceService } from "../board/persistence/BoardPersistenceService.js";
-import { BoardWorkspaceService } from "../board/BoardWorkspaceService.js";
-import { createLocalBoardRepository, flushBoardBackups } from "../platform/desktopBoardBackup.js";
+import { BoardSessionService } from "../board/session/BoardSessionService.js";
 import {
   ACTION_DELETE,
   ACTION_DUPLICATE,
@@ -138,9 +136,6 @@ import {
 import { isGeometryHandleTransform } from "../board/geometry/geometryHandles.js";
 import { BoardEndpointHandles } from "../board/geometry/BoardEndpointHandles.js";
 import { BoardSelectionPanelController, hiddenSelectionPanel } from "../board/selection/BoardSelectionPanelController.js";
-import { BoardSyncService } from "../sync/BoardSyncService.js";
-import { createSyncApi } from "../sync/syncApi.js";
-import { readSyncSettings } from "../sync/syncSettings.js";
 
 // Text objects (their ink lives on "fill").
 const FILL_INK_TYPES = ["IText", "Text", "Textbox"];
@@ -268,6 +263,21 @@ export default {
         }
       },
     });
+    this._session = new BoardSessionService({
+      getCanvas: () => this.canvas,
+      objectPolicy: this._boardObjectPolicy,
+      readiness: this._boardLifecycle,
+      buildFormula: (spec) => this._buildFormulaFromSemanticSpec(spec),
+      onBoardReplaced: () => {
+        this._resetHistory();
+        // Loaded AUTO ink and graph surfaces belong to the destination board theme.
+        this._ink.repaintAutoInk();
+      },
+      suspendHistory: (flag) => this._boardHistory.setSuspended(flag),
+      isDocumentStable: () => this._isBoardInteractionStable(),
+      onActiveBoardChanged: (board) => this.$emit('active-board-changed', board),
+      onStatusChanged: (status) => this.$emit('persistence-status', status),
+    });
     this._insertion = new BoardInsertionEditor({
       getCanvas: () => this.canvas,
       readiness: this._boardLifecycle,
@@ -293,22 +303,17 @@ export default {
       onCommittedOperation: (effect) => this._recordUiOperation(effect),
       lifecycle: this._boardLifecycle,
     });
-    this._persistence = null;
-    this._boardSync = null;
-    this._boardRepository = null;
     this._documentCommands = null;
-    this._boardWorkspace = null;
     this._boardControllers = new Map();
     this._tools = null;
     this._activeTool = null;
     this._boardAnalytics = createBoardOperationAnalytics({
       trackEvent, trackBoardEngaged, recordProductAction,
     });
-    this._persistenceBootstrapped = false;
   },
   methods: {
     _notifyDocumentChanged() {
-      this._persistence?.notifyDocumentChanged();
+      this._session.notifyDocumentChanged();
       this.$emit('document-changed');
     },
     /**
@@ -335,62 +340,21 @@ export default {
       return ensureMathBoardObjectId(object);
     },
     getPersistenceStatus() {
-      return this._persistence?.status || null;
+      return this._session.status;
     },
     recoverConflictedBoardAsCopy() {
-      return this._ensurePersistenceService().recoverConflictAsCopy();
+      return this._session.recoverConflictAsCopy();
     },
     getBoardId() {
-      return this._persistence?.boardId || null;
+      return this._session.boardId;
     },
-    _ensurePersistenceService() {
-      if (this._persistence) return this._persistence;
-      this._persistence = new BoardPersistenceService({
-        // Fork: the desktop app also keeps a backup file of each board.
-        repository: this._boardRepository = createLocalBoardRepository(),
-        boardObjectPolicy: this._boardObjectPolicy,
-        getCanvas: () => this.canvas,
-        buildFormula: (spec) => this._buildFormulaFromSemanticSpec(spec),
-        resetHistory: () => {
-          this._resetHistory();
-          // Loaded AUTO ink and graph surfaces belong to the destination board theme.
-          this._ink.repaintAutoInk();
-        },
-        suspendHistory: (flag) => this._boardHistory.setSuspended(flag),
-        isDocumentStable: () => this._isBoardInteractionStable(),
-        onActiveBoardChanged: (board) => this.$emit('active-board-changed', board),
-        onStatusChanged: (status) => {
-          this.$emit('persistence-status', status);
-          // Fork-only board sync: upload a little after each local save.
-          if (status?.state === 'clean') this._boardSync?.notifyLocalSave();
-        },
-        lifecycle: this._boardLifecycle,
-      });
-      return this._persistence;
+    /** Fork-only, desktop app: save, back up and upload before the app closes. */
+    flushForDesktopExit() {
+      return this._session.flushForDesktopExit();
     },
-    /**
-     * Fork-only, desktop app: called before the app closes, quits or restarts.
-     * Saves pending edits, writes board backups and uploads changed boards.
-     */
-    async flushForDesktopExit() {
-      try { await this._persistence?.flush(); } catch (error) { console.warn('Save before closing failed:', error); }
-      await flushBoardBackups();
-      await this._boardSync?.flushBeforeExit();
-      await flushBoardBackups();
-    },
-    /** Fork-only: syncs boards with the cloud (src/sync/BoardSyncService.js). */
-    getBoardSync({ onStatusChanged, onBoardsChanged } = {}) {
-      if (this._boardSync) return this._boardSync;
-      const persistence = this._ensurePersistenceService();
-      this._boardSync = new BoardSyncService({
-        api: createSyncApi({ getAccessToken: () => readSyncSettings()?.accessToken || '' }),
-        repository: this._boardRepository,
-        persistence,
-        isDocumentStable: () => this._isBoardInteractionStable(),
-        onStatusChanged,
-        onBoardsChanged,
-      });
-      return this._boardSync;
+    /** Fork-only: cloud sync of saved boards. */
+    getBoardSync(callbacks) {
+      return this._session.sync(callbacks);
     },
     getBoardController(context) {
       if (!context) return this._ensureBoardController('local_agent');
@@ -403,16 +367,15 @@ export default {
     },
     getBoardDocumentCommands() {
       if (this._documentCommands) return this._documentCommands;
-      this._ensurePersistenceService();
       this._documentCommands = new BoardDocumentCommandService({
-        repository: this._boardRepository,
+        repository: this._session.repository,
         boardObjectPolicy: this._boardObjectPolicy,
         lifecycle: this._boardLifecycle,
         getActiveBoardId: () => this.getBoardId(),
-        getActiveRevision: () => this._persistence?.revision ?? null,
-        getActiveChangeVersion: () => this._persistence?.changeVersion ?? null,
+        getActiveRevision: () => this._session.revision,
+        getActiveChangeVersion: () => this._session.changeVersion,
         getActiveCommitSequence: () => this._boardHistory.committedSequence(),
-        flushActiveThrough: version => this._ensurePersistenceService().flushThrough(version),
+        flushActiveThrough: (version) => this._session.flushThrough(version),
         getActiveController: (guard, buildFormula, interactionChannel, buildPlot) =>
           this._ensureBoardController(interactionChannel, guard, buildFormula, buildPlot),
         plotRenderCoordinator: this._plotRenderCoordinator,
@@ -428,10 +391,7 @@ export default {
       return this._documentCommands;
     },
     getBoardWorkspace() {
-      if (!this._boardWorkspace) {
-        this._boardWorkspace = new BoardWorkspaceService(this._ensurePersistenceService());
-      }
-      return this._boardWorkspace;
+      return this._session.library();
     },
     _ensureBoardController(interactionChannel = 'local_agent', commitGuard, boundedBuildFormula, boundedBuildPlot) {
       if (!commitGuard && this._boardControllers.has(interactionChannel)) return this._boardControllers.get(interactionChannel);
@@ -491,33 +451,23 @@ export default {
       return !this.canvas.getActiveObject()?.isEditing;
     },
 
-    async bootstrapPersistence({ adoptCurrent = false } = {}) {
-      if (this._persistenceBootstrapped || !this.canvas) return null;
-      const persistence = this._ensurePersistenceService();
-      const record = adoptCurrent
-        ? await persistence.adoptCurrentCanvasAsNewBoard()
-        : await persistence.bootstrap();
-      this._persistenceBootstrapped = true;
+    async bootstrapPersistence(options) {
+      const record = await this._session.load(options);
       this.refreshSelectionPanel();
       return record;
     },
-    /** A consistent, non-mutating snapshot of the current saved board. */
+    /** A snapshot of the saved board, for sharing. Never changes the board. */
     captureBoardDocument() {
-      if (!this._persistenceBootstrapped || !this._isBoardInteractionStable()) {
-        throw new Error('Finish editing before sharing this board.');
-      }
-      return this._ensurePersistenceService().serializeCurrent();
+      return this._session.captureDocument();
     },
-    /** Open a complete shared board as a new local saved document. */
+    /** Opens a complete shared board as a new local board. */
     async bootstrapSharedBoard(document) {
-      if (this._persistenceBootstrapped || !this.canvas) throw new Error('Board is already loaded.');
-      const record = await this._ensurePersistenceService().importSharedBoard(document);
-      this._persistenceBootstrapped = true;
+      const record = await this._session.loadShared(document);
       this.refreshSelectionPanel();
       return record;
     },
-    async flushPersistence() {
-      return this._persistence?.flush();
+    flushPersistence() {
+      return this._session.flush();
     },
     fitToContainer(canvas) {
       canvas.style.width = "100%";
@@ -1427,8 +1377,7 @@ export default {
     this._spatialIndex?.dispose();
     this.$refs.boardRoot.removeEventListener('wheel', this.onWheelZoom);
     this._boardResizeObserver?.disconnect();
-    this._boardSync?.stop();
-    this._persistence?.dispose();
+    this._session.dispose();
     CANVAS_EVENTS.forEach((event) => {
       this.canvas.off(event);
     });

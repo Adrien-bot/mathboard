@@ -183,7 +183,7 @@ function getBoardState(board) {
       )
     : 0
 
-  const persistence = board._persistence?.status || null
+  const persistence = board.getPersistenceStatus?.() || null
 
   return {
     zoom: Number(canvas.getZoom()),
@@ -193,7 +193,7 @@ function getBoardState(board) {
       type: objectType(active),
       selectionCount,
     },
-    boardId: board._persistence?.boardId ?? null,
+    boardId: board.getBoardId?.() ?? null,
     persistence: persistence
       ? {
           state: persistence.state,
@@ -239,7 +239,7 @@ export function installBoardE2eHook(getBoard, bootstrapGate) {
     updateObject: (id, patch) => getBoard().getBoardController().update(id, patch),
     recolorSelected: (color, options) => getBoard().recolorSelection(color, options),
     failNextDocumentChange: () => {
-      const persistence = getBoard()?._persistence
+      const persistence = getBoard()?._session?._persistence
       if (!persistence) return false
       const original = persistence.notifyDocumentChanged
       persistence.notifyDocumentChanged = function (...args) {
