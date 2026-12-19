@@ -93,10 +93,6 @@ import {
   ACTION_IMAGE_UNLOCK,
   ACTION_UNGROUP,
   ACTION_SAVE_STAMP,
-  panelSize,
-  sceneBoxToViewport,
-  selectionMeta,
-  selectionPanelPosition,
 } from "../config/selectionActions";
 import SelectionActionsPanel from "./SelectionActionsPanel.vue";
 import { buildImageObject, setImageLocked } from "../images/BoardImage.js";
@@ -144,8 +140,9 @@ import {
   getKitById,
 } from "../stamps/index.js";
 import { resolveStampRoot } from "../stamps/resolveStampRoot.js";
-import { geometryControls, lineGeometryAdapter, isGeometryHandleTransform } from "../board/geometry/geometryHandles.js";
-import { arrowGeometryAdapter } from "../board/geometry/arrowGeometryAdapter.js";
+import { isGeometryHandleTransform } from "../board/geometry/geometryHandles.js";
+import { BoardEndpointHandles } from "../board/geometry/BoardEndpointHandles.js";
+import { BoardSelectionPanelController, hiddenSelectionPanel } from "../board/selection/BoardSelectionPanelController.js";
 import { BoardSyncService } from "../sync/BoardSyncService.js";
 import { createSyncApi } from "../sync/syncApi.js";
 import { readSyncSettings } from "../sync/syncSettings.js";
@@ -191,16 +188,7 @@ export default {
     return {
       canvas: null,
       type: "canvas",
-      selectionPanel: {
-        visible: false,
-        x: 0,
-        y: 0,
-        placement: "top",
-        selectionType: null,
-        selectionCount: 0,
-        actions: [],
-        matrix: null,
-      },
+      selectionPanel: { ...hiddenSelectionPanel },
       texifyOverlay: null,
       matrixCellEditor: { ...CLOSED_MATRIX_CELL_EDITOR },
     };
@@ -224,7 +212,17 @@ export default {
     installBoardRendering();
     this._pencilGesture = false;
     this._selectionGesture = false;
-    this._geometryEditing = null;
+    this._endpointHandles = new BoardEndpointHandles({
+      getCanvas: () => this.canvas,
+      getSelectedTool: () => this.selectedTool,
+    });
+    this._selectionPanel = new BoardSelectionPanelController({
+      getCanvas: () => this.canvas,
+      getOverlay: () => this.$refs.selectionOverlay ?? null,
+      isAllowed: () => this._selectionPanelAllowed(),
+      getState: () => this.selectionPanel,
+      setState: (state) => { this.selectionPanel = state; },
+    });
     this._shapeGesture = null;
     this._texifyRegion = null;
     this._panGesture = null;
@@ -565,127 +563,16 @@ export default {
       if (tool) tool.applyCursor();
       else this.setCursor(CURSOR_TYPES.default, CURSOR_TYPES.move);
     },
-    _panelAllowed() {
+    _selectionPanelAllowed() {
       if (this.selectionPanelSuspended || this._selectionGesture || this._panGesture?.isActive()
         || this._touchNavigation?.isActive()) return false;
       return this.selectedTool === "select" || this.selectedTool === "pan";
     },
     _hideSelectionPanel() {
-      if (!this.selectionPanel.visible) return;
-      this.selectionPanel = {
-        ...this.selectionPanel,
-        visible: false,
-        actions: [],
-      };
-    },
-    _selectionClientBox(active) {
-      const canvasEl = this.canvas?.upperCanvasEl;
-      if (!active || !canvasEl) return null;
-      const scene = sceneBoxToViewport(active.getBoundingRect(), this.canvas.viewportTransform);
-      if (!scene) return null;
-      const bounds = canvasEl.getBoundingClientRect();
-      const logicalW = this.canvas.getWidth() || bounds.width;
-      const logicalH = this.canvas.getHeight() || bounds.height;
-      const scaleX = logicalW ? bounds.width / logicalW : 1;
-      const scaleY = logicalH ? bounds.height / logicalH : 1;
-      return {
-        left: bounds.left + scene.left * scaleX,
-        top: bounds.top + scene.top * scaleY,
-        width: scene.width * scaleX,
-        height: scene.height * scaleY,
-      };
+      this._selectionPanel.hide();
     },
     refreshSelectionPanel() {
-      if (!this.canvas || !this._panelAllowed()) {
-        this._hideSelectionPanel();
-        return;
-      }
-      const active = this.canvas.getActiveObject();
-      if (!active || active.isEditing) {
-        this._hideSelectionPanel();
-        return;
-      }
-      const meta = selectionMeta(active);
-      const overlay = this.$refs.selectionOverlay;
-      const client = this._selectionClientBox(active);
-      if (!meta.hasSelection || !overlay || !client) {
-        this._hideSelectionPanel();
-        return;
-      }
-      const overlayBounds = overlay.getBoundingClientRect();
-      const position = selectionPanelPosition({
-        frame: {
-          left: client.left - overlayBounds.left,
-          top: client.top - overlayBounds.top,
-          width: client.width,
-          height: client.height,
-        },
-        viewport: { left: 0, top: 0, width: overlayBounds.width, height: overlayBounds.height },
-        panel: panelSize(meta.actions.length),
-      });
-      if (!position) {
-        this._hideSelectionPanel();
-        return;
-      }
-      const next = {
-        visible: true,
-        x: position.x,
-        y: position.y,
-        placement: position.placement,
-        selectionType: meta.selectionType,
-        selectionCount: meta.selectionCount,
-        actions: meta.actions,
-        matrix: meta.matrix || null,
-      };
-      const prev = this.selectionPanel;
-      const same = prev.visible === next.visible
-        && prev.x === next.x
-        && prev.y === next.y
-        && prev.placement === next.placement
-        && prev.selectionType === next.selectionType
-        && prev.selectionCount === next.selectionCount
-        && prev.actions.join() === next.actions.join()
-        && JSON.stringify(prev.matrix || null) === JSON.stringify(next.matrix);
-      if (!same) this.selectionPanel = next;
-    },
-    _clearGeometryEditing() {
-      const previous = this._geometryEditing;
-      if (!previous) return;
-      const { object, controls, hadOwnControls, hasBorders } = previous;
-      if (hadOwnControls) object.controls = controls;
-      else delete object.controls;
-      object.hasBorders = hasBorders;
-      // Fabric keeps cached hit regions (oCoords) keyed by the control names.
-      // Restore those regions together with the original controls.
-      object.setCoords();
-      this._geometryEditing = null;
-      // The old endpoint controls may still be painted on the upper canvas.
-      // Keep visual controls and hit regions in sync immediately.
-      this.canvas?.requestRenderAll();
-    },
-    _syncGeometryEditing() {
-      const active = this.canvas?.getActiveObject();
-      // Line and Arrow share the controls; only their intrinsic geometry differs.
-      const adapter = active?.isType?.('Line') ? lineGeometryAdapter
-        : active?.mathboardShapeType === 'arrow' ? arrowGeometryAdapter : null;
-      const editable = this.selectedTool === 'select'
-        && adapter
-        && this.canvas.getObjects().includes(active)
-        && this.canvas.getActiveObjects().length === 1 ? active : null;
-      if (this._geometryEditing?.object === editable) return;
-      this._clearGeometryEditing();
-      if (!editable) return;
-      this._geometryEditing = {
-        object: editable,
-        controls: editable.controls,
-        hadOwnControls: Object.prototype.hasOwnProperty.call(editable, 'controls'),
-        hasBorders: editable.hasBorders,
-      };
-      editable.controls = geometryControls(adapter);
-      editable.hasBorders = false;
-      // Rebuild oCoords before the next hit test: stale native keys crash findControl.
-      editable.setCoords();
-      this.canvas.requestRenderAll();
+      this._selectionPanel.refresh();
     },
     onSelectionChanged() {
       // Preserve PR #85: ActiveSelection is a transient wrapper, not a canvas object.
@@ -694,12 +581,12 @@ export default {
       if (active) {
         this._ink.applyObjectChrome(active);
       }
-      this._syncGeometryEditing();
+      this._endpointHandles.sync();
       this.emitSelectionColor();
       this.refreshSelectionPanel();
     },
     onSelectionCleared() {
-      this._syncGeometryEditing();
+      this._endpointHandles.sync();
       this.refreshSelectionPanel();
     },
     onPencilPointerDown() {
@@ -716,36 +603,22 @@ export default {
     },
     onSelectionAction(actionId) {
       if (!this._boardLifecycle.isReady()) return;
-      if (actionId === ACTION_DELETE) {
-        this.deleteSelection();
-        this.$nextTick(() => this._focusBoard());
-        return;
-      }
-      if (actionId === ACTION_DUPLICATE) {
-        this.duplicateSelection();
-        return;
-      }
-      if (actionId === ACTION_GROUP) {
-        this.groupSelection();
-        return;
-      }
-      if (actionId === ACTION_UNGROUP) {
-        this.ungroupSelection();
-        return;
-      }
-      if (actionId === ACTION_EDIT) {
-        this.editSelection();
-        return;
-      }
-      if (actionId === ACTION_SAVE_STAMP) {
-        this.$emit('save-stamp');
-        return;
-      }
-      if (actionId === ACTION_IMAGE_LOCK || actionId === ACTION_IMAGE_UNLOCK) {
-        this.setSelectedImageLocked(actionId === ACTION_IMAGE_LOCK);
-        return;
-      }
-      this._matrixEditing.onAction(actionId);
+      const actions = {
+        [ACTION_DELETE]: () => {
+          this.deleteSelection();
+          this.$nextTick(() => this._focusBoard());
+        },
+        [ACTION_DUPLICATE]: () => this.duplicateSelection(),
+        [ACTION_GROUP]: () => this.groupSelection(),
+        [ACTION_UNGROUP]: () => this.ungroupSelection(),
+        [ACTION_EDIT]: () => this.editSelection(),
+        [ACTION_SAVE_STAMP]: () => this.$emit('save-stamp'),
+        [ACTION_IMAGE_LOCK]: () => this.setSelectedImageLocked(true),
+        [ACTION_IMAGE_UNLOCK]: () => this.setSelectedImageLocked(false),
+      };
+      // Anything else is a matrix action (add row, delete column...).
+      const run = actions[actionId] ?? (() => this._matrixEditing.onAction(actionId));
+      run();
     },
     _focusBoard() {
       const root = this.$refs.boardRoot;
@@ -1317,7 +1190,7 @@ export default {
       // use a hit object skip it, so pen moves stay cheap on big boards.
       this.canvas.skipTargetFind = tool ? !tool.findsTargets : false;
       this.applyToolCursor(newTool);
-      this._syncGeometryEditing();
+      this._endpointHandles.sync();
       this.refreshSelectionPanel();
     },
     cancelTransientAction() {
@@ -1697,7 +1570,7 @@ export default {
     this._boardLifecycle.dispose();
     this._activeTool?.deactivate();
     this._activeTool = null;
-    this._clearGeometryEditing();
+    this._endpointHandles.clear();
     this._shapeGesture?.dispose();
     this._texifyRegion?.dispose();
     this._eraser?.dispose();
