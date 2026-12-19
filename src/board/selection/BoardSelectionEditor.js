@@ -26,6 +26,7 @@ import { isExtendedShape, hasPaint } from "../objects/shapeInk.js";
 import { BASE_LINE_WIDTH, BASE_STROKE_WIDTH, restyleProps } from "../../config/lineStyles.js";
 import { snapshotObject, applySnapshot } from "../../history/commandLog.js";
 import { BoardCommitter } from "../BoardCommitter.js";
+import { setImageLocked } from "../../images/BoardImage.js";
 
 const STROKE_INK_TYPES = ["Path", "Rect", "Circle", "Line"];
 const LINE_STYLE_TYPES = ["Path", "Rect", "Circle", "Line", "Ellipse", "Polygon"];
@@ -38,13 +39,17 @@ const FILL_INK_TYPES = ["IText", "Text", "Textbox"];
  * BoardCommitter like every other board change.
  */
 export class BoardSelectionEditor {
-  constructor({ getCanvas, history, boardKindRegistry, getDefaultInk, onCommittedOperation = () => {}, lifecycle = null }) {
+  /**
+   * Pass the board's `committer` to share its commit path; without one
+   * (tests), a committer is built on `history`.
+   */
+  constructor({ getCanvas, history, boardKindRegistry, getDefaultInk, onCommittedOperation = () => {}, lifecycle = null, committer = null }) {
     this._getCanvas = getCanvas;
     this._history = history;
     this._policy = boardKindRegistry;
     this._getDefaultInk = getDefaultInk;
     this._lifecycle = lifecycle;
-    this._committer = new BoardCommitter({
+    this._committer = committer ?? new BoardCommitter({
       recordCommand: (command, options) => history.record(command, options),
       runWithoutHistory: (change) => history.runSuspended(change),
       onCommitted: onCommittedOperation,
@@ -431,4 +436,28 @@ export class BoardSelectionEditor {
     });
   }
 
+  /**
+   * Locks or unlocks the selected picture (a locked picture ignores clicks
+   * and selection boxes). One undo step; the picture stays selected so the
+   * panel can offer the opposite action straight away.
+   */
+  setImageLocked(locked) {
+    const canvas = this._getCanvas();
+    const picture = canvas?.getActiveObject();
+    if (!this._canMutate() || !this._policy.isImage(picture)
+      || Boolean(picture.mathboardLocked) === Boolean(locked)) return false;
+    const before = { mathboardLocked: Boolean(picture.mathboardLocked) };
+    const after = { mathboardLocked: Boolean(locked) };
+    try {
+      return this._committer.commit({
+        canvas,
+        change: () => setImageLocked(picture, after.mathboardLocked),
+        command: { type: "modify", entries: [{ object: picture, before, after }] },
+        rollback: () => setImageLocked(picture, before.mathboardLocked),
+      });
+    } catch (error) {
+      console.error("Picture lock could not be recorded.", error);
+      return false;
+    }
+  }
 }
