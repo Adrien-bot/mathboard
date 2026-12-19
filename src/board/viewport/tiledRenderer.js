@@ -28,8 +28,13 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
  * transformed or edited are still drawn live, on top.
  *
  * Changes are found by comparing a small signature of every object (position,
- * size, colours, points array, text...) at each frame; only the tiles that a
- * changed, added or removed object covers are redrawn. Memory stays bounded:
+ * size, colours, points array, text...); only the tiles that a changed, added
+ * or removed object covers are redrawn. That comparison is skipped on frames
+ * that only move the view (pan, zoom) when no object property was set through
+ * Fabric's `set()` and no object was added, removed or restacked since the
+ * last comparison (see installMutationCounter), so panning a big board does
+ * not walk every object on every frame. Any other frame compares everything,
+ * which also catches properties assigned directly. Memory stays bounded:
  * tiles are kept for the visible area plus a margin and the least recently
  * used ones are recycled. Small boards (under minObjects) render as before.
  *
@@ -199,6 +204,36 @@ export class ObjectTracker {
   }
 }
 
+// ---------- mutation counter ----------
+
+const MUTATION_PATCHED = Symbol.for('mathboard.tiles.mutationCounter')
+let mutationCount = 0
+
+/** Number of Fabric `_set()` calls seen since installMutationCounter(). */
+export function mutationCounter() {
+  return mutationCount
+}
+
+/**
+ * Counts every property change made through Fabric's `set()`/`_set()` (which
+ * also covers objects joining or leaving a canvas), by wrapping the first
+ * `_set` found on the prototype chain of `FabricObjectClass`. Subclasses
+ * reach it through `super._set`. Safe to call more than once.
+ */
+export function installMutationCounter(FabricObjectClass) {
+  let proto = FabricObjectClass?.prototype
+  while (proto && !Object.prototype.hasOwnProperty.call(proto, '_set')) proto = Object.getPrototypeOf(proto)
+  if (!proto || proto._set[MUTATION_PATCHED]) return false
+  const original = proto._set
+  const counted = function (key, value) {
+    mutationCount++
+    return original.call(this, key, value)
+  }
+  counted[MUTATION_PATCHED] = true
+  proto._set = counted
+  return true
+}
+
 // ---------- renderer (browser) ----------
 
 export function tilesDisabledByUser() {
@@ -212,7 +247,11 @@ export class TiledBoardRenderer {
     isCacheable = () => true,
     createCanvas = () => globalThis.document.createElement('canvas'),
     now = () => globalThis.performance?.now?.() ?? Date.now(),
+    mutations = mutationCounter,
   } = {}) {
+    this.mutations = mutations
+    this._stackChanges = 0
+    this._last = null
     this.canvas = canvas
     this.tileSize = tileSize
     this.minObjects = minObjects
@@ -228,7 +267,7 @@ export class TiledBoardRenderer {
     this.settledScale = null
     this.settleTimer = null
     this.enabled = true
-    this.stats = { frames: 0, tiledFrames: 0, tilesRendered: 0, fullInvalidations: 0 }
+    this.stats = { frames: 0, tiledFrames: 0, tilesRendered: 0, fullInvalidations: 0, skippedSyncs: 0 }
     this._original = null
   }
 
@@ -241,6 +280,14 @@ export class TiledBoardRenderer {
     canvas._renderObjects = function (ctx, objects) {
       return self.renderObjects(ctx, objects, (c, list) => original.call(canvas, c, list))
     }
+    // Restacking (bring to front...) sets no property, so count it here.
+    const hadOwnStack = Object.prototype.hasOwnProperty.call(canvas, '_onStackOrderChanged')
+    const stackOriginal = canvas._onStackOrderChanged
+    this._stackRestore = { hadOwnStack, stackOriginal }
+    canvas._onStackOrderChanged = function (...args) {
+      self._stackChanges++
+      return stackOriginal?.apply(canvas, args)
+    }
     return this
   }
 
@@ -248,6 +295,10 @@ export class TiledBoardRenderer {
     if (!this._original) return
     this.canvas._renderObjects = this._original
     this._original = null
+    const { hadOwnStack, stackOriginal } = this._stackRestore || {}
+    if (hadOwnStack) this.canvas._onStackOrderChanged = stackOriginal
+    else delete this.canvas._onStackOrderChanged
+    this._stackRestore = null
     this.clear()
   }
 
@@ -261,6 +312,7 @@ export class TiledBoardRenderer {
     this.invalidateAll()
     this.pool.length = 0
     this.tracker.reset()
+    this._last = null
     clearTimeout(this.settleTimer)
   }
 
@@ -281,18 +333,40 @@ export class TiledBoardRenderer {
     }
 
     // Split this frame's objects into cached (static) and live (dynamic).
-    const active = new Set(typeof canvas.getActiveObjects === 'function' ? canvas.getActiveObjects() : [])
+    const activeList = typeof canvas.getActiveObjects === 'function' ? canvas.getActiveObjects() : []
     const activeObject = canvas._activeObject || null
     const transformTarget = canvas._currentTransform?.target || null
-    const statics = [], dynamics = []
-    for (const object of objects) {
-      if (!object) continue
-      if (this._isDynamic(object, active, activeObject, transformTarget)) dynamics.push(object)
-      else statics.push(object)
+    const changes = this.mutations() + this._stackChanges
+    const last = this._last
+    // A frame that only moved the view, with nothing set, added, removed or
+    // restacked since the last comparison, reuses the last split.
+    const viewOnly = last !== null && last.changes === changes && last.objects === objects
+      && last.length === objects.length && last.activeObject === activeObject
+      && last.transformTarget === transformTarget && last.activeCount === activeList.length
+      && (last.a !== m.a || last.e !== m.e || last.f !== m.f)
+    let statics, dynamics
+    if (viewOnly) {
+      statics = last.statics
+      dynamics = last.dynamics
+      this.stats.skippedSyncs++
+    } else {
+      const active = new Set(activeList)
+      statics = []
+      dynamics = []
+      for (const object of objects) {
+        if (!object) continue
+        if (this._isDynamic(object, active, activeObject, transformTarget)) dynamics.push(object)
+        else statics.push(object)
+      }
+      const { all, changed } = this.tracker.sync(statics)
+      if (all) { this.stats.fullInvalidations++; this.invalidateAll() } else if (changed.length) this._invalidate(changed)
     }
-
-    const { all, changed } = this.tracker.sync(statics)
-    if (all) { this.stats.fullInvalidations++; this.invalidateAll() } else if (changed.length) this._invalidate(changed)
+    // Read the counter again: computing bounds above may itself call set().
+    this._last = {
+      changes: this.mutations() + this._stackChanges, objects, length: objects.length,
+      activeObject, transformTarget, activeCount: activeList.length,
+      a: m.a, e: m.e, f: m.f, statics, dynamics,
+    }
 
     const scale = Math.round(m.a * 1e6) / 1e6
     const now = this.now()

@@ -60,7 +60,7 @@ import { applyBoardTheme, installBoardRendering } from '../board/presentation/bo
 import { Canvas, PencilBrush, Shadow, InteractiveFabricObject, ActiveSelection, Group } from "fabric";
 import { wheelZoomLevel } from "../board/viewport/wheelZoom.js";
 import { installStrokeSimplification } from "../board/objects/strokeSimplify.js";
-import { TiledBoardRenderer, tilesDisabledByUser } from "../board/viewport/tiledRenderer.js";
+import { TiledBoardRenderer, installMutationCounter, tilesDisabledByUser } from "../board/viewport/tiledRenderer.js";
 import { StrokeFreezer, freezeDisabledByUser } from "../board/objects/strokeFreeze.js";
 
 // Tools whose pointer handling never reads Fabric's hit target.
@@ -1910,7 +1910,10 @@ export default {
       }));
       // Big boards: draw objects that are not being edited from cached tiles.
       // localStorage 'mathboard.tiles' = 'off' turns it off for troubleshooting.
-      if (!tilesDisabledByUser()) this._tiles = new TiledBoardRenderer(this.canvas).install();
+      if (!tilesDisabledByUser()) {
+        installMutationCounter(fabric.FabricObject);
+        this._tiles = new TiledBoardRenderer(this.canvas).install();
+      }
       // Big boards: pen strokes untouched for a while move to compact storage.
       // localStorage 'mathboard.freeze' = 'off' turns it off for troubleshooting.
       if (!freezeDisabledByUser()) {

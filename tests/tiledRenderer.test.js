@@ -129,3 +129,57 @@ test('while zooming, tiles of the settled zoom are stretched instead of repainte
   assert.ok(r.stats.tilesRendered > painted, 'sharp tiles once the zoom settled')
   r.uninstall()
 })
+
+test('frames that only move the view skip the object comparison until something is set', () => {
+  const objects = [stroke('a', 10, 10), stroke('b', 600, 10)]
+  const { canvas, container, createCanvas } = fakeCanvas(objects)
+  let sets = 0
+  const r = new TiledBoardRenderer(canvas, { minObjects: 1, createCanvas, now: () => 0, mutations: () => sets }).install()
+  canvas._renderObjects(container, objects)
+  let syncs = 0
+  const sync = r.tracker.sync.bind(r.tracker)
+  r.tracker.sync = (list) => { syncs++; return sync(list) }
+  container.m = { ...container.m, e: -10 }
+  canvas._renderObjects(container, objects)
+  container.m = { ...container.m, e: -20 }
+  canvas._renderObjects(container, objects)
+  assert.equal(syncs, 0, 'panning alone does not walk the objects')
+  assert.equal(r.stats.skippedSyncs, 2)
+  // Same view again (e.g. a property assigned directly): compare everything.
+  canvas._renderObjects(container, objects)
+  assert.equal(syncs, 1)
+  // A set() during a pan is noticed and repaints the object's tile.
+  objects[0].stroke = '#f00'
+  sets++
+  const before = objects[0].renders
+  container.m = { ...container.m, e: -30 }
+  canvas._renderObjects(container, objects)
+  assert.equal(syncs, 2)
+  assert.equal(objects[0].renders, before + 1)
+  // Restacking counts too.
+  canvas._onStackOrderChanged()
+  container.m = { ...container.m, e: -40 }
+  canvas._renderObjects(container, objects)
+  assert.equal(syncs, 3)
+  // Selecting during a pan is never skipped.
+  canvas.active = [objects[1]]
+  container.m = { ...container.m, e: -50 }
+  canvas._renderObjects(container, objects)
+  assert.equal(syncs, 4)
+  assert.deepEqual(canvas.live, [objects[1]])
+  r.uninstall()
+  assert.equal(Object.prototype.hasOwnProperty.call(canvas, '_onStackOrderChanged'), false)
+})
+
+test('installMutationCounter counts set() calls through subclasses once', async () => {
+  const { installMutationCounter, mutationCounter } = await import('../src/board/viewport/tiledRenderer.js')
+  class Base { _set(k, v) { this[k] = v } set(k, v) { this._set(k, v); return this } }
+  class Child extends Base { _set(k, v) { super._set(k, v); this.seen = k } }
+  assert.equal(installMutationCounter(Child), true)
+  assert.equal(installMutationCounter(Child), false, 'already installed')
+  const start = mutationCounter()
+  const c = new Child().set('left', 3)
+  assert.equal(c.left, 3)
+  assert.equal(c.seen, 'left')
+  assert.equal(mutationCounter(), start + 1)
+})
