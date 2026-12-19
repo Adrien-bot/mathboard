@@ -32,7 +32,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
  * or removed object covers are redrawn. That comparison is skipped on frames
  * that only move the view (pan, zoom) when no object property was set through
  * Fabric's `set()` and no object was added, removed or restacked since the
- * last comparison (see installMutationCounter), so panning a big board does
+ * last comparison (see ../objects/mutationFeed.js), so panning a big board does
  * not walk every object on every frame. Any other frame compares everything,
  * which also catches properties assigned directly. Memory stays bounded:
  * tiles are kept for the visible area plus a margin and the least recently
@@ -43,6 +43,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
 import { strokePathIdentity, strokePathLength } from '../objects/strokeFreeze.js'
+import { mutationCounter, onObjectMutation } from '../objects/mutationFeed.js'
+import { recordObject } from './displayList.js'
 
 export const TILE_SIZE = 512
 export const TILE_MIN_OBJECTS = 150
@@ -159,6 +161,7 @@ export class ObjectTracker {
 
   sync(objects) {
     const changed = []
+    const touched = [] // added or changed objects
     const current = new Set(objects)
     const added = new Set()
     for (const object of objects) {
@@ -168,6 +171,7 @@ export class ObjectTracker {
         this.entries.set(object, { sig: objectSignature(object), bounds })
         added.add(object)
         changed.push(bounds)
+        touched.push(object)
         continue
       }
       const sig = objectSignature(object)
@@ -176,6 +180,7 @@ export class ObjectTracker {
         entry.bounds = sceneBounds(object)
         entry.sig = sig
         changed.push(entry.bounds)
+        touched.push(object)
       }
     }
     let all = changed.includes(null)
@@ -196,7 +201,50 @@ export class ObjectTracker {
       }
     }
     this.list = objects.slice()
-    return { all, changed: all ? [] : changed }
+    return { all, changed: all ? [] : changed, touched }
+  }
+
+  /**
+   * Like sync(), but only looks at the objects known to have changed:
+   * `removed` left the board (or stopped being static), `candidates` were
+   * added or had a property set. `isStatic(object)` says whether a candidate
+   * belongs in the tiles. `objects` (this frame's statics, in order) becomes
+   * the reference list for the next full sync().
+   */
+  update(candidates, removed, isStatic, objects) {
+    const changed = []
+    const touched = []
+    for (const object of removed) {
+      const entry = this.entries.get(object)
+      if (!entry) continue
+      changed.push(entry.bounds)
+      this.entries.delete(object)
+    }
+    for (const object of candidates) {
+      const entry = this.entries.get(object)
+      if (!isStatic(object)) {
+        if (entry) { changed.push(entry.bounds); this.entries.delete(object) }
+        continue
+      }
+      if (!entry) {
+        const bounds = sceneBounds(object)
+        this.entries.set(object, { sig: objectSignature(object), bounds })
+        changed.push(bounds)
+        touched.push(object)
+        continue
+      }
+      const sig = objectSignature(object)
+      if (!sameSignature(entry.sig, sig)) {
+        changed.push(entry.bounds)
+        entry.bounds = sceneBounds(object)
+        entry.sig = sig
+        changed.push(entry.bounds)
+        touched.push(object)
+      }
+    }
+    this.list = objects.slice()
+    const all = changed.includes(null)
+    return { all, changed: all ? [] : changed, touched }
   }
 
   boundsOf(object) {
@@ -204,41 +252,35 @@ export class ObjectTracker {
   }
 }
 
-// ---------- mutation counter ----------
-
-const MUTATION_PATCHED = Symbol.for('mathboard.tiles.mutationCounter')
-let mutationCount = 0
-
-/** Number of Fabric `_set()` calls seen since installMutationCounter(). */
-export function mutationCounter() {
-  return mutationCount
-}
-
-/**
- * Counts every property change made through Fabric's `set()`/`_set()` (which
- * also covers objects joining or leaving a canvas), by wrapping the first
- * `_set` found on the prototype chain of `FabricObjectClass`. Subclasses
- * reach it through `super._set`. Safe to call more than once.
- */
-export function installMutationCounter(FabricObjectClass) {
-  let proto = FabricObjectClass?.prototype
-  while (proto && !Object.prototype.hasOwnProperty.call(proto, '_set')) proto = Object.getPrototypeOf(proto)
-  if (!proto || proto._set[MUTATION_PATCHED]) return false
-  const original = proto._set
-  const counted = function (key, value) {
-    mutationCount++
-    return original.call(this, key, value)
-  }
-  counted[MUTATION_PATCHED] = true
-  proto._set = counted
-  return true
-}
-
 // ---------- renderer (browser) ----------
 
 export function tilesDisabledByUser() {
   try { return globalThis.localStorage?.getItem('mathboard.tiles') === 'off' } catch { return false }
 }
+
+export function tileWorkerDisabledByUser() {
+  try { return globalThis.localStorage?.getItem('mathboard.tileWorker') === 'off' } catch { return false }
+}
+
+/** The tile painting worker, or null where OffscreenCanvas workers are missing. */
+export function createTileWorker() {
+  try {
+    if (typeof Worker !== 'function' || typeof OffscreenCanvas !== 'function') return null
+    if (typeof OffscreenCanvas.prototype.transferToImageBitmap !== 'function') return null
+    return new Worker(new URL('./tileWorker.js', import.meta.url), { type: 'module', name: 'mathboard-tiles' })
+  } catch {
+    return null
+  }
+}
+
+// A full comparison of every object at least this often (ms) while objects
+// change, in case a property was assigned without set().
+const FULL_SYNC_MS = 300
+// Tiles requested from the worker ahead of a pan, at most this many at a time.
+const MAX_PREFETCH = 4
+
+const isActiveSelection = (object) => typeof object?.isType === 'function' && object.isType('ActiveSelection', 'activeSelection')
+const isBitmap = (source) => typeof ImageBitmap === 'function' && source instanceof ImageBitmap
 
 export class TiledBoardRenderer {
   constructor(canvas, {
@@ -248,16 +290,19 @@ export class TiledBoardRenderer {
     createCanvas = () => globalThis.document.createElement('canvas'),
     now = () => globalThis.performance?.now?.() ?? Date.now(),
     mutations = mutationCounter,
+    subscribe = onObjectMutation,
+    worker = null,
+    record = recordObject,
   } = {}) {
-    this.mutations = mutations
-    this._stackChanges = 0
-    this._last = null
     this.canvas = canvas
     this.tileSize = tileSize
     this.minObjects = minObjects
     this.isCacheable = isCacheable
     this.createCanvas = createCanvas
     this.now = now
+    this.mutations = mutations
+    this.subscribe = subscribe
+    this.record = record
     this.tracker = new ObjectTracker()
     this.tiles = new Map() // "scale:i:j" -> tile
     this.pool = []
@@ -267,8 +312,27 @@ export class TiledBoardRenderer {
     this.settledScale = null
     this.settleTimer = null
     this.enabled = true
-    this.stats = { frames: 0, tiledFrames: 0, tilesRendered: 0, fullInvalidations: 0, skippedSyncs: 0 }
+    this.stats = {
+      frames: 0, tiledFrames: 0, tilesRendered: 0, fullInvalidations: 0, skippedSyncs: 0,
+      fullSyncs: 0, partialSyncs: 0, workerTiles: 0, workerRequests: 0, workerStale: 0, workerOrphans: 0, prefetched: 0,
+    }
     this._original = null
+    this._stackChanges = 0
+    this._last = null
+    this._lastFullSync = -Infinity
+    // Objects reported changed since the last comparison.
+    this._dirty = new Set()
+    this._removed = new Set()
+    this._off = []
+    // Worker painting (optional).
+    this.worker = null
+    this._ids = new WeakMap() // object -> worker id
+    this._records = new WeakMap() // object -> { sig, list, id, sent }
+    this._sentIds = new Map() // worker id -> true, to remove on clear
+    this._nextId = 1
+    this._prefetch = new Map() // key -> { version }
+    this._changes = 0 // bumped on every invalidation (prefetch results older than this are dropped)
+    if (worker) this._attachWorker(worker)
   }
 
   install() {
@@ -288,6 +352,14 @@ export class TiledBoardRenderer {
       self._stackChanges++
       return stackOriginal?.apply(canvas, args)
     }
+    this._off.push(this.subscribe((object) => this._markChanged(object)))
+    if (typeof canvas.on === 'function') {
+      const added = ({ target }) => { if (target) this._dirty.add(target) }
+      const removed = ({ target }) => { if (target) { this._dirty.delete(target); this._removed.add(target) } }
+      canvas.on('object:added', added)
+      canvas.on('object:removed', removed)
+      this._off.push(() => canvas.off('object:added', added), () => canvas.off('object:removed', removed))
+    }
     return this
   }
 
@@ -299,13 +371,31 @@ export class TiledBoardRenderer {
     if (hadOwnStack) this.canvas._onStackOrderChanged = stackOriginal
     else delete this.canvas._onStackOrderChanged
     this._stackRestore = null
+    for (const off of this._off.splice(0)) off()
     this.clear()
+    if (this.worker) {
+      this.worker.onmessage = null
+      this.worker.terminate?.()
+      this.worker = null
+    }
+  }
+
+  _markChanged(object) {
+    if (!object) return
+    if (isActiveSelection(object)) {
+      for (const child of object.getObjects?.() || []) this._dirty.add(child)
+      return
+    }
+    let top = object
+    while (top.parent && !isActiveSelection(top.parent)) top = top.parent
+    this._dirty.add(top)
   }
 
   /** Forget every tile (next frame redraws what is visible). */
   invalidateAll() {
-    for (const tile of this.tiles.values()) this.pool.push(tile.canvas)
-    this.tiles.clear()
+    for (const [key, tile] of this.tiles) this._drop(key, tile)
+    this._prefetch.clear()
+    this._changes++
   }
 
   clear() {
@@ -313,7 +403,15 @@ export class TiledBoardRenderer {
     this.pool.length = 0
     this.tracker.reset()
     this._last = null
+    this._dirty.clear()
+    this._removed.clear()
+    this._lastFullSync = -Infinity
     clearTimeout(this.settleTimer)
+    if (this.worker && this._sentIds.size) {
+      this.worker.postMessage({ type: 'remove', ids: [...this._sentIds.keys()] })
+      this._sentIds.clear()
+      this._records = new WeakMap()
+    }
   }
 
   _isDynamic(object, active, activeObject, transformTarget) {
@@ -338,12 +436,13 @@ export class TiledBoardRenderer {
     const transformTarget = canvas._currentTransform?.target || null
     const changes = this.mutations() + this._stackChanges
     const last = this._last
+    const sameState = last !== null && last.activeObject === activeObject
+      && last.transformTarget === transformTarget && last.activeCount === activeList.length
     // A frame that only moved the view, with nothing set, added, removed or
     // restacked since the last comparison, reuses the last split.
-    const viewOnly = last !== null && last.changes === changes && last.objects === objects
-      && last.length === objects.length && last.activeObject === activeObject
-      && last.transformTarget === transformTarget && last.activeCount === activeList.length
-      && (last.a !== m.a || last.e !== m.e || last.f !== m.f)
+    const viewOnly = sameState && last.changes === changes && last.objects === objects
+      && last.length === objects.length && (last.a !== m.a || last.e !== m.e || last.f !== m.f)
+    const now = this.now()
     let statics, dynamics
     if (viewOnly) {
       statics = last.statics
@@ -358,18 +457,32 @@ export class TiledBoardRenderer {
         if (this._isDynamic(object, active, activeObject, transformTarget)) dynamics.push(object)
         else statics.push(object)
       }
-      const { all, changed } = this.tracker.sync(statics)
-      if (all) { this.stats.fullInvalidations++; this.invalidateAll() } else if (changed.length) this._invalidate(changed)
+      // Only the objects reported changed are compared, unless the selection
+      // or stacking changed, or the last full comparison is too old.
+      const partial = sameState && last.stackChanges === this._stackChanges && now - this._lastFullSync < FULL_SYNC_MS
+      let result
+      if (partial) {
+        result = this.tracker.update(this._dirty, this._removed,
+          (object) => object.canvas === canvas && !object.group && !this._isDynamic(object, active, activeObject, transformTarget),
+          statics)
+        this.stats.partialSyncs++
+      } else {
+        result = this.tracker.sync(statics)
+        this._lastFullSync = now
+        this.stats.fullSyncs++
+      }
+      this._dirty.clear()
+      this._removed.clear()
+      if (result.all) { this.stats.fullInvalidations++; this.invalidateAll() } else if (result.changed.length) this._invalidate(result.changed, result.touched, statics)
     }
     // Read the counter again: computing bounds above may itself call set().
     this._last = {
-      changes: this.mutations() + this._stackChanges, objects, length: objects.length,
+      changes: this.mutations() + this._stackChanges, stackChanges: this._stackChanges, objects, length: objects.length,
       activeObject, transformTarget, activeCount: activeList.length,
       a: m.a, e: m.e, f: m.f, statics, dynamics,
     }
 
     const scale = Math.round(m.a * 1e6) / 1e6
-    const now = this.now()
     if (scale !== this.lastScale) {
       if (this.lastScale !== null) this.lastScaleChange = now
       this.lastScale = scale
@@ -404,17 +517,27 @@ export class TiledBoardRenderer {
     if (drawScale === scale) this.settledScale = scale
     const ratio = scale / drawScale
 
+    // Tiles waiting for the worker show their previous picture, with the
+    // objects that changed since drawn live on top.
+    let overlay = null
     ctx.save()
     ctx.setTransform(ratio, 0, 0, ratio, drawScale === scale ? e : m.e, drawScale === scale ? f : m.f)
     for (let j = range.j0; j <= range.j1; j++) {
       for (let i = range.i0; i <= range.i1; i++) {
         const tile = this._tile(drawScale, i, j, statics)
-        if (tile) ctx.drawImage(tile.canvas, i * T, j * T)
+        if (!tile) continue
+        ctx.drawImage(tile.canvas, i * T, j * T)
+        if (tile.overlay) {
+          overlay = overlay || new Set()
+          for (const object of tile.overlay) overlay.add(object)
+        }
       }
     }
     ctx.restore()
     this.stats.tiledFrames++
     this._evict()
+    if (this.worker && !zooming) this._prefetchAround(scale, view, statics)
+    if (overlay) return renderLive(ctx, statics.filter((object) => overlay.has(object)).concat(dynamics))
     return renderLive(ctx, dynamics)
   }
 
@@ -433,17 +556,18 @@ export class TiledBoardRenderer {
     return true
   }
 
-  _invalidate(boundsList) {
+  _tilesIn(boundsList, fn) {
     if (!this.tiles.size) return
     const scales = new Set()
     for (const tile of this.tiles.values()) scales.add(tile.scale)
+    const seen = new Set()
     for (const scale of scales) {
       for (const bounds of boundsList) {
         if (!bounds) continue
         const r = tileRange(bounds, scale, this.tileSize)
         if ((r.i1 - r.i0 + 1) * (r.j1 - r.j0 + 1) > this.tiles.size) {
           for (const [key, tile] of this.tiles) {
-            if (tile.scale === scale && tile.i >= r.i0 && tile.i <= r.i1 && tile.j >= r.j0 && tile.j <= r.j1) this._drop(key, tile)
+            if (!seen.has(key) && tile.scale === scale && tile.i >= r.i0 && tile.i <= r.i1 && tile.j >= r.j0 && tile.j <= r.j1) { seen.add(key); fn(key, tile) }
           }
           continue
         }
@@ -451,16 +575,38 @@ export class TiledBoardRenderer {
           for (let i = r.i0; i <= r.i1; i++) {
             const key = `${scale}:${i}:${j}`
             const tile = this.tiles.get(key)
-            if (tile) this._drop(key, tile)
+            if (tile && !seen.has(key)) { seen.add(key); fn(key, tile) }
           }
         }
       }
     }
   }
 
+  _invalidate(boundsList, touched = [], statics = null) {
+    this._changes++
+    this._prefetch.clear()
+    this._tilesIn(boundsList, (key, tile) => {
+      // With a worker: keep the old picture, draw the changes live and ask
+      // for a fresh one. Otherwise (or if the tile can't be painted there),
+      // drop it so the next frame repaints it.
+      if (this.worker && statics) {
+        tile.version++
+        tile.overlay = tile.overlay || new Set()
+        for (const object of touched) tile.overlay.add(object)
+        if (this._request(key, tile, statics)) return
+      }
+      this._drop(key, tile)
+    })
+  }
+
   _drop(key, tile) {
     this.tiles.delete(key)
-    this.pool.push(tile.canvas)
+    this._release(tile.canvas)
+  }
+
+  _release(source) {
+    if (isBitmap(source)) source.close()
+    else if (source) this.pool.push(source)
   }
 
   _tile(scale, i, j, statics) {
@@ -470,12 +616,17 @@ export class TiledBoardRenderer {
       const element = this.pool.pop() || this.createCanvas()
       if (element.width !== this.tileSize) element.width = this.tileSize
       if (element.height !== this.tileSize) element.height = this.tileSize
-      tile = { canvas: element, scale, i, j, used: 0 }
+      tile = { canvas: element, scale, i, j, used: 0, version: 0, overlay: null, inflight: false }
       this._paint(tile, statics)
       this.tiles.set(key, tile)
     }
     tile.used = this.frame
     return tile
+  }
+
+  _tileBounds(scale, i, j) {
+    const T = this.tileSize
+    return { minX: (i * T) / scale, minY: (j * T) / scale, maxX: ((i + 1) * T) / scale, maxY: ((j + 1) * T) / scale }
   }
 
   _paint(tile, statics) {
@@ -485,8 +636,7 @@ export class TiledBoardRenderer {
     ctx.clearRect(0, 0, T, T)
     ctx.imageSmoothingEnabled = this.canvas.imageSmoothingEnabled !== false
     ctx.setTransform(s, 0, 0, s, -tile.i * T, -tile.j * T)
-    const minX = (tile.i * T) / s, minY = (tile.j * T) / s
-    const maxX = ((tile.i + 1) * T) / s, maxY = ((tile.j + 1) * T) / s
+    const { minX, minY, maxX, maxY } = this._tileBounds(s, tile.i, tile.j)
     // Tiles can be outside the viewport, so Fabric's own culling must not skip objects.
     const skip = this.canvas.skipOffscreen
     this.canvas.skipOffscreen = false
@@ -510,5 +660,139 @@ export class TiledBoardRenderer {
     }
     // Keep a few spare canvases only; free the rest.
     if (this.pool.length > 8) this.pool.length = 8
+  }
+
+  // ---------- worker painting ----------
+
+  _attachWorker(worker) {
+    this.worker = worker
+    worker.onmessage = ({ data }) => this._onWorkerMessage(data)
+    worker.onerror = () => this._detachWorker()
+  }
+
+  /** Stops using the worker (it failed): tiles are painted here again. */
+  _detachWorker() {
+    const worker = this.worker
+    if (!worker) return
+    this.worker = null
+    worker.onmessage = null
+    worker.terminate?.()
+    for (const [key, tile] of this.tiles) if (tile.overlay) this._drop(key, tile)
+    this._prefetch.clear()
+    this.canvas.requestRenderAll?.()
+  }
+
+  /** Display list record of a static object, refreshed when it changed. */
+  _recordOf(object) {
+    const entry = this.tracker.entries.get(object)
+    if (!entry) return null
+    let rec = this._records.get(object)
+    if (!rec || rec.sig !== entry.sig) {
+      let id = this._ids.get(object)
+      if (!id) { id = this._nextId++; this._ids.set(object, id) }
+      rec = { sig: entry.sig, list: this.record(object), id, sent: false }
+      this._records.set(object, rec)
+    }
+    return rec.list ? rec : null
+  }
+
+  /**
+   * Worker ids of the objects covering a tile, in drawing order, after
+   * sending the worker any it does not have yet. Null if one of them can only
+   * be drawn here.
+   */
+  _workerIds(scale, i, j, statics) {
+    const { minX, minY, maxX, maxY } = this._tileBounds(scale, i, j)
+    const ids = []
+    const upserts = []
+    for (const object of statics) {
+      const b = this.tracker.boundsOf(object)
+      if (!b || !boundsIntersect(b, minX, minY, maxX, maxY)) continue
+      const rec = this._recordOf(object)
+      if (!rec) return null
+      if (!rec.sent) { upserts.push([rec.id, rec.list]); rec.sent = true; this._sentIds.set(rec.id, true) }
+      ids.push(rec.id)
+    }
+    if (upserts.length) this.worker.postMessage({ type: 'upsert', items: upserts })
+    return ids
+  }
+
+  _post(key, version, scale, i, j, ids) {
+    this.stats.workerRequests++
+    this.worker.postMessage({
+      type: 'render', key, version, scale, i, j, size: this.tileSize,
+      smoothing: this.canvas.imageSmoothingEnabled !== false, ids,
+    })
+  }
+
+  /** Asks the worker for a fresh picture of `tile`. False if it can't paint it. */
+  _request(key, tile, statics) {
+    if (tile.inflight) { tile.again = statics; return true }
+    const ids = this._workerIds(tile.scale, tile.i, tile.j, statics)
+    if (!ids) return false
+    tile.inflight = true
+    tile.again = null
+    this._post(key, tile.version, tile.scale, tile.i, tile.j, ids)
+    return true
+  }
+
+  /** Paints the ring of tiles around the view in the worker, ahead of a pan. */
+  _prefetchAround(scale, view, statics) {
+    if (this._prefetch.size >= MAX_PREFETCH) return
+    const ring = []
+    for (let j = view.j0 - 1; j <= view.j1 + 1; j++) {
+      for (let i = view.i0 - 1; i <= view.i1 + 1; i++) {
+        if (i >= view.i0 && i <= view.i1 && j >= view.j0 && j <= view.j1) continue
+        ring.push([i, j])
+      }
+    }
+    for (const [i, j] of ring) {
+      if (this._prefetch.size >= MAX_PREFETCH) break
+      const key = `${scale}:${i}:${j}`
+      if (this.tiles.has(key) || this._prefetch.has(key)) continue
+      const ids = this._workerIds(scale, i, j, statics)
+      if (!ids) continue
+      this._prefetch.set(key, { changes: this._changes, scale, i, j })
+      this._post(key, -1, scale, i, j, ids)
+    }
+  }
+
+  _onWorkerMessage(data) {
+    if (!data) return
+    if (data.type === 'error') {
+      this._detachWorker()
+      return
+    }
+    if (data.type !== 'tile') return
+    const { key, version, bitmap } = data
+    if (version === -1) {
+      // Prefetched tile: keep it only if nothing changed meanwhile.
+      const wanted = this._prefetch.get(key)
+      this._prefetch.delete(key)
+      if (!wanted || wanted.changes !== this._changes || this.tiles.has(key) || wanted.scale !== this.settledScale) {
+        bitmap?.close?.()
+        return
+      }
+      this.tiles.set(key, { canvas: bitmap, scale: wanted.scale, i: wanted.i, j: wanted.j, used: this.frame, version: 0, overlay: null, inflight: false })
+      this.stats.prefetched++
+      return
+    }
+    const tile = this.tiles.get(key)
+    if (!tile) { this.stats.workerOrphans++; bitmap?.close?.(); return }
+    tile.inflight = false
+    if (tile.version !== version) {
+      this.stats.workerStale++
+      bitmap?.close?.()
+      // Changed again while painting: ask for the latest.
+      if (!tile.again || !this._request(key, tile, tile.again)) this._drop(key, tile)
+      this.canvas.requestRenderAll?.()
+      return
+    }
+    this._release(tile.canvas)
+    tile.canvas = bitmap
+    tile.overlay = null
+    tile.again = null
+    this.stats.workerTiles++
+    this.canvas.requestRenderAll?.()
   }
 }

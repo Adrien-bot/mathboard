@@ -60,7 +60,9 @@ import { applyBoardTheme, installBoardRendering } from '../board/presentation/bo
 import { Canvas, PencilBrush, Shadow, InteractiveFabricObject, ActiveSelection, Group } from "fabric";
 import { wheelZoomLevel } from "../board/viewport/wheelZoom.js";
 import { installStrokeSimplification } from "../board/objects/strokeSimplify.js";
-import { TiledBoardRenderer, installMutationCounter, tilesDisabledByUser } from "../board/viewport/tiledRenderer.js";
+import { TiledBoardRenderer, createTileWorker, tileWorkerDisabledByUser, tilesDisabledByUser } from "../board/viewport/tiledRenderer.js";
+import { installMutationFeed } from "../board/objects/mutationFeed.js";
+import { BoardSpatialIndex, spatialIndexDisabledByUser } from "../board/viewport/spatialIndex.js";
 import { StrokeFreezer, freezeDisabledByUser } from "../board/objects/strokeFreeze.js";
 
 // Tools whose pointer handling never reads Fabric's hit target.
@@ -1910,10 +1912,23 @@ export default {
       }));
       // Big boards: draw objects that are not being edited from cached tiles.
       // localStorage 'mathboard.tiles' = 'off' turns it off for troubleshooting.
+      installMutationFeed(fabric.FabricObject);
+      // Tiles are painted in a worker where the browser allows it
+      // ('mathboard.tileWorker' = 'off' paints them here instead).
       if (!tilesDisabledByUser()) {
-        installMutationCounter(fabric.FabricObject);
-        this._tiles = new TiledBoardRenderer(this.canvas).install();
+        this._tiles = new TiledBoardRenderer(this.canvas, {
+          worker: tileWorkerDisabledByUser() ? null : createTileWorker(),
+        }).install();
       }
+      // Big boards: eraser and Select-tool hit tests only look at nearby objects.
+      // localStorage 'mathboard.spatialIndex' = 'off' turns it off for troubleshooting.
+      if (!spatialIndexDisabledByUser()) this._spatialIndex = new BoardSpatialIndex(this.canvas).install();
+      // Read-only counters for performance tools (mbperf): which caches ran.
+      const caches = { tiles: this._tiles, spatialIndex: this._spatialIndex };
+      globalThis.__MATHBOARD_PERF__ = {
+        get tiles() { return caches.tiles ? { ...caches.tiles.stats, worker: Boolean(caches.tiles.worker), tileCount: caches.tiles.tiles.size, waiting: [...caches.tiles.tiles.values()].filter((t) => t.overlay).length } : null; },
+        get spatialIndex() { return caches.spatialIndex ? { ...caches.spatialIndex.stats } : null; },
+      };
       // Big boards: pen strokes untouched for a while move to compact storage.
       // localStorage 'mathboard.freeze' = 'off' turns it off for troubleshooting.
       if (!freezeDisabledByUser()) {
@@ -1950,6 +1965,7 @@ export default {
         onErase: (result) => this._selectionMutations.commitErase(result),
         setObjectsSelectable: (selectable) => this.setObjectsSelectable(selectable),
         isReady: () => this.sessionReady,
+        spatialIndex: this._spatialIndex,
       });
       this._laser = new LaserToolController({
         canvas: this.canvas,
@@ -2064,6 +2080,7 @@ export default {
     this._panGesture?.dispose();
     this._tiles?.uninstall();
     this._strokeFreezer?.dispose();
+    this._spatialIndex?.dispose();
     this.$refs.boardRoot.removeEventListener('wheel', this.onWheelZoom);
     this._boardResizeObserver?.disconnect();
     this._boardSync?.stop();
