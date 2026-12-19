@@ -73,7 +73,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <font-awesome-icon :icon="icons.cancel" aria-hidden="true" />
         </button>
       </div>
-      <TexifySettingsForm v-if="settings && settingsOpen" :settings="settings" :corrections="corrections" @recheck-device="$emit('recheck-device')" />
+      <TexifySettingsForm v-if="settings && settingsOpen" :settings="settings" :corrections="corrections" />
     </template>
   </section>
 </template>
@@ -97,7 +97,7 @@ export default {
     settings: { type: Object, default: null },
     corrections: { type: Object, default: null },
   },
-  emits: ['accept', 'retry', 'edit', 'cancel', 'recheck-device'],
+  emits: ['accept', 'retry', 'edit', 'cancel'],
   setup() {
     return { PANEL_WIDTH, STATUS: TEXIFY_STATUS, icons: ICONS, modelBundled: TEXO_MODEL_BUNDLED }
   },

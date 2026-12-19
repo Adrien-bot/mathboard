@@ -15,7 +15,7 @@ Users write mathematics with a pen and later want a clean, editable Formula. Hos
 4. Each candidate is normalized (`normalizeRecognizedLatex`) and must compile in KaTeX before it is shown. **Retry** asks for a different candidate (Texo sampling, then MyScript if configured). Every attempt shares a 10 s deadline.
 5. **Accept** replaces the recognized strokes with one Formula through `BoardController.replaceWithFormula`, recorded as a single `replace-many` history command (ADR 0001). The Formula is centred on and scaled to the stroke bounds (0.5–3×). **Edit** opens the Formula editor with the candidate; **Cancel** and Escape change nothing.
 6. Corrections (the original strokes plus the final edited LaTeX of a Texify formula) are kept only in a local IndexedDB database, one record per formula so the last edit wins, with Export, Clear and an opt-out switch. Nothing is uploaded.
-7. The image encoder runs on **WebGPU** when the browser has a hardware adapter and a one-time timing probe shows it is clearly faster; otherwise, and after any WebGPU error, everything runs on wasm. The encoder's MaxPool `ceil_mode` flag, unsupported on WebGPU and without effect at stride 1, is cleared in the browser rather than by hosting a modified model.
+7. Everything runs on WebAssembly (CPU). WebGPU support for the encoder was removed in the transformers.js 4 upgrade (December 2026): its ONNX Runtime WebGPU `.wasm` is over Cloudflare's 25 MiB per-file limit, and it only helped Chromium browsers with a hardware GPU. The encoder's MaxPool `ceil_mode` patch stays, so WebGPU can be brought back later without hosting a modified model.
 8. Analytics record only tool selection, accept/retry/cancel/fail counts and the engine name, never ink or LaTeX.
 
 ## Consequences
