@@ -57,7 +57,7 @@ import { TexifyRegionController } from "../board/interactions/TexifyRegionContro
 import { markRaw, nextTick, toRaw } from "vue";
 import { plotSemanticProps } from '../plots/plotSpec.js';
 import { installBoardRendering } from '../board/presentation/boardRendering.js';
-import { Canvas, ActiveSelection, Group } from "fabric";
+import { Canvas, ActiveSelection } from "fabric";
 import { BoardInkService } from '../board/presentation/BoardInkService.js';
 import { BoardViewportController } from "../board/viewport/BoardViewportController.js";
 import { TiledBoardRenderer, createTileWorker, tileWorkerDisabledByUser, tilesDisabledByUser } from "../board/viewport/tiledRenderer.js";
@@ -95,13 +95,12 @@ import {
   ACTION_SAVE_STAMP,
 } from "../config/selectionActions";
 import SelectionActionsPanel from "./SelectionActionsPanel.vue";
-import { buildImageObject, setImageLocked } from "../images/BoardImage.js";
-import { fitImageScale } from "../images/imageSpec.js";
+import { setImageLocked } from "../images/BoardImage.js";
 import MatrixCellEditor from "../matrices/MatrixCellEditor.vue";
 import { creationInkProps } from "../board/objects/creationInk.js";
 import { BASE_LINE_WIDTH, DEFAULT_LINE_STYLE, strokeStyleProps } from "../config/lineStyles.js";
-import { isCustomStampId } from "../stamps/customStamps.js";
-import { customStampLibrary } from "../stamps/customStampStore.js";
+import { resolveStampEncoding } from "../stamps/resolveStampEncoding.js";
+import { BoardInsertionEditor } from "../board/insertion/BoardInsertionEditor.js";
 import { MatrixEditingController, CLOSED_MATRIX_CELL_EDITOR } from "../matrices/MatrixEditingController.js";
 import {
   snapshotObject,
@@ -134,12 +133,8 @@ import {
 import {
   StampError,
   STAMP_ERROR_CODES,
-  decodeStampString,
-  materializeStampDocument,
   encodeObjectsAsStamp,
-  getKitById,
 } from "../stamps/index.js";
-import { resolveStampRoot } from "../stamps/resolveStampRoot.js";
 import { isGeometryHandleTransform } from "../board/geometry/geometryHandles.js";
 import { BoardEndpointHandles } from "../board/geometry/BoardEndpointHandles.js";
 import { BoardSelectionPanelController, hiddenSelectionPanel } from "../board/selection/BoardSelectionPanelController.js";
@@ -272,6 +267,18 @@ export default {
           this.canvas.upperCanvasEl.style.pointerEvents = ready ? '' : 'none';
         }
       },
+    });
+    this._insertion = new BoardInsertionEditor({
+      getCanvas: () => this.canvas,
+      readiness: this._boardLifecycle,
+      objectPolicy: this._boardObjectPolicy,
+      ink: this._ink,
+      viewCenter: () => this._viewport.centerScenePoint(),
+      buildFormula: (spec) => this._buildFormulaFromSemanticSpec(spec),
+      isSelectionTool: () => this.selectedTool === 'select' || this.selectedTool === 'pan',
+      clearBoard: () => this._clearBoardContents(),
+      commitAdded: (object, options) => this._commitAdded(object, options),
+      refreshSelectionPanel: () => this.refreshSelectionPanel(),
     });
     this._committer = new BoardCommitter({
       recordCommand: (command, options) => this._boardHistory.record(command, options),
@@ -672,46 +679,9 @@ export default {
         && this._boardObjectPolicy.isImage(object)
         && Boolean(object.mathboardLocked) !== Boolean(locked));
     },
-    /**
-     * Put a prepared picture ({ src, width, height } in pixels) on the board,
-     * centred in view at a readable size and selected. One Undo step.
-     * @returns {Promise<{ ok: true, object: object } | { ok: false, message: string }>}
-     */
-    async insertImage(picture) {
-      if (!this.canvas || !this._boardLifecycle.isReady()) {
-        return { ok: false, message: "Board is not ready." };
-      }
-      const canvas = this.canvas;
-      const lease = this._boardLifecycle.capture();
-      let object;
-      try {
-        object = await buildImageObject({ type: 'image', src: picture.src, width: picture.width, height: picture.height });
-      } catch (error) {
-        console.error("insertImage failed", error);
-        return { ok: false, message: "This picture could not be shown on the board." };
-      }
-      if (this.canvas !== canvas || !this._boardLifecycle.assertCurrent(lease)) {
-        return { ok: false, message: "Board is not ready." };
-      }
-      const zoom = canvas.getZoom() || 1;
-      const scale = fitImageScale(picture, {
-        viewWidth: canvas.getWidth() / zoom,
-        viewHeight: canvas.getHeight() / zoom,
-      });
-      const center = this._viewport.centerScenePoint();
-      object.set({ scaleX: scale, scaleY: scale, left: center.x, top: center.y, originX: 'center', originY: 'center' });
-      this._ink.applyObjectChrome(object);
-      object.selectable = this.selectedTool === 'select' || this.selectedTool === 'pan';
-      object.setCoords();
-      canvas.add(object);
-      const added = this._commitAdded(object, {
-        present: () => {
-          if (object.selectable) canvas.setActiveObject(object);
-          this.refreshSelectionPanel();
-        },
-      });
-      if (!added) return { ok: false, message: "The picture could not be added." };
-      return { ok: true, object };
+    /** Adds a picture (one undo step). */
+    insertImage(picture) {
+      return this._insertion.insertImage(picture);
     },
     async duplicateSelection() {
       const changed = await this._selectionMutations.duplicate();
@@ -737,90 +707,9 @@ export default {
         render: ({ latex, position, ink }) => this._buildFormulaObject({ latex, ink }, position),
       });
     },
-    async _materializeStamp(encoded) {
-      const doc = decodeStampString(encoded);
-      return materializeStampDocument(doc, {
-        buildFormula: (spec) => this._buildFormulaFromSemanticSpec(spec),
-      });
-    },
-    _wrapAsStampGroup(objects) {
-      // A Formula may be implemented as a Fabric Group; only semantic Board Groups
-      // count as an existing Stamp wrapper.
-      const root = resolveStampRoot(objects, {
-        isBoardGroup: (object) => this._boardObjectPolicy.isBoardGroup(object),
-        wrap: (members) => new Group(members, {
-          subTargetCheck: false,
-          interactive: false,
-        }),
-      });
-
-      // A formula-only Stamp has a technical wrapper Group. Fabric does not include
-      // child padding in the parent's selection box, so mirror the Formula runtime
-      // padding onto the root without persisting it in the Stamp payload.
-      if (this._boardObjectPolicy.isBoardGroup(root)) {
-        const members =
-          typeof root.getObjects === "function" ? root.getObjects() : [];
-        if (
-          members.length === 1
-          && this._boardObjectPolicy.isFormula(members[0])
-        ) {
-          root.set("padding", members[0].padding ?? 0);
-        }
-      }
-
-      return root;
-    },
-    _placeGroupAtViewportCenter(group) {
-      const center = this._viewport.centerScenePoint();
-      group.set({
-        left: center.x,
-        top: center.y,
-        originX: "center",
-        originY: "center",
-      });
-      group.setCoords();
-    },
-    /**
-     * Insert a stamp without clearing the board. One history `add` for the group.
-     * @returns {Promise<{ ok: true, group: object } | { ok: false, message: string }>}
-     */
-    async insertStamp(encoded, { at = null } = {}) {
-      if (!this.canvas || !this._boardLifecycle.isReady()) {
-        return { ok: false, message: "Board is not ready." };
-      }
-      const canvas = this.canvas;
-      const lease = this._boardLifecycle.capture();
-      let objects;
-      try {
-        objects = await this._materializeStamp(encoded);
-      } catch (error) {
-        const message = error instanceof StampError
-          ? error.message
-          : "Could not recreate stamp objects.";
-        console.error("insertStamp failed", error);
-        return { ok: false, message };
-      }
-      if (this.canvas !== canvas || !this._boardLifecycle.assertCurrent(lease)) {
-        return { ok: false, message: "Board is not ready." };
-      }
-
-      const group = this._wrapAsStampGroup(objects);
-      regenerateMathBoardObjectIds(group);
-      this._ink.applyAutoInkToTree(group);
-      if (at) {
-        group.set({ left: at.x, top: at.y, originX: "center", originY: "center" });
-        group.setCoords();
-      } else {
-        this._placeGroupAtViewportCenter(group);
-      }
-      this.canvas.add(group);
-      this.canvas.setActiveObject(group);
-      const added = this._commitAdded(group, {
-        effect: { kind: 'create', objectKinds: ['stamp'] },
-        present: () => this.refreshSelectionPanel(),
-      });
-      if (!added) return { ok: false, message: "Stamp could not be committed." };
-      return { ok: true, group };
+    /** Adds a stamp at `at` or the view centre (one undo step). */
+    insertStamp(encoded, options) {
+      return this._insertion.insertStamp(encoded, options);
     },
     _resetHistory() {
       this._boardHistory.reset();
@@ -841,45 +730,9 @@ export default {
       this._resetHistory();
       this.refreshSelectionPanel();
     },
-    /**
-     * Clear the board, reset history, then insert a stamp (template / URL).
-     * Materializes before clearing so a failed stamp leaves the board intact.
-     */
-    async bootstrapFromStamp(encoded) {
-      if (!this.canvas || !this._boardLifecycle.isReady()) {
-        return { ok: false, message: "Board is not ready." };
-      }
-      return this._boardLifecycle.transition(async (token) => {
-        const canvas = this.canvas;
-        let objects;
-        try {
-          objects = await this._materializeStamp(encoded);
-        } catch (error) {
-          const message = error instanceof StampError
-            ? error.message
-            : "Could not recreate stamp objects.";
-          console.error("bootstrapFromStamp failed", error);
-          return { ok: false, message };
-        }
-        if (this.canvas !== canvas || !this._boardLifecycle.assertTransition(token)) {
-          return { ok: false, message: "Board is not ready." };
-        }
-
-        this._clearBoardContents();
-        const group = this._wrapAsStampGroup(objects);
-        regenerateMathBoardObjectIds(group);
-        this._ink.applyAutoInkToTree(group);
-        this._placeGroupAtViewportCenter(group);
-        this.canvas.add(group);
-        this.canvas.setActiveObject(group);
-        const added = this._commitAdded(group, {
-          transitionToken: token,
-          effect: { kind: 'create', objectKinds: ['stamp_template'] },
-          present: () => this.refreshSelectionPanel(),
-        });
-        if (!added) return { ok: false, message: "Stamp could not be committed." };
-        return { ok: true, group };
-      });
+    /** Replaces the board with a stamp (templates, `#s=` links) and resets history. */
+    bootstrapFromStamp(encoded) {
+      return this._insertion.replaceBoardWithStamp(encoded);
     },
     exportSelectionToStamp() {
       if (!this.canvas) {
@@ -940,20 +793,11 @@ export default {
         this._pendingFormulaRenders -= 1;
       }
     },
-    /** Portable stamp string for a built-in kit or a custom stamp id. */
-    stampEncoding(id) {
-      if (isCustomStampId(id)) {
-        const entry = customStampLibrary.get(id);
-        if (!entry) throw new Error("This stamp was deleted.");
-        return entry.encoded;
-      }
-      return getKitById(id);
-    },
     /** Shortcut insertion: under the pointer when it is on the board, else at the view centre. */
     async insertCustomStamp(id) {
       let encoded;
       try {
-        encoded = this.stampEncoding(id);
+        encoded = resolveStampEncoding(id);
       } catch (error) {
         return { ok: false, message: error.message };
       }
@@ -965,7 +809,7 @@ export default {
       const point = opt.scenePoint || this.canvas.getScenePoint(opt.e);
       this._stampPlacing = true;
       try {
-        this.$emit('stamp-placed', await this.insertStamp(this.stampEncoding(this.selectedKit), { at: point }));
+        this.$emit('stamp-placed', await this.insertStamp(resolveStampEncoding(this.selectedKit), { at: point }));
       } catch (error) {
         this.$emit('stamp-placed', { ok: false, message: error?.message || 'Unknown kit.' });
       } finally {
