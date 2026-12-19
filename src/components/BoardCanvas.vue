@@ -109,14 +109,9 @@ import { BASE_LINE_WIDTH, DEFAULT_LINE_STYLE, strokeStyleProps } from "../config
 import { resolveStampEncoding } from "../stamps/resolveStampEncoding.js";
 import { BoardInsertionEditor } from "../board/insertion/BoardInsertionEditor.js";
 import { MatrixCellController, CLOSED_MATRIX_CELL_EDITOR } from "../matrices/MatrixCellController.js";
-import {
-  snapshotObject,
-  applySnapshot,
-  snapshotsEqual,
-  gestureObjects,
-} from "../history/commandLog";
 import { BoardHistory } from "../history/BoardHistory.js";
 import { BoardSelectionEditor } from "../board/selection/BoardSelectionEditor.js";
+import { BoardModifyController } from "../board/interactions/BoardModifyController.js";
 import { ShapeGesture } from "../board/interactions/ShapeGesture.js";
 import { EraserToolController } from '../board/interactions/EraserToolController.js';
 import { LaserToolController } from '../board/interactions/LaserToolController.js';
@@ -142,7 +137,6 @@ import {
   STAMP_ERROR_CODES,
   encodeObjectsAsStamp,
 } from "../stamps/index.js";
-import { isGeometryHandleTransform } from "../board/geometry/geometryHandles.js";
 import { BoardEndpointHandles } from "../board/geometry/BoardEndpointHandles.js";
 import { BoardSelectionPanelController, hiddenSelectionPanel } from "../board/selection/BoardSelectionPanelController.js";
 
@@ -233,11 +227,8 @@ export default {
       onDocumentChanged: () => this._notifyDocumentChanged(),
       syncAutoInk: () => this._ink.repaintAutoInk(),
     });
-    this._pendingTransform = null;
-    this._pendingText = null;
     installBoardRendering();
     this._pencilGesture = false;
-    this._selectionGesture = false;
     this._endpointHandles = new BoardEndpointHandles({
       getCanvas: () => this.canvas,
       getSelectedTool: () => this.selectedTool,
@@ -338,6 +329,15 @@ export default {
       getDefaultInk: () => this.boardThemeConfig.defaultInk,
       onCommittedOperation: (effect) => this._recordUiOperation(effect),
       lifecycle: this.readiness,
+    });
+    this._modify = new BoardModifyController({
+      getCanvas: () => this.canvas,
+      history: this._boardHistory,
+      committer: this._committer,
+      isNewText: (text) => Boolean(this._textInsertion?.owns(text)),
+      hidePanel: () => this._hideSelectionPanel(),
+      refreshPanel: () => this.refreshSelectionPanel(),
+      onTextEditStarted: () => trackEvent(ANALYTICS_EVENTS.TEXT_EDIT_STARTED),
     });
     this._storedCommandApi = null;
     this._commandApis = new Map();
@@ -468,8 +468,8 @@ export default {
         pan: Boolean(this._panGesture?.isActive() || this._touchNavigation?.isActive()),
         shape: Boolean(this._shapeGesture?.isActive()),
         pencil: Boolean(this._pencilGesture),
-        transform: Boolean(this._pendingTransform),
-        textEdit: Boolean(this._pendingText),
+        transform: this._modify.hasPendingTransform(),
+        textEdit: this._modify.hasPendingTextEdit(),
         textInsertionEditing: Boolean(this._textInsertion?.isPendingEditing()),
         formulaRender: this._pendingFormulaRenders > 0,
       };
@@ -482,7 +482,7 @@ export default {
       // in editing mode (e.g. editing:exited event was missed due to tab focus loss
       // or a context switch), clear it so it does not permanently block mutations.
       this._textInsertion?.clearStale();
-      if (this._textInsertion?.hasPending() || this._pendingTransform || this._pendingText) return false;
+      if (this._textInsertion?.hasPending() || this._modify.hasPendingTransform() || this._modify.hasPendingTextEdit()) return false;
       if (this._matrixCells.isEditing()) return false;
       return !this.canvas.getActiveObject()?.isEditing;
     },
@@ -529,12 +529,6 @@ export default {
     restyleSelection(change) {
       return this._selectionEditor.restyle(change);
     },
-    createEvents() {
-      CANVAS_EVENTS.forEach((event) => {
-        const vueEvent = event.replace(/:/g, '-');
-        this.canvas.on(event, (e) => this.$emit(vueEvent, e));
-      });
-    },
     updateCanvasSize() {
       this._viewport?.resize();
     },
@@ -557,7 +551,7 @@ export default {
       else this.setCursor(CURSOR_TYPES.default, CURSOR_TYPES.move);
     },
     _selectionPanelAllowed() {
-      if (this.selectionPanelSuspended || this._selectionGesture || this._panGesture?.isActive()
+      if (this.selectionPanelSuspended || this._modify.isDragging() || this._panGesture?.isActive()
         || this._touchNavigation?.isActive()) return false;
       return this.selectedTool === "select" || this.selectedTool === "pan";
     },
@@ -587,12 +581,7 @@ export default {
     },
     onSelectionPointerUp() {
       this._pencilGesture = false;
-      // Fabric starts a transform before it knows whether the pointer will move.
-      // A click (including Formula double-click) has no object:modified event.
-      this._pendingTransform = null;
-      if (!this._selectionGesture) return;
-      this._selectionGesture = false;
-      this.refreshSelectionPanel();
+      this._modify.onPointerUp();
     },
     onSelectionAction(actionId) {
       if (!this.readiness.isReady()) return;
@@ -699,8 +688,7 @@ export default {
     },
     _resetHistory() {
       this._boardHistory.reset();
-      this._pendingTransform = null;
-      this._pendingText = null;
+      this._modify.reset();
       this._textInsertion?.reset();
     },
     _clearBoardContents() {
@@ -981,34 +969,13 @@ export default {
       this.canvas.requestRenderAll();
       return true;
     },
-    _cancelGeometryTransform() {
-      const transform = this.canvas?._currentTransform;
-      if (!transform || !isGeometryHandleTransform(transform)) return false;
-
-      // A tool switch or Escape cancels the entire in-flight gesture, not just
-      // subsequent pointer moves. Restore the original object without history.
-      transform.mathboardCancelled = true;
-      const pending = this._pendingTransform?.find(({ object }) => object === transform.target);
-      if (pending) applySnapshot(pending.object, pending.before);
-      this._pendingTransform = null;
-      this._selectionGesture = false;
-
-      // Fabric's public interruption API finalizes the pointer transform.
-      // Clear its modified flag first to suppress a spurious object:modified
-      // event (and accidental history/persistence writes) after the rollback.
-      transform.actionPerformed = false;
-      this.canvas.endCurrentTransform();
-      this.canvas.requestRenderAll();
-      this.refreshSelectionPanel();
-      return true;
-    },
     /** Switches the canvas to a tool from the rail (see board/tools/createBoardTools.js). */
     applyTool(newTool) {
       if (!this.canvas) return;
 
       // Switching tools during endpoint editing must roll back the whole drag
       // before the native controls are restored, even while the mouse is down.
-      this._cancelGeometryTransform();
+      this._modify.cancelEndpointDrag();
       this._activeTool?.deactivate();
       if (!['select', 'matrix', 'formula'].includes(newTool)) this.commitMatrixCell(null);
 
@@ -1027,7 +994,7 @@ export default {
       if (this._activeTool?.cancel()) return true;
       // The pen's eraser end erases under any tool.
       if (this._eraser?.cancel()) return true;
-      if (this._cancelGeometryTransform()) return true;
+      if (this._modify.cancelEndpointDrag()) return true;
       return this.clearSelection();
     },
     /**
@@ -1048,8 +1015,7 @@ export default {
     },
     _runHistory(direction) {
       if (!this.canvas) return null;
-      this._pendingTransform = null;
-      this._pendingText = null;
+      this._modify.reset();
       const command = direction === "undo" ? this._boardHistory.undo() : this._boardHistory.redo();
       return command;
     },
@@ -1075,72 +1041,6 @@ export default {
       this._pencilGesture = false;
       this._commitAdded(path, { effect: { kind: 'create', objectKinds: ['path'] } });
     },
-    onBeforeTransform({ transform }) {
-      if (!this._selectionGesture) {
-        this._selectionGesture = true;
-        this._hideSelectionPanel();
-      }
-      if (this._boardHistory.isSuspended() || !transform || !transform.target) return;
-      // Native IText editing can start on mouse-down before Fabric announces
-      // the same click as a transform. Keep the edit's history snapshot.
-      if (transform.target.isEditing) return;
-      // A text edit commits on exit, before a later drag can start. Drop a
-      // snapshot left behind by an edit that did not change the text.
-      this._pendingText = null;
-      const includeGeometry = isGeometryHandleTransform(transform);
-      this._pendingTransform = gestureObjects(transform.target).map((object) => ({
-        object,
-        includeGeometry,
-        before: snapshotObject(object, { includeGeometry })
-      }));
-    },
-    onTextEditingEntered({ target }) {
-      this._hideSelectionPanel();
-      if (!target || this._textInsertion?.owns(target)) return;
-      this._pendingText = { object: target, before: snapshotObject(target) };
-      trackEvent(ANALYTICS_EVENTS.TEXT_EDIT_STARTED);
-    },
-    onTextEditingExited({ target }) {
-      const pending = this._pendingText;
-      // Fabric emits no object:modified event when an edit leaves the snapshot unchanged.
-      if (pending?.object === target && snapshotsEqual(pending.before, snapshotObject(target))) {
-        this._pendingText = null;
-      }
-      this.refreshSelectionPanel();
-    },
-    onObjectModified(opt) {
-      this._selectionGesture = false;
-      try {
-        if (this._boardHistory.isSuspended() || !opt) return;
-
-        if (opt.transform) {
-          const pending = this._pendingTransform;
-          this._pendingTransform = null;
-          if (!pending) return;
-          const entries = pending
-            .map(({ object, before, includeGeometry }) => ({
-              object,
-              before,
-              after: snapshotObject(object, { includeGeometry })
-            }))
-            .filter((entry) => !snapshotsEqual(entry.before, entry.after));
-          if (entries.length) this._boardHistory.record({ type: 'modify', entries });
-          return;
-        }
-
-        const pendingText = this._pendingText;
-        if (!pendingText || pendingText.object !== opt.target) return;
-        this._pendingText = null;
-        const after = snapshotObject(opt.target);
-        if (snapshotsEqual(pendingText.before, after)) return;
-        if (this._boardHistory.record({
-          type: 'modify',
-          entries: [{ object: opt.target, before: pendingText.before, after }]
-        })) this._recordUiOperation({ kind: 'text_edit' });
-      } finally {
-        this.refreshSelectionPanel();
-      }
-    },
     onWheelZoom(event) {
       this._viewport.zoomWithWheel(event);
     },
@@ -1160,60 +1060,68 @@ export default {
     isCanvasReady() {
       return Boolean(this.canvas);
     },
-    setupEventListeners() {
-      // Pencil strokes are Path objects built by the brush. "before:path:created"
-      // fires before the path is added, so the ink mode is set on that instance.
-      // The command is the finished path, recorded once "path:created" fires.
-      this.canvas.on('before:path:created', this.markPathInk);
-      this.canvas.on('path:created', this.onPathCreated);
-      this.canvas.on('object:added', this.configureObjectHitTesting);
-      this.canvas.on('object:added', this.configureObjectRendering);
-      this.canvas.on('before:transform', this.onBeforeTransform);
-      this.canvas.on('object:modified', this.onObjectModified);
-      this.canvas.on('text:editing:entered', this.onTextEditingEntered);
-      this.canvas.on('text:editing:exited', this.onTextEditingExited);
-
-      this.canvas.on('selection:created', this.onSelectionChanged);
-      this.canvas.on('selection:updated', this.onSelectionChanged);
-      this.canvas.on('selection:cleared', this.onSelectionCleared);
-      this.canvas.on('mouse:down', this.onPencilPointerDown);
-      this.canvas.on('mouse:up', this.onSelectionPointerUp);
-      this._onMatrixPointerDownBefore = (opt) => this._matrixCells.onPointerDownBefore(opt);
-      this._onMatrixPointerUp = (opt) => this._matrixCells.onPointerUp(opt);
-      this._positionMatrixCellEditor = () => this._matrixCells.positionEditor();
-      this.canvas.on('mouse:down:before', this._onMatrixPointerDownBefore);
-      this.canvas.on('mouse:up', this._onMatrixPointerUp);
-      this.canvas.on('after:render', this._positionMatrixCellEditor);
-
-      // Enable double-click editing for text objects and formulas
-      this.canvas.on('mouse:dblclick', (opt) => {
-        if (this.selectedTool === 'graph') return;
-        const target = opt.target;
-        if (target && target.isType(...FILL_INK_TYPES) && target.editable) {
-          target.enterEditing();
-          target.selectAll();
-        } else if (this._kindRegistry.isPlot(target)) {
-          this.requestPlotEdit(target);
-        } else if (this._kindRegistry.isMatrix(target)) {
-          this._matrixCells.onDoubleClick(target, opt);
-        } else if (this._kindRegistry.isImage(target) && target.mathboardLocked
-          && this.selectedTool === 'select') {
-          // A locked picture ignores clicks and selection boxes; double-click
-          // selects it on purpose so the panel can offer Unlock.
-          this.canvas.setActiveObject(target);
-          this.canvas.requestRenderAll();
-          this.refreshSelectionPanel();
-        } else if (target && this._kindRegistry.isFormula(target)) {
-          // Edit formula
-          this.$emit('edit-formula', { 
-            latex: target.latex, 
-            position: { x: target.left, y: target.top },
-            fabricObject: target
-          });
-        }
-      });
-      
+    /**
+     * Subscribes the board to Fabric's events. Every subscription is kept so
+     * beforeUnmount can remove exactly what was added.
+     */
+    _listenToCanvas() {
+      const canvas = this.canvas;
+      const listeners = [
+        // Pencil strokes: the ink mode is set before the path is added; the
+        // finished path is committed once "path:created" fires.
+        ['before:path:created', this.markPathInk],
+        ['path:created', this.onPathCreated],
+        ['object:added', this.configureObjectHitTesting],
+        ['object:added', this.configureObjectRendering],
+        // Drags, resizes and text edits become undo steps.
+        ['before:transform', (event) => this._modify.onBeforeTransform(event)],
+        ['object:modified', (event) => this._modify.onObjectModified(event)],
+        ['text:editing:entered', (event) => this._modify.onTextEditingEntered(event)],
+        ['text:editing:exited', (event) => this._modify.onTextEditingExited(event)],
+        ['selection:created', this.onSelectionChanged],
+        ['selection:updated', this.onSelectionChanged],
+        ['selection:cleared', this.onSelectionCleared],
+        ['mouse:down', this.onPencilPointerDown],
+        ['mouse:up', this.onSelectionPointerUp],
+        ['mouse:dblclick', this.onDoubleClick],
+        ['mouse:move', (event) => { if (event.scenePoint) this._lastPointerScene = event.scenePoint; }],
+        // Matrix cells: the HTML cell input follows the canvas.
+        ['mouse:down:before', (event) => this._matrixCells.onPointerDownBefore(event)],
+        ['mouse:up', (event) => this._matrixCells.onPointerUp(event)],
+        ['after:render', () => this._matrixCells.positionEditor()],
+        // Every Fabric event is also re-emitted as a Vue event (object:added -> object-added).
+        ...CANVAS_EVENTS.map((event) => [event, (payload) => this.$emit(event.replace(/:/g, '-'), payload)]),
+      ];
+      this._canvasListeners = listeners.map(([event, handler]) => canvas.on(event, handler));
+      this._onPointerLeave = () => { this._lastPointerScene = null; };
+      canvas.upperCanvasEl?.addEventListener('pointerleave', this._onPointerLeave);
       window.addEventListener('resize', this.updateCanvasSize);
+    },
+    /** Double-click: edit text, a graph, a matrix cell or a formula; select a locked picture. */
+    onDoubleClick(event) {
+      const { target } = event;
+      if (this.selectedTool === 'graph' || !target) return;
+      const kinds = this._kindRegistry;
+      if (target.isType(...FILL_INK_TYPES) && target.editable) {
+        target.enterEditing();
+        target.selectAll();
+      } else if (kinds.isPlot(target)) {
+        this.requestPlotEdit(target);
+      } else if (kinds.isMatrix(target)) {
+        this._matrixCells.onDoubleClick(target, event);
+      } else if (kinds.isImage(target) && target.mathboardLocked && this.selectedTool === 'select') {
+        // A locked picture ignores clicks and selection boxes; double-click
+        // selects it on purpose so the panel can offer Unlock.
+        this.canvas.setActiveObject(target);
+        this.canvas.requestRenderAll();
+        this.refreshSelectionPanel();
+      } else if (kinds.isFormula(target)) {
+        this.$emit('edit-formula', {
+          latex: target.latex,
+          position: { x: target.left, y: target.top },
+          fabricObject: target,
+        });
+      }
     },
     initializeCanvas() {
       const canvasElement = document.querySelector('canvas');
@@ -1348,10 +1256,7 @@ export default {
       this._ink.setupBrush();
       this._ink.paintBackground();
       this._ink.applySelectionChrome();
-      this.createEvents();
-      this.canvas.on('mouse:move', (opt) => { if (opt.scenePoint) this._lastPointerScene = opt.scenePoint; });
-      this.canvas.upperCanvasEl?.addEventListener('pointerleave', () => { this._lastPointerScene = null; });
-      this.setupEventListeners();
+      this._listenToCanvas();
       this.canvas.forEachObject((target) => this.configureObjectHitTesting({ target }));
       this.applyToolCursor(this.selectedTool);
     },
@@ -1418,26 +1323,8 @@ export default {
     this.$refs.boardRoot.removeEventListener('wheel', this.onWheelZoom);
     this._boardResizeObserver?.disconnect();
     this._session.dispose();
-    CANVAS_EVENTS.forEach((event) => {
-      this.canvas.off(event);
-    });
-    
-    this.canvas.off('before:path:created', this.markPathInk);
-    this.canvas.off('object:added', this.configureObjectHitTesting);
-    this.canvas.off('path:created', this.onPathCreated);
-    this.canvas.off('before:transform', this.onBeforeTransform);
-    this.canvas.off('object:modified', this.onObjectModified);
-    this.canvas.off('text:editing:entered', this.onTextEditingEntered);
-    this.canvas.off('text:editing:exited', this.onTextEditingExited);
-    this.canvas.off('selection:created', this.onSelectionChanged);
-    this.canvas.off('selection:updated', this.onSelectionChanged);
-    this.canvas.off('selection:cleared', this.onSelectionCleared);
-    this.canvas.off('mouse:down', this.onPencilPointerDown);
-    this.canvas.off('mouse:up', this.onSelectionPointerUp);
-    this.canvas.off('mouse:down:before', this._onMatrixPointerDownBefore);
-    this.canvas.off('mouse:up', this._onMatrixPointerUp);
-    this.canvas.off('after:render', this._positionMatrixCellEditor);
-    
+    this._canvasListeners?.forEach((unsubscribe) => unsubscribe());
+    this.canvas.upperCanvasEl?.removeEventListener('pointerleave', this._onPointerLeave);
     window.removeEventListener('resize', this.updateCanvasSize);
   },
   watch: {
