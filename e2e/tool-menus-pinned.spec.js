@@ -16,31 +16,36 @@ async function hover(page, name) {
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 6 })
 }
 
+// One test per rail layout (two columns at 720p, one column at 900p), so each
+// menu is checked against the buttons that really sit next to it.
 for (const viewport of [{ width: 1280, height: 720 }, { width: 1440, height: 900 }]) {
-  for (const menu of MENUS) {
-    test(`${menu.button} menu opened by a click survives hovering other buttons at ${viewport.width}x${viewport.height}`, async ({ page }) => {
-      await page.setViewportSize(viewport)
-      await gotoBoard(page)
+  test(`menus opened by a click survive hovering other buttons at ${viewport.width}x${viewport.height}`, async ({ page }) => {
+    await page.setViewportSize(viewport)
+    await gotoBoard(page)
+    for (const menu of MENUS) {
       const option = page.getByRole('button', { name: menu.option, exact: true })
 
       await page.getByRole('button', { name: menu.button, exact: true }).click()
-      await expect(option).toBeVisible()
+      await expect(option, menu.button).toBeVisible()
       for (const neighbour of menu.neighbours) {
         await hover(page, neighbour)
-        await expect(option).toBeVisible()
+        await expect(option, `${menu.button} after hovering ${neighbour}`).toBeVisible()
       }
       await page.mouse.move(700, 500, { steps: 6 })
-      await expect(option).toBeVisible()
+      await expect(option, menu.button).toBeVisible()
 
       await page.keyboard.press('Escape')
-      await expect(option).toBeHidden()
+      await expect(option, menu.button).toBeHidden()
 
       await page.getByRole('button', { name: menu.button, exact: true }).click()
-      await expect(option).toBeVisible()
+      await expect(option, menu.button).toBeVisible()
       await page.mouse.click(700, 500)
-      await expect(option).toBeHidden()
-    })
-  }
+      await expect(option, menu.button).toBeHidden()
+      // The click on the board closed the menu; Escape leaves the next menu
+      // tool from a clean state.
+      await page.keyboard.press('Escape')
+    }
+  })
 }
 
 test('hovering an active menu tool opens its submenu again, leaving closes it', async ({ page }) => {
@@ -58,14 +63,14 @@ test('hovering an active menu tool opens its submenu again, leaving closes it', 
 })
 
 // One rule set for every rail button with a submenu (Pen, Shapes, Stamps).
-for (const menu of [
-  { button: 'Pen', options: ['Pen mode', 'Laser pointer'] },
-  { button: 'Shapes', options: ['Rectangle', 'Ellipse'] },
-  { button: 'Stamps', options: ['Cartesian plane', 'Unit circle'] },
-]) {
-  test(`${menu.button} behaves like every other menu tool`, async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 900 })
-    await gotoBoard(page)
+test('every menu tool follows the same click and hover rules', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await gotoBoard(page)
+  for (const menu of [
+    { button: 'Pen', options: ['Pen mode', 'Laser pointer'] },
+    { button: 'Shapes', options: ['Rectangle', 'Ellipse'] },
+    { button: 'Stamps', options: ['Cartesian plane', 'Unit circle'] },
+  ]) {
     const button = page.getByRole('button', { name: menu.button, exact: true })
     const [first, second] = menu.options.map((name) => page.getByRole('button', { name, exact: true }))
 
@@ -90,8 +95,10 @@ for (const menu of [
     await expect(second).toHaveAttribute('aria-pressed', 'true')
     await expect(first).toHaveAttribute('aria-pressed', 'false')
     await expect(button).toHaveAttribute('aria-pressed', 'true')
-  })
-}
+    // Close the submenu before checking the next tool.
+    await page.keyboard.press('Escape')
+  }
+})
 
 test('the Stamps tool places the chosen kit where the board is clicked', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
