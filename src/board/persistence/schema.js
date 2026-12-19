@@ -227,12 +227,20 @@ function validateNode(node, path, depth, seenIds, counters) {
       assertFiniteNumber(node.y2, `${path}.y2`)
       break
     case 'path': {
+      // A point array already checked (same array, same length) is skipped.
+      const cached = counters.pathCache && Array.isArray(node.path) ? counters.pathCache.get(node.path) : null
+      if (cached?.valid && cached.length === node.path.length) break
       const invalidField = invalidPathField(node.path)
       if (invalidField) {
         throw new BoardDocumentError(
           BOARD_DOCUMENT_ERROR_CODES.INVALID,
           `Invalid path at ${path}.${invalidField}.`,
         )
+      }
+      if (counters.pathCache) {
+        const entry = cached && cached.length === node.path.length ? cached : { length: node.path.length }
+        entry.valid = true
+        counters.pathCache.set(node.path, entry)
       }
       break
     }
@@ -304,11 +312,48 @@ export function utf8ByteLength(text) {
   return unescape(encodeURIComponent(text)).length
 }
 
+const PATH_KEY_BYTES = utf8ByteLength(',"path":')
+
+/**
+ * UTF-8 size of JSON.stringify(doc), without stringifying every stroke again.
+ *
+ * Pen strokes are most of a big board and their point arrays never change
+ * after the stroke ends (Fabric replaces the array instead of editing it).
+ * With `pathCache` (a WeakMap keyed by those arrays) the size of each
+ * point array is computed once; the other properties are measured every
+ * time. JSON.stringify adds no whitespace, so the total is exact.
+ */
+export function boardDocumentByteLength(doc, pathCache = null) {
+  if (!pathCache || !Array.isArray(doc?.objects)) return utf8ByteLength(JSON.stringify(doc))
+  let bytes = utf8ByteLength(JSON.stringify({ ...doc, objects: [] }))
+  doc.objects.forEach((node, index) => {
+    if (index > 0) bytes += 1
+    const path = node?.type === 'path' && !node.objects ? node.path : null
+    if (!Array.isArray(path) || !Object.prototype.hasOwnProperty.call(node, 'id')) {
+      bytes += utf8ByteLength(JSON.stringify(node))
+      return
+    }
+    let cached = pathCache.get(path)
+    if (!cached || cached.length !== path.length) {
+      cached = { length: path.length }
+      pathCache.set(path, cached)
+    }
+    if (cached.bytes === undefined) cached.bytes = utf8ByteLength(JSON.stringify(path))
+    const { path: _path, ...rest } = node
+    void _path
+    bytes += utf8ByteLength(JSON.stringify(rest)) + PATH_KEY_BYTES + cached.bytes
+  })
+  return bytes
+}
+
 /**
  * Validate a BoardDocument. Throws BoardDocumentError on failure.
+ * `options.pathCache` speeds up the size check for documents built from
+ * the live canvas (see boardDocumentByteLength); leave it out for documents
+ * from files, links or the network.
  * @returns {object} the same document when valid
  */
-export function validateBoardDocument(doc) {
+export function validateBoardDocument(doc, options = {}) {
   if (!isPlainObject(doc)) {
     throw new BoardDocumentError(
       BOARD_DOCUMENT_ERROR_CODES.INVALID,
@@ -340,13 +385,12 @@ export function validateBoardDocument(doc) {
     )
   }
 
-  const json = JSON.stringify(doc)
-  if (utf8ByteLength(json) > BOARD_DOCUMENT_MAX_BYTES) {
+  if (boardDocumentByteLength(doc, options.pathCache || null) > BOARD_DOCUMENT_MAX_BYTES) {
     throw new BoardDocumentError(BOARD_DOCUMENT_ERROR_CODES.TOO_LARGE)
   }
 
   const seenIds = new Set()
-  const counters = { objects: 0 }
+  const counters = { objects: 0, pathCache: options.pathCache || null }
   doc.objects.forEach((node, index) => {
     validateNode(node, `objects[${index}]`, 0, seenIds, counters)
   })

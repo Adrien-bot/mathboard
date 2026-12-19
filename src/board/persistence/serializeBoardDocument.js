@@ -26,6 +26,9 @@ import {
   validateBoardDocument,
 } from './schema.js'
 
+// Size and validity of each stroke's point array, keyed by the array (see boardDocumentByteLength).
+const PATH_CACHE = new WeakMap()
+
 /**
  * Serialize the live Fabric canvas into a validated BoardDocument snapshot.
  * ActiveSelection itself is not persisted; member geometry uses canvas-plane coords.
@@ -67,5 +70,5 @@ export function serializeBoardDocument({ canvas, boardObjectPolicy, title }) {
     title: typeof title === 'string' ? title : 'Untitled board',
     objects,
   }
-  return validateBoardDocument(doc)
+  return validateBoardDocument(doc, { pathCache: PATH_CACHE })
 }
