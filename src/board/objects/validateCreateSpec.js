@@ -18,14 +18,12 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
 import { DEFAULT_PLOT, PLOT_KEYS, validatePlotSpec } from '../../plots/plotSpec.js'
-import { MATRIX_KEYS, validateMatrixSpec } from '../../matrices/matrixSpec.js'
+import { MATRIX_KEYS } from '../../matrices/matrixSpec.js'
 import { BOARD_OBJECT_TYPES, TRANSFORM_KEYS, TEXT_KEYS, STYLE_KEYS } from './constants.js'
-import { hasValidShapeGeometry, invalidPathField } from './shapeGeometry.js'
+import { hasValidShapeGeometry } from './shapeGeometry.js'
 import { BoardControllerError, BOARD_CONTROLLER_ERROR_CODES as C } from '../BoardControllerError.js'
-
-const TYPE_KEYS = { rect: ['width', 'height', 'rx', 'ry'], circle: ['radius'], ellipse: ['rx', 'ry'], polygon: ['points'], arrow: ['x1', 'y1', 'x2', 'y2', 'headLength', 'headWidth'],
-  line: ['x1', 'y1', 'x2', 'y2'], path: ['path'], text: ['text', 'width', ...TEXT_KEYS],
-  plot: PLOT_KEYS, matrix: MATRIX_KEYS, formula: ['latex'], group: ['objects'] }
+import { nodeTypeDefinition } from '../kinds/index.js'
+import { CHECK_PROFILES, createCheck } from '../kinds/check.js'
 
 const NUMERIC_TRANSFORMS = TRANSFORM_KEYS.filter((key) => !['flipX', 'flipY', 'originX', 'originY'].includes(key))
 const NUMERIC_TEXT = ['fontSize', 'lineHeight', 'charSpacing']
@@ -39,6 +37,12 @@ function isPlainObject(value) {
 function invalid(code) {
   throw new BoardControllerError(code, code === C.INVALID_PATCH ? 'Invalid object patch.' : 'Invalid object spec.')
 }
+
+/** Type-specific rules come from each kind (board/kinds); sizes must be > 0 here. */
+const createCheckProfile = createCheck({
+  profile: CHECK_PROFILES.CREATE,
+  invalid: () => new BoardControllerError(C.INVALID_SPEC, 'Invalid object spec.'),
+})
 
 function validateValues(value, code) {
   for (const key of [...NUMERIC_TRANSFORMS, ...NUMERIC_TEXT, 'width', 'height', 'radius', 'rx', 'ry', 'strokeWidth', 'opacity', 'x1', 'y1', 'x2', 'y2']) {
@@ -59,7 +63,8 @@ function validateValues(value, code) {
 
 export function validateCreateSpec(spec, ancestors = new Set()) {
   if (!isPlainObject(spec) || !BOARD_OBJECT_TYPES.includes(spec.type) || ancestors.has(spec)) invalid(C.INVALID_SPEC)
-  const allowed = ['type', 'id', ...TRANSFORM_KEYS, ...STYLE_KEYS, 'mathboardInkMode', ...TYPE_KEYS[spec.type]]
+  const nodeType = nodeTypeDefinition(spec.type)
+  const allowed = ['type', 'id', ...TRANSFORM_KEYS, ...STYLE_KEYS, 'mathboardInkMode', ...nodeType.createKeys]
   if (Object.keys(spec).some((key) => !allowed.includes(key))) invalid(C.INVALID_SPEC)
   for (const key of ['stroke', 'fill', 'strokeLineCap', 'strokeLineJoin']) {
     if (key in spec && spec[key] !== null && typeof spec[key] !== 'string') invalid(C.INVALID_SPEC)
@@ -68,34 +73,9 @@ export function validateCreateSpec(spec, ancestors = new Set()) {
     && (!Array.isArray(spec.strokeDashArray) || !Array.from(spec.strokeDashArray).every(Number.isFinite))) invalid(C.INVALID_SPEC)
   if ('mathboardInkMode' in spec && !['auto', 'fixed'].includes(spec.mathboardInkMode)) invalid(C.INVALID_SPEC)
   validateValues(spec, C.INVALID_SPEC)
-  if (spec.type === 'plot') { try { validatePlotSpec(spec) } catch { invalid(C.INVALID_SPEC) } }
-  if (spec.type === 'matrix') { try { validateMatrixSpec(spec) } catch { invalid(C.INVALID_SPEC) } }
-  // New objects must have paintable geometry. Historical documents keep their
-  // own permissive loader so legacy zero-sized nodes remain readable.
-  if (spec.type === 'rect' && (!Number.isFinite(spec.width) || spec.width <= 0
-    || !Number.isFinite(spec.height) || spec.height <= 0)) invalid(C.INVALID_SPEC)
-  if (spec.type === 'circle' && (!Number.isFinite(spec.radius) || spec.radius <= 0)) invalid(C.INVALID_SPEC)
-  if (spec.type === 'ellipse' && (spec.rx <= 0 || spec.ry <= 0)) invalid(C.INVALID_SPEC)
-  if (spec.type === 'polygon') {
-    const points = spec.points
-    if (!Array.isArray(points) || points.length < 3 || !Array.from(points).every(point =>
-      point && Number.isFinite(point.x) && Number.isFinite(point.y))) invalid(C.INVALID_SPEC)
-    const first = points[0]
-    const second = points.find(point => point.x !== first.x || point.y !== first.y)
-    if (!second || !points.some(point => {
-      const cross = (second.x - first.x) * (point.y - first.y)
-        - (second.y - first.y) * (point.x - first.x)
-      return Number.isFinite(cross) && cross !== 0
-    })) invalid(C.INVALID_SPEC)
-  }
+  nodeType.validate(spec, createCheckProfile, 'spec')
   if (!hasValidShapeGeometry(spec)) invalid(C.INVALID_SPEC)
-  if (spec.type === 'text' && (typeof spec.text !== 'string'
-    || ('width' in spec && (!Number.isFinite(spec.width) || spec.width <= 0)))) invalid(C.INVALID_SPEC)
-  if (spec.type === 'formula' && (typeof spec.latex !== 'string' || !spec.latex.trim())) invalid(C.INVALID_SPEC)
-  if (spec.type === 'line' && !['x1', 'y1', 'x2', 'y2'].every((key) => Number.isFinite(spec[key]))) invalid(C.INVALID_SPEC)
-  if (spec.type === 'path' && invalidPathField(spec.path)) invalid(C.INVALID_SPEC)
   if (spec.type === 'group') {
-    if (!Array.isArray(spec.objects)) invalid(C.INVALID_SPEC)
     ancestors.add(spec)
     for (const child of spec.objects) validateCreateSpec(child, ancestors)
     ancestors.delete(spec)

@@ -18,13 +18,11 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
 import { util } from 'fabric'
-import { plotSemanticProps } from '../../plots/plotSpec.js'
-import { matrixSemanticProps } from '../../matrices/matrixSpec.js'
-import { imageSemanticProps } from '../../images/imageSpec.js'
 import { BoardObjectPolicy } from '../BoardObjectPolicy.js'
 import { ensureMathBoardObjectId, getMathBoardObjectId } from '../ids.js'
-import { strokePathData } from './strokeFreeze.js'
-import { STYLE_KEYS, TEXT_KEYS, TRANSFORM_KEYS } from './constants.js'
+import { kindDefinition } from '../kinds/index.js'
+import { isActiveSelection } from '../kinds/fabricType.js'
+import { STYLE_KEYS, TRANSFORM_KEYS } from './constants.js'
 
 const defaultPolicy = new BoardObjectPolicy()
 
@@ -59,17 +57,6 @@ function pickStyle(source) {
     out[key] = Array.isArray(value) ? value.slice() : value
   })
   return out
-}
-
-function isType(object, ...types) {
-  if (!object) return false
-  if (typeof object.isType === 'function') return object.isType(...types)
-  const actual = String(object.type || '').toLowerCase()
-  return types.some((type) => type.toLowerCase() === actual)
-}
-
-function isActiveSelection(object) {
-  return isType(object, 'ActiveSelection', 'activeselection')
 }
 
 /**
@@ -138,114 +125,15 @@ export function readSemanticBoardObject(object, options = {}) {
     id = ensureId ? ensureMathBoardObjectId(object) : getMathBoardObjectId(object)
   }
 
-  const withId = (node) => (includeId && id ? { id, ...node } : node)
-
-  if (policy.isPlot(object)) return withId({type:'plot',...plotSemanticProps(object.plotSpec),...commonProps(object)})
-
-  if (policy.isMatrix(object)) {
-    const node = { type: 'matrix', ...matrixSemanticProps(object.matrixSpec), ...commonProps(object) }
-    // The group itself is unpainted; a FIXED matrix keeps its colour as `stroke`.
-    if (object.mathboardInkMode === 'fixed' && object.matrixBoardInk) node.stroke = object.matrixBoardInk
-    return withId(node)
-  }
-
-  if (policy.isImage(object)) {
-    // A picture has no ink: keep placement and opacity, not Fabric's paint defaults.
-    const { opacity, ...placement } = canvasPlaneProps(object)
-    for (const key of STYLE_KEYS) delete placement[key]
-    return withId({ type: 'image', ...imageSemanticProps(object), ...placement,
-      ...(opacity !== undefined && opacity !== 1 ? { opacity } : {}) })
-  }
-
-  if (policy.isFormula(object)) {
-    if (typeof object.latex !== 'string' || !object.latex.trim()) {
-      throw new Error('Formula is missing latex.')
-    }
-    return withId({
-      type: 'formula',
-      latex: object.latex,
-      ...commonProps(object),
-    })
-  }
-
-  if (policy.isArrow(object)) {
-    return withId({ type: 'arrow', ...pickDefined(object, ['x1', 'y1', 'x2', 'y2', 'headLength', 'headWidth']), ...commonProps(object) })
-  }
-
-  if (isType(object, 'Group', 'group')) {
-    const children = typeof object.getObjects === 'function' ? object.getObjects() : []
-    return withId({
-      type: 'group',
-      objects: children.map((child) => readSemanticBoardObject(child, options)),
-      ...commonProps(object),
-    })
-  }
-
-  if (isType(object, 'Rect', 'rect')) {
-    return withId({
-      type: 'rect',
-      width: object.width,
-      height: object.height,
-      rx: object.rx,
-      ry: object.ry,
-      ...commonProps(object),
-    })
-  }
-
-  if (isType(object, 'Circle', 'circle')) {
-    return withId({
-      type: 'circle',
-      radius: object.radius,
-      ...(object.strokeUniform && { strokeUniform: true }),
-      ...commonProps(object),
-    })
-  }
-
-  if (isType(object, 'Polygon')) {
-    return withId({ type: 'polygon', points: object.points.map(({ x, y }) => ({ x, y })), ...commonProps(object) })
-  }
-
-  if (isType(object, 'Ellipse')) {
-    return withId({ type: 'ellipse', rx: object.rx, ry: object.ry,
-      ...(object.strokeUniform && { strokeUniform: true }), ...commonProps(object) })
-  }
-
-  if (isType(object, 'Line', 'line')) {
-    return withId({
-      type: 'line',
-      x1: object.x1,
-      y1: object.y1,
-      x2: object.x2,
-      y2: object.y2,
-      ...commonProps(object),
-    })
-  }
-
-  if (isType(object, 'Path', 'path')) {
-    return withId({
-      type: 'path',
-      path: strokePathData(object),
-      ...commonProps(object),
-    })
-  }
-
-  if (isType(object, 'IText', 'Text', 'Textbox', 'i-text', 'text', 'textbox')) {
-    const textProps = {}
-    TEXT_KEYS.forEach((key) => {
-      if (object[key] !== undefined && object[key] !== null) {
-        textProps[key] = object[key]
-      }
-    })
-    return withId({
-      type: 'text',
-      text: object.text ?? '',
-      ...textProps,
-      ...(isType(object, 'Textbox', 'textbox') ? { width: object.width } : {}),
-      ...commonProps(object),
-    })
-  }
-
-  throw new Error(`Cannot export object type "${object.type}".`)
+  const definition = kindDefinition(policy.kindOf(object))
+  if (!definition) throw new Error(`Cannot export object type "${object.type}".`)
+  // Each kind reads its own fields (see board/kinds/index.js).
+  const node = definition.read(object, {
+    common: commonProps,
+    placement: canvasPlaneProps,
+    readChild: (child) => readSemanticBoardObject(child, options),
+  })
+  return includeId && id ? { id, ...node } : node
 }
 
 /**

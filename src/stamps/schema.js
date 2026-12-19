@@ -18,8 +18,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 import { hasValidShapeGeometry } from '../board/objects/shapeGeometry.js'
-import { validatePlotSpec } from '../plots/plotSpec.js'
-import { validateMatrixSpec } from '../matrices/matrixSpec.js'
+import { STAMP_NODE_TYPES, nodeTypeDefinition } from '../board/kinds/index.js'
+import { CHECK_PROFILES, createCheck, validateCommonProps } from '../board/kinds/check.js'
+import { BOARD_LATEX_MAX_LENGTH, BOARD_TEXT_MAX_LENGTH } from '../board/persistence/schema.js'
 
 /** Legacy Stamp wire version; keep emitting it for plot-free selections. */
 export const STAMP_VERSION = 1
@@ -31,20 +32,8 @@ export const STAMP_MATRIX_VERSION = 3
 /** Max UTF-8 byte length of the decoded JSON document. */
 export const STAMP_MAX_BYTES = 256 * 1024
 
-export const STAMP_NODE_TYPES = Object.freeze([
-  'rect',
-  'circle',
-  'ellipse',
-  'polygon',
-  'arrow',
-  'line',
-  'path',
-  'text',
-  'formula',
-  'group',
-  'plot',
-  'matrix',
-])
+/** Node types a stamp may contain (every kind whose `since.stamp` is set). */
+export { STAMP_NODE_TYPES }
 
 export const STAMP_ERROR_CODES = Object.freeze({
   EMPTY: 'stamp_empty',
@@ -83,92 +72,20 @@ export function stampErrorMessage(code, detail) {
   return new StampError(code, detail).message
 }
 
-const TRANSFORM_KEYS = [
-  'left',
-  'top',
-  'scaleX',
-  'scaleY',
-  'skewX',
-  'skewY',
-  'angle',
-  'flipX',
-  'flipY',
-  'originX',
-  'originY',
-]
-
-const STYLE_KEYS = [
-  'stroke',
-  'fill',
-  'strokeWidth',
-  'opacity',
-  'strokeDashArray',
-  'strokeLineCap',
-  'strokeLineJoin',
-]
-
 function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
-function assertFiniteNumber(value, path) {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    throw new StampError(STAMP_ERROR_CODES.INVALID_SHAPE, `Expected a finite number at ${path}.`)
-  }
-}
-
-function assertOptionalFiniteNumber(node, key, path) {
-  if (node[key] === undefined || node[key] === null) return
-  assertFiniteNumber(node[key], `${path}.${key}`)
-}
-
-function assertOptionalString(node, key, path) {
-  if (node[key] === undefined || node[key] === null) return
-  if (typeof node[key] !== 'string') {
-    throw new StampError(STAMP_ERROR_CODES.INVALID_SHAPE, `Expected a string at ${path}.${key}.`)
-  }
-}
-
-function assertOptionalBoolean(node, key, path) {
-  if (node[key] === undefined || node[key] === null) return
-  if (typeof node[key] !== 'boolean') {
-    throw new StampError(STAMP_ERROR_CODES.INVALID_SHAPE, `Expected a boolean at ${path}.${key}.`)
-  }
-}
-
-function validateCommonProps(node, path) {
-  TRANSFORM_KEYS.forEach((key) => {
-    if (key === 'originX' || key === 'originY') {
-      const origin = node[key]
-      const names = key === 'originX' ? ['left', 'center', 'right'] : ['top', 'center', 'bottom']
-      if (origin !== undefined && origin !== null && !names.includes(origin) && !Number.isFinite(origin)) {
-        throw new StampError(STAMP_ERROR_CODES.INVALID_SHAPE, `Invalid origin at ${path}.${key}.`)
-      }
-      return
-    }
-    if (key === 'flipX' || key === 'flipY') {
-      assertOptionalBoolean(node, key, path)
-      return
-    }
-    assertOptionalFiniteNumber(node, key, path)
-  })
-  STYLE_KEYS.forEach((key) => {
-    if (key === 'stroke' || key === 'fill' || key === 'strokeLineCap' || key === 'strokeLineJoin') {
-      assertOptionalString(node, key, path)
-      return
-    }
-    if (key === 'strokeDashArray') {
-      if (node[key] === undefined || node[key] === null) return
-      if (!Array.isArray(node[key]) || node[key].some((n) => typeof n !== 'number' || !Number.isFinite(n))) {
-        throw new StampError(STAMP_ERROR_CODES.INVALID_SHAPE, `Invalid strokeDashArray at ${path}.`)
-      }
-      return
-    }
-    assertOptionalFiniteNumber(node, key, path)
-  })
-  assertOptionalString(node, 'mathboardInkMode', path)
-  assertOptionalBoolean(node, 'mathboardRenderedInkIsLight', path)
-}
+/**
+ * Stamps get the same rules as saved boards (full path check, text and LaTeX
+ * caps), plus a positive text width. See board/kinds/check.js.
+ */
+const stampCheck = createCheck({
+  profile: CHECK_PROFILES.STAMP,
+  invalid: (detail) => new StampError(STAMP_ERROR_CODES.INVALID_SHAPE, detail),
+  tooLarge: (detail) => new StampError(STAMP_ERROR_CODES.TOO_LARGE, detail),
+  limits: { text: BOARD_TEXT_MAX_LENGTH, latex: BOARD_LATEX_MAX_LENGTH },
+})
 
 function validateNode(node, path, depth, version) {
   if (depth > 32) {
@@ -183,102 +100,21 @@ function validateNode(node, path, depth, version) {
       `Unsupported type "${node.type}" at ${path}.`,
     )
   }
-
-  if (node.type === 'plot' && version === STAMP_VERSION) {
-    throw new StampError(STAMP_ERROR_CODES.UNSUPPORTED_VERSION, 'Graphs require Stamp v2.')
-  }
-  if (node.type === 'matrix' && version !== STAMP_MATRIX_VERSION) {
-    throw new StampError(STAMP_ERROR_CODES.UNSUPPORTED_VERSION, 'Matrices require Stamp v3.')
+  const nodeType = nodeTypeDefinition(node.type)
+  if (version < nodeType.since.stamp) {
+    throw new StampError(STAMP_ERROR_CODES.UNSUPPORTED_VERSION, `${nodeType.label} require Stamp v${nodeType.since.stamp}.`)
   }
 
-  validateCommonProps(node, path)
-  if (!hasValidShapeGeometry(node)) throw new StampError(STAMP_ERROR_CODES.INVALID_SHAPE, `Invalid shape geometry at ${path}.`)
-
-  switch (node.type) {
-    case 'rect':
-      assertOptionalFiniteNumber(node, 'width', path)
-      assertOptionalFiniteNumber(node, 'height', path)
-      assertOptionalFiniteNumber(node, 'rx', path)
-      assertOptionalFiniteNumber(node, 'ry', path)
-      break
-    case 'arrow':
-    case 'polygon':
-    case 'ellipse':
-      break
-    case 'circle':
-      assertOptionalFiniteNumber(node, 'radius', path)
-      break
-    case 'line':
-      assertFiniteNumber(node.x1, `${path}.x1`)
-      assertFiniteNumber(node.y1, `${path}.y1`)
-      assertFiniteNumber(node.x2, `${path}.x2`)
-      assertFiniteNumber(node.y2, `${path}.y2`)
-      break
-    case 'path':
-      if (!Array.isArray(node.path)) {
-        throw new StampError(STAMP_ERROR_CODES.INVALID_SHAPE, `Expected path array at ${path}.path.`)
-      }
-      break
-    case 'text':
-      if (typeof node.text !== 'string') {
-        throw new StampError(STAMP_ERROR_CODES.INVALID_SHAPE, `Expected text string at ${path}.text.`)
-      }
-      if (node.width !== undefined && (!Number.isFinite(node.width) || node.width <= 0)) {
-        throw new StampError(STAMP_ERROR_CODES.INVALID_SHAPE, `Expected positive width at ${path}.width.`)
-      }
-      assertOptionalFiniteNumber(node, 'fontSize', path)
-      assertOptionalString(node, 'fontFamily', path)
-      assertOptionalString(node, 'fontWeight', path)
-      assertOptionalString(node, 'fontStyle', path)
-      assertOptionalString(node, 'textAlign', path)
-      assertOptionalFiniteNumber(node, 'lineHeight', path)
-      assertOptionalFiniteNumber(node, 'charSpacing', path)
-      assertOptionalBoolean(node, 'underline', path)
-      assertOptionalBoolean(node, 'linethrough', path)
-      assertOptionalBoolean(node, 'overline', path)
-      break
-    case 'plot':
-      try {
-        validatePlotSpec(node)
-      } catch (error) {
-        throw new StampError(STAMP_ERROR_CODES.INVALID_SHAPE, error.message)
-      }
-      break
-    case 'matrix':
-      try {
-        validateMatrixSpec(node)
-      } catch (error) {
-        throw new StampError(STAMP_ERROR_CODES.INVALID_SHAPE, error.message)
-      }
-      break
-    case 'formula':
-      if (typeof node.latex !== 'string' || !node.latex.trim()) {
-        throw new StampError(
-          STAMP_ERROR_CODES.INVALID_SHAPE,
-          `Expected non-empty latex at ${path}.latex.`,
-        )
-      }
-      break
-    case 'group':
-      if (!Array.isArray(node.objects)) {
-        throw new StampError(
-          STAMP_ERROR_CODES.INVALID_SHAPE,
-          `Expected objects array at ${path}.objects.`,
-        )
-      }
-      node.objects.forEach((child, index) => {
-        validateNode(child, `${path}.objects[${index}]`, depth + 1, version)
-      })
-      break
-    default:
-      throw new StampError(STAMP_ERROR_CODES.UNKNOWN_TYPE, `Unsupported type at ${path}.`)
+  validateCommonProps(node, path, stampCheck)
+  if (!hasValidShapeGeometry(node)) stampCheck.fail(`Invalid shape geometry at ${path}.`)
+  nodeType.validate(node, stampCheck, path)
+  if (node.type === 'group') {
+    node.objects.forEach((child, index) => {
+      validateNode(child, `${path}.objects[${index}]`, depth + 1, version)
+    })
   }
 }
 
-/**
- * Validate a decoded stamp document. Throws StampError on failure.
- * @returns {object} the same document when valid
- */
 export function validateStampDocument(doc) {
   if (!isPlainObject(doc)) {
     throw new StampError(STAMP_ERROR_CODES.INVALID_SHAPE, 'Root must be an object.')

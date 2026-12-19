@@ -1,6 +1,6 @@
 # Object kinds: concept
 
-Status: proposal for review. Nothing is built yet. Based on fork main (2026-12-19).
+Status: built in the fork (2026-12-19). Adrien accepted every point, including the section 5.3 rules. Each kind sits next to its feature, and the inventory of all kinds is `src/board/kinds/index.js`.
 
 ## 1. In one paragraph
 

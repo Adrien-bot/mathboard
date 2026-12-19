@@ -17,8 +17,9 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-import { Group, Path, Point, Rect, Text, classRegistry, util } from 'fabric'
-import { INK_MODE_AUTO, INK_MODE_FIXED } from '../config/themes.js'
+import { Path, Point, Rect, Text, classRegistry, util } from 'fabric'
+import { INK_MODE_FIXED } from '../config/themes.js'
+import { SpecObject } from '../board/objects/SpecObject.js'
 import { TRANSFORM_KEYS } from '../board/objects/constants.js'
 import { matrixSemanticProps, validateMatrixSpec } from './matrixSpec.js'
 import { MATRIX_MAIN_FAMILY, MATRIX_MATH_FAMILY } from './matrixFontRegistry.js'
@@ -31,30 +32,22 @@ import {
 const DEFAULT_INK = '#333333'
 
 /** Editable matrix/table. The semantic spec is the source of truth; children are paint only. */
-export class MatrixObject extends Group {
+export class MatrixObject extends SpecObject {
+  static objectKind = 'matrix'
+  static specKeys = ['matrixSpec', 'matrixLayout', 'matrixBoardInk']
+  static savedKeys = ['objectKind', 'matrixSpec', 'mathboardInkMode', 'matrixBoardInk']
+
   constructor(objects = [], options = {}) {
-    const { matrixSpec, matrixLayout, matrixBoardInk, mathboardInkMode, ...rest } = options
-    super(objects, { ...rest, subTargetCheck: false, interactive: false })
-    this.objectKind = 'matrix'
-    this.matrixSpec = matrixSemanticProps(matrixSpec)
-    this.matrixLayout = matrixLayout || null
-    this.matrixBoardInk = matrixBoardInk || DEFAULT_INK
-    this.mathboardInkMode = mathboardInkMode || INK_MODE_AUTO
-    this.getObjects().forEach((object) => object.set({ selectable: false, evented: false }))
+    super(objects, options)
+    this.matrixSpec = matrixSemanticProps(options.matrixSpec)
+    this.matrixLayout = options.matrixLayout || null
+    this.matrixBoardInk = options.matrixBoardInk || DEFAULT_INK
   }
 
   applyInk(color) {
     if (!color) return false
     this.matrixBoardInk = color
-    this.getObjects().forEach((object) => {
-      if (object.matrixSurface) return
-      const patch = {}
-      if (object.stroke && object.stroke !== 'transparent') patch.stroke = color
-      if (object.fill && object.fill !== 'transparent') patch.fill = color
-      object.set(patch)
-      object.dirty = true
-    })
-    this.dirty = true
+    this.recolorChildren(color, (object) => object.matrixSurface)
     return true
   }
 
@@ -84,14 +77,7 @@ export class MatrixObject extends Group {
     ]
   }
 
-  toObject(props = []) {
-    return super.toObject([...props, 'objectKind', 'matrixSpec', 'mathboardInkMode', 'matrixBoardInk'])
-  }
-
-  static async fromObject(serialized) {
-    const { objects, type, matrixSpec, ...options } = serialized
-    void objects
-    void type
+  static fromSpec({ matrixSpec, ...options }) {
     return buildMatrixObject({ ...matrixSpec, ...options, type: 'matrix' })
   }
 }

@@ -17,31 +17,26 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-import { Group, classRegistry } from 'fabric'
+import { classRegistry } from 'fabric'
+import { SpecObject } from '../board/objects/SpecObject.js'
 import { plotSemanticProps } from './plotSpec.js'
-export class PlotObject extends Group {
+
+/** Function graph drawn from its plotSpec. */
+export class PlotObject extends SpecObject {
+  static objectKind = 'plot'
+  static specKeys = ['plotSpec', 'plotBoardInk', 'plotBoardBackground']
+  static savedKeys = ['objectKind', 'plotSpec', 'mathboardInkMode', 'plotBoardInk', 'plotBoardBackground']
+
   constructor(objects, options = {}) {
-    const { plotSpec, ...rest } = options
-    super(objects, { ...rest, subTargetCheck: false, interactive: false })
-    this.objectKind = 'plot'
-    this.plotSpec = plotSemanticProps(plotSpec)
-    this.mathboardInkMode = options.mathboardInkMode || 'auto'
+    super(objects, options)
+    this.plotSpec = plotSemanticProps(options.plotSpec)
     this.plotBoardInk = options.plotBoardInk || '#333333'
     this.plotBoardBackground = options.plotBoardBackground
-    this.getObjects().forEach((o) => o.set({ selectable: false, evented: false }))
   }
   applyInk(color) {
     this.plotBoardInk = color
-    this.getObjects().forEach((o) => {
-      if (o.plotBackground) return
-      if (o.plotCurve && this.plotSpec.color !== 'auto') return
-      const patch = {}
-      if (o.stroke && o.stroke !== 'transparent') patch.stroke = color
-      if (o.fill && o.fill !== 'transparent') patch.fill = color
-      o.set(patch)
-      o.dirty = true
-    })
-    this.dirty = true
+    // The surface keeps the board background; a coloured curve keeps its colour.
+    this.recolorChildren(color, (o) => o.plotBackground || (o.plotCurve && this.plotSpec.color !== 'auto'))
   }
   applyTheme(config) {
     this.applyInk(config.defaultInk)
@@ -53,14 +48,8 @@ export class PlotObject extends Group {
     }
     this.dirty = true
   }
-  toObject(props = []) {
-    return super.toObject([...props, 'objectKind', 'plotSpec', 'mathboardInkMode', 'plotBoardInk', 'plotBoardBackground'])
-  }
-  static async fromObject(serialized) {
+  static async fromSpec({ plotSpec, ...options }) {
     const { buildPlotObject } = await import('./buildPlotObject.js')
-    const { objects, type, plotSpec, ...options } = serialized
-    void objects
-    void type
     return buildPlotObject({ ...plotSpec, ...options, type: 'plot' })
   }
 }
