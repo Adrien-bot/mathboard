@@ -22,8 +22,8 @@ import assert from 'node:assert/strict'
 import { Group } from 'fabric'
 import { installFabricDomStub } from './helpers/fabric-dom-stub.js'
 import { makeControllerCanvas } from './helpers/controller-canvas.js'
-import { BoardController } from '../src/board/BoardController.js'
-import { BoardObjectPolicy } from '../src/board/BoardObjectPolicy.js'
+import { BoardCommandApi } from '../src/board/BoardCommandApi.js'
+import { BoardKindRegistry } from '../src/board/BoardKindRegistry.js'
 import { buildPlotObject } from '../src/plots/buildPlotObject.js'
 import { DEFAULT_PLOT } from '../src/plots/plotSpec.js'
 import { serializeBoardDocument } from '../src/board/persistence/serializeBoardDocument.js'
@@ -31,11 +31,11 @@ import { createPlotRenderCoordinator } from '../src/plots/PlotRenderCoordinator.
 
 installFabricDomStub()
 const spec = { ...DEFAULT_PLOT, latex: 'x^2', left: 90, top: 110 }
-const policy = new BoardObjectPolicy()
+const policy = new BoardKindRegistry()
 const controllerHarness = () => {
   const canvas = makeControllerCanvas(), history = []
-  const controller = new BoardController({
-    getCanvas: () => canvas, boardObjectPolicy: policy,
+  const controller = new BoardCommandApi({
+    getCanvas: () => canvas, boardKindRegistry: policy,
     buildFormula: async () => { throw new Error('Unexpected formula') },
     pushHistoryCommand: entry => history.push(entry), isMutationStable: () => true,
   })
@@ -56,7 +56,7 @@ test('plot result and full/summary observation carry detached derived status onl
   assert.equal(summary.mathWindow, undefined)
   const pure = controller.get(created.id)
   assert.equal(pure.plotStatus, undefined)
-  assert.equal(serializeBoardDocument({ canvas, boardObjectPolicy: policy }).objects[0].plotStatus, undefined)
+  assert.equal(serializeBoardDocument({ canvas, boardKindRegistry: policy }).objects[0].plotStatus, undefined)
   full.mathWindow.xMin = -999
   assert.equal(controller.get(created.id).mathWindow.xMin, spec.mathWindow.xMin)
 })

@@ -126,7 +126,7 @@ test('capture observes app-owned Formula readiness without replacing renderer me
   const render = async () => null
   const renderer = { render }
   const board = {
-    _formulaRenderer: renderer,
+    formulaRenderer: renderer,
     canvas: { getActiveObject: () => null },
     sessionReady: true,
     readInteractionState: () => ({ formulaRender: true }),
@@ -152,10 +152,10 @@ test('disposing capture cancels a pending paint and rejects new screenshots', as
 
 test('capture readiness closes for an in-progress board transition', async () => {
   const { isCaptureStable } = await import('../agent/dev/capture/visual-capture.js')
-  const { BoardLifecycle } = await import('../src/board/BoardLifecycle.js')
-  const lifecycle = new BoardLifecycle()
+  const { BoardReadiness } = await import('../src/board/BoardReadiness.js')
+  const lifecycle = new BoardReadiness()
   const board = { canvas: { getActiveObject: () => null }, sessionReady: true,
-    readInteractionState: () => ({}), _boardLifecycle: lifecycle }
+    readInteractionState: () => ({}), readiness: lifecycle }
   let finish
   const pending = lifecycle.transition(async () => new Promise(resolve => { finish = resolve }))
   assert.equal(isCaptureStable(board), false)

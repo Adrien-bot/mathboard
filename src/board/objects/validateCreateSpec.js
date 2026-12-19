@@ -21,7 +21,7 @@ import { DEFAULT_PLOT, PLOT_KEYS, validatePlotSpec } from '../../plots/plotSpec.
 import { MATRIX_KEYS } from '../../matrices/matrixSpec.js'
 import { BOARD_OBJECT_TYPES, TRANSFORM_KEYS, TEXT_KEYS, STYLE_KEYS } from './constants.js'
 import { hasValidShapeGeometry } from './shapeGeometry.js'
-import { BoardControllerError, BOARD_CONTROLLER_ERROR_CODES as C } from '../BoardControllerError.js'
+import { BoardCommandApiError, BOARD_COMMAND_API_ERROR_CODES as C } from '../BoardCommandApiError.js'
 import { nodeTypeDefinition } from '../kinds/index.js'
 import { CHECK_PROFILES, createCheck } from '../kinds/check.js'
 
@@ -35,13 +35,13 @@ function isPlainObject(value) {
 }
 
 function invalid(code) {
-  throw new BoardControllerError(code, code === C.INVALID_PATCH ? 'Invalid object patch.' : 'Invalid object spec.')
+  throw new BoardCommandApiError(code, code === C.INVALID_PATCH ? 'Invalid object patch.' : 'Invalid object spec.')
 }
 
 /** Type-specific rules come from each kind (board/kinds); sizes must be > 0 here. */
 const createCheckProfile = createCheck({
   profile: CHECK_PROFILES.CREATE,
-  invalid: () => new BoardControllerError(C.INVALID_SPEC, 'Invalid object spec.'),
+  invalid: () => new BoardCommandApiError(C.INVALID_SPEC, 'Invalid object spec.'),
 })
 
 function validateValues(value, code) {

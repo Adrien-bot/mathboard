@@ -19,7 +19,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 # Local Agent Dev Bridge
 
-The Local Agent Dev Bridge lets a coding agent use the running MathBoard during local development. It sends semantic commands to the existing `BoardController` in the browser. The bridge is development plumbing: it is not a production API, MCP server, multiplayer transport, or a new board model.
+The Local Agent Dev Bridge lets a coding agent use the running MathBoard during local development. It sends semantic commands to the existing `BoardCommandApi` in the browser. The bridge is development plumbing: it is not a production API, MCP server, multiplayer transport, or a new board model.
 
 ## Start the bridge
 
@@ -78,7 +78,7 @@ Send JSON to `POST /__mathboard_agent/command`. The Vite relay creates the reque
 | `boards.archive` | `boardId`; reversible visibility change |
 | `boards.unarchive` | `boardId`; restores listing |
 
-See [Local Agent Visual Capture](local-agent-visual-capture.md) for the read-only screenshot contract, limits, local PNG review and F033 integration gate. Screenshot uses a development-only capture adapter; semantic mutations delegate to the corresponding `BoardController` methods and returns their semantic JSON results. It does not expose Fabric, history internals or arbitrary method execution. Board library methods delegate to the shared persistence-backed workspace, never direct filesystem access.
+See [Local Agent Visual Capture](local-agent-visual-capture.md) for the read-only screenshot contract, limits, local PNG review and F033 integration gate. Screenshot uses a development-only capture adapter; semantic mutations delegate to the corresponding `BoardCommandApi` methods and returns their semantic JSON results. It does not expose Fabric, history internals or arbitrary method execution. Board library methods delegate to the shared persistence-backed workspace, never direct filesystem access.
 
 ### Observe
 
@@ -166,7 +166,7 @@ Re-observe after each change to confirm the board's current state. Formula updat
 
 ## Local board library workflow
 
-The UI **Boards** dialog and local agent share `BoardWorkspaceService` backed by IndexedDB. Every committed board remains locally stored without an explicit Save command or draft expiration. `boards.list` returns metadata only; `boards.create` persists and activates a new board; `boards.open` atomically restores a board and resets in-memory history. `boards.archive` hides a board from the main list and `boards.unarchive` restores it without changing its object IDs. `boards.listArchived` retrieves archived metadata. `boards.delete` physically removes a record and is irreversible; its explicit `confirm: true` parameter is mandatory. If the active board is archived or deleted, MathBoard opens the most recently updated remaining unarchived board (ADR 0007). Only when none remains does it create a blank board with a generated name. Fresh sessions and Stamp-derived boards also receive generated names; explicit names and existing titles remain unchanged. Old `kind: scratch` records are retained and historical trash entries are treated as archived. This device-local storage is not a backup, and cross-tab conflict fencing remains a follow-up.
+The UI **Boards** dialog and local agent share `BoardLibraryService` backed by IndexedDB. Every committed board remains locally stored without an explicit Save command or draft expiration. `boards.list` returns metadata only; `boards.create` persists and activates a new board; `boards.open` atomically restores a board and resets in-memory history. `boards.archive` hides a board from the main list and `boards.unarchive` restores it without changing its object IDs. `boards.listArchived` retrieves archived metadata. `boards.delete` physically removes a record and is irreversible; its explicit `confirm: true` parameter is mandatory. If the active board is archived or deleted, MathBoard opens the most recently updated remaining unarchived board (ADR 0007). Only when none remains does it create a blank board with a generated name. Fresh sessions and Stamp-derived boards also receive generated names; explicit names and existing titles remain unchanged. Old `kind: scratch` records are retained and historical trash entries are treated as archived. This device-local storage is not a backup, and cross-tab conflict fencing remains a follow-up.
 
 ```bash
 curl -s -X POST http://127.0.0.1:5173/__mathboard_agent/command \
@@ -207,11 +207,11 @@ Transport failures use these HTTP statuses:
 | `503` | No browser board is connected |
 | `504` | Command timed out |
 
-BoardController errors return a concise `code` and `message`. A transport error describes delivery or relay state; it does not always establish whether a mutation committed. Observe before deciding whether to retry.
+BoardCommandApi errors return a concise `code` and `message`. A transport error describes delivery or relay state; it does not always establish whether a mutation committed. Observe before deciding whether to retry.
 
 ## Scope
 
-The bridge exposes the eleven canvas operations plus `boards.list`, `boards.create`, `boards.open`, `boards.rename`, `boards.listArchived`, `boards.archive` and `boards.unarchive`. There is no agent command for permanent board deletion; a person deletes boards in the Boards dialog (Move to Trash, then Permanently delete). Grouping requires two or more existing top-level groupable objects; nested grouping and nested editing are not supported. It has no programmatic undo, redo, ungroup, remote access, authentication, MCP, or multiplayer API. Use the MathBoard UI for human actions such as Undo and Redo. Keep the bridge as a caller of `BoardController`; do not use it to access Fabric or Vue internals.
+The bridge exposes the eleven canvas operations plus `boards.list`, `boards.create`, `boards.open`, `boards.rename`, `boards.listArchived`, `boards.archive` and `boards.unarchive`. There is no agent command for permanent board deletion; a person deletes boards in the Boards dialog (Move to Trash, then Permanently delete). Grouping requires two or more existing top-level groupable objects; nested grouping and nested editing are not supported. It has no programmatic undo, redo, ungroup, remote access, authentication, MCP, or multiplayer API. Use the MathBoard UI for human actions such as Undo and Redo. Keep the bridge as a caller of `BoardCommandApi`; do not use it to access Fabric or Vue internals.
 
 After using the bridge in real development, record repeated friction before proposing more commands. In particular, check whether coordinates, observation detail, board dimensions, or a missing operation repeatedly block useful work.
 

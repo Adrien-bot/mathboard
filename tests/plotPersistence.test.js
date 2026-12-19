@@ -22,8 +22,8 @@ import assert from 'node:assert/strict'
 import { Group, Rect } from 'fabric'
 import { installFabricDomStub } from './helpers/fabric-dom-stub.js'
 import { makeControllerCanvas } from './helpers/controller-canvas.js'
-import { BoardObjectPolicy } from '../src/board/BoardObjectPolicy.js'
-import { BoardController } from '../src/board/BoardController.js'
+import { BoardKindRegistry } from '../src/board/BoardKindRegistry.js'
+import { BoardCommandApi } from '../src/board/BoardCommandApi.js'
 import { buildPlotObject } from '../src/plots/buildPlotObject.js'
 import { serializeBoardDocument } from '../src/board/persistence/serializeBoardDocument.js'
 import { materializeBoardDocument } from '../src/board/persistence/materializeBoardDocument.js'
@@ -48,7 +48,7 @@ const spec = {
   axes: true,
   grid: true
 }
-const policy = new BoardObjectPolicy()
+const policy = new BoardKindRegistry()
 const buildFormula = async () => {
   throw Error('Unexpected formula')
 }
@@ -58,9 +58,9 @@ function setup(extra = {}) {
   return {
     canvas,
     history,
-    controller: new BoardController({
+    controller: new BoardCommandApi({
       getCanvas: () => canvas,
-      boardObjectPolicy: policy,
+      boardKindRegistry: policy,
       buildFormula,
       pushHistoryCommand: (c) => history.push(c),
       isMutationStable: () => true,
@@ -71,11 +71,11 @@ function setup(extra = {}) {
 
 test('old documents stay v1, recursive plots use v2, plot in v1 and future versions fail', async () => {
   const { canvas } = setup()
-  let doc = serializeBoardDocument({ canvas, boardObjectPolicy: policy })
+  let doc = serializeBoardDocument({ canvas, boardKindRegistry: policy })
   assert.equal(doc.version, 1)
   assert.equal(migrateBoardDocument(doc), doc)
   canvas.insertAt(0, new Group([await buildPlotObject(spec)]))
-  doc = serializeBoardDocument({ canvas, boardObjectPolicy: policy })
+  doc = serializeBoardDocument({ canvas, boardKindRegistry: policy })
   assert.equal(doc.version, 2)
   assert.equal(doc.objects[0].objects[0].type, 'plot')
   assert.equal(migrateBoardDocument(doc), doc)
@@ -91,7 +91,7 @@ test('old documents stay v1, recursive plots use v2, plot in v1 and future versi
   assert.deepEqual(
     serializeBoardDocument({
       canvas: { getObjects: () => restored.objects },
-      boardObjectPolicy: policy
+      boardKindRegistry: policy
     }),
     doc
   )
@@ -243,7 +243,7 @@ test('border edits persist atomically and older plot nodes default to a visible 
   assert.equal(after.border, false)
   assert.equal(history.at(-1).type, 'replace')
   assert.equal(history.at(-1).removed.plotSpec.border, true)
-  const doc = serializeBoardDocument({ canvas, boardObjectPolicy: policy })
+  const doc = serializeBoardDocument({ canvas, boardKindRegistry: policy })
   assert.equal(doc.objects[0].border, false)
   const restored = await materializeBoardDocument(doc, { buildFormula })
   assert.equal(restored.objects[0].plotSpec.border, false)
@@ -260,7 +260,7 @@ test('axis numbers edits persist and older plot nodes default to visible labels'
   assert.equal(after.axisNumbers, false)
   assert.equal(history.at(-1).type, 'replace')
   assert.equal(history.at(-1).removed.plotSpec.axisNumbers, true)
-  const doc = serializeBoardDocument({ canvas, boardObjectPolicy: policy })
+  const doc = serializeBoardDocument({ canvas, boardKindRegistry: policy })
   assert.equal(doc.objects[0].axisNumbers, false)
   const restored = await materializeBoardDocument(doc, { buildFormula })
   assert.equal(restored.objects[0].plotSpec.axisNumbers, false)
@@ -282,7 +282,7 @@ test('transparent background edits persist, undo atomically and default opaque f
   assert.equal(history.at(-1).removed.plotSpec.transparentBackground, false)
   assert.equal(history.at(-1).added.getObjects()[0].fill, 'transparent')
 
-  const doc = serializeBoardDocument({ canvas, boardObjectPolicy: policy })
+  const doc = serializeBoardDocument({ canvas, boardKindRegistry: policy })
   assert.equal(doc.version, 2)
   assert.equal(doc.objects[0].transparentBackground, true)
   const restored = await materializeBoardDocument(doc, { buildFormula })

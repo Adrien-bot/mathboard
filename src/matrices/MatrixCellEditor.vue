@@ -40,7 +40,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script>
 import { MATRIX_LIMITS } from './matrixSpec.js';
 
-/** The HTML input laid over a matrix cell while it is edited (see MatrixEditingController). */
+/** The HTML input laid over a matrix cell while it is edited (see MatrixCellController). */
 export default {
   name: 'MatrixCellEditor',
   props: {

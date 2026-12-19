@@ -19,7 +19,7 @@ const {
 } = await import('../src/images/preparePicture.js')
 const { materializeBoardObject } = await import('../src/board/objects/materialize.js')
 const { readSemanticBoardObject, toBoardDocumentNode } = await import('../src/board/objects/serialize.js')
-const { BoardObjectPolicy } = await import('../src/board/BoardObjectPolicy.js')
+const { BoardKindRegistry } = await import('../src/board/BoardKindRegistry.js')
 const { IMAGE_CAPABILITIES } = await import('../src/board/capabilities.js')
 const {
   BOARD_DOCUMENT_IMAGE_VERSION, boardDocumentVersionForObjects, validateBoardDocument,
@@ -66,8 +66,8 @@ test('a picture round-trips through materialize and serialize with its lock', as
     buildFormula: async () => null, restoreIds: true, loadImage: fakeLoad,
   })
   assert.ok(object instanceof BoardImage)
-  assert.equal(new BoardObjectPolicy().kindOf(object), 'image')
-  assert.deepEqual(new BoardObjectPolicy().capabilitiesOf(object), IMAGE_CAPABILITIES)
+  assert.equal(new BoardKindRegistry().kindOf(object), 'image')
+  assert.deepEqual(new BoardKindRegistry().capabilitiesOf(object), IMAGE_CAPABILITIES)
   const node = toBoardDocumentNode(readSemanticBoardObject(object))
   assert.deepEqual(
     { id: node.id, type: node.type, src: node.src, width: node.width, height: node.height, locked: node.locked, opacity: node.opacity },

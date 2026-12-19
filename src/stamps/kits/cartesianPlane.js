@@ -19,7 +19,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { STAMP_VERSION } from '../schema.js'
 
-// Placeholder ink. DrawBoard replaces AUTO ink with the board default on insert.
+// Placeholder ink. BoardCanvas replaces AUTO ink with the board default on insert.
 const INK = '#000000'
 const SIZE = 400
 const HALF = SIZE / 2

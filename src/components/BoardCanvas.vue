@@ -52,14 +52,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script>
+/*
+ * BoardCanvas: the drawing surface. It creates the Fabric canvas, wires
+ * pointer and keyboard events to the tools, and hands the real work to
+ * services (see docs/architecture.md):
+ *   BoardCommitter (every change = one undo step), BoardSelectionEditor,
+ *   BoardInsertionEditor, BoardInkService, BoardViewportController,
+ *   BoardSelectionPanelController, BoardSessionService, BoardCommandApi.
+ * Other modules may only use the members listed in `expose:` below.
+ */
 import { workspaceSafeArea } from "../board/layout/workspaceSafeArea.js";
 import { TexifyRegionController } from "../board/interactions/TexifyRegionController.js";
 import { markRaw, nextTick, toRaw } from "vue";
 import { plotSemanticProps } from '../plots/plotSpec.js';
-import { applyBoardTheme, installBoardRendering } from '../board/presentation/boardRendering.js';
-import { Canvas, PencilBrush, Shadow, InteractiveFabricObject, ActiveSelection, Group } from "fabric";
-import { wheelZoomLevel } from "../board/viewport/wheelZoom.js";
-import { installStrokeSimplification } from "../board/objects/strokeSimplify.js";
+import { installBoardRendering } from '../board/presentation/boardRendering.js';
+import { Canvas, ActiveSelection } from "fabric";
+import { BoardInkService } from '../board/presentation/BoardInkService.js';
+import { BoardViewportController } from "../board/viewport/BoardViewportController.js";
 import { TiledBoardRenderer, createTileWorker, tileWorkerDisabledByUser, tilesDisabledByUser } from "../board/viewport/tiledRenderer.js";
 import { installMutationFeed } from "../board/objects/mutationFeed.js";
 import { BoardSpatialIndex, spatialIndexDisabledByUser } from "../board/viewport/spatialIndex.js";
@@ -68,29 +77,20 @@ import { StrokeFreezer, freezeDisabledByUser } from "../board/objects/strokeFree
 // Tools whose pointer handling never reads Fabric's hit target.
 import * as fabric from "fabric";
 import fabricStaticCanvas from "./fabricStaticCanvas";
-import { paletteColorFromSelection, syncObjectAutoInk } from "../config/colors";
+import { paletteColorFromSelection } from "../config/colors";
 import { BOARD_THEMES, INK_MODE_AUTO, INK_MODE_FIXED, normalizeBoardTheme } from "../config/themes";
-import { extendedShapeInkPatch } from '../board/objects/shapeInk.js';
 import { configureStrokeRendering } from '../board/objects/strokeRendering.js';
-import { createBoardGridPattern } from '../board/presentation/createBoardGridPattern.js';
 import { buildFormulaFromSemanticSpec } from "../formulas/buildFormulaFromSemanticSpec.js";
-import { BoardController, BOARD_CONTROLLER_ERROR_CODES } from "../board/BoardController.js";
-import { BoardLifecycle } from "../board/BoardLifecycle.js";
-import { BoardDocumentCommandService } from "../board/BoardDocumentCommandService.js";
+import { BoardCommandApi, BOARD_COMMAND_API_ERROR_CODES } from "../board/BoardCommandApi.js";
+import { BoardReadiness } from "../board/BoardReadiness.js";
+import { BoardStoredCommandApi } from "../board/BoardStoredCommandApi.js";
 import { MATHBOARD_SERVICES } from "../core/serviceKeys.js";
 import {
   ensureMathBoardObjectId,
   getMathBoardObjectId,
   regenerateMathBoardObjectIds,
 } from "../board/ids.js";
-import { BoardPersistenceService } from "../board/persistence/BoardPersistenceService.js";
-import { BoardWorkspaceService } from "../board/BoardWorkspaceService.js";
-import { createLocalBoardRepository, flushBoardBackups } from "../platform/desktopBoardBackup.js";
-import {
-  applySelectionObjectChrome,
-  selectionChromeForBoard,
-  selectionObjectChromeForBoard,
-} from "../config/selectionChrome";
+import { BoardSessionService } from "../board/session/BoardSessionService.js";
 import {
   ACTION_DELETE,
   ACTION_DUPLICATE,
@@ -100,20 +100,15 @@ import {
   ACTION_IMAGE_UNLOCK,
   ACTION_UNGROUP,
   ACTION_SAVE_STAMP,
-  panelSize,
-  sceneBoxToViewport,
-  selectionMeta,
-  selectionPanelPosition,
 } from "../config/selectionActions";
 import SelectionActionsPanel from "./SelectionActionsPanel.vue";
-import { buildImageObject, setImageLocked } from "../images/BoardImage.js";
-import { fitImageScale } from "../images/imageSpec.js";
+import { setImageLocked } from "../images/BoardImage.js";
 import MatrixCellEditor from "../matrices/MatrixCellEditor.vue";
 import { creationInkProps } from "../board/objects/creationInk.js";
 import { BASE_LINE_WIDTH, DEFAULT_LINE_STYLE, strokeStyleProps } from "../config/lineStyles.js";
-import { isCustomStampId } from "../stamps/customStamps.js";
-import { customStampLibrary } from "../stamps/customStampStore.js";
-import { MatrixEditingController, CLOSED_MATRIX_CELL_EDITOR } from "../matrices/MatrixEditingController.js";
+import { resolveStampEncoding } from "../stamps/resolveStampEncoding.js";
+import { BoardInsertionEditor } from "../board/insertion/BoardInsertionEditor.js";
+import { MatrixCellController, CLOSED_MATRIX_CELL_EDITOR } from "../matrices/MatrixCellController.js";
 import {
   snapshotObject,
   applySnapshot,
@@ -121,13 +116,14 @@ import {
   gestureObjects,
 } from "../history/commandLog";
 import { BoardHistory } from "../history/BoardHistory.js";
-import { SelectionMutations } from "../board/interactions/SelectionMutations.js";
+import { BoardSelectionEditor } from "../board/selection/BoardSelectionEditor.js";
 import { ShapeGesture } from "../board/interactions/ShapeGesture.js";
 import { EraserToolController } from '../board/interactions/EraserToolController.js';
 import { LaserToolController } from '../board/interactions/LaserToolController.js';
 import { insertStudentStroke } from '../live/insertStudentStroke.js';
 import { TextInsertionSession } from "../board/interactions/TextInsertionSession.js";
 import { PanGesture } from "../board/interactions/PanGesture.js";
+import { BoardCommitter } from "../board/BoardCommitter.js";
 import { CURSOR_TYPES } from "../board/tools/BoardTool.js";
 import { createBoardTools } from "../board/tools/createBoardTools.js";
 import { TouchNavigation } from "../board/interactions/TouchNavigation.js";
@@ -144,22 +140,13 @@ import {
 import {
   StampError,
   STAMP_ERROR_CODES,
-  decodeStampString,
-  materializeStampDocument,
   encodeObjectsAsStamp,
-  getKitById,
 } from "../stamps/index.js";
-import { resolveStampRoot } from "../stamps/resolveStampRoot.js";
-import { geometryControls, lineGeometryAdapter, isGeometryHandleTransform } from "../board/geometry/geometryHandles.js";
-import { arrowGeometryAdapter } from "../board/geometry/arrowGeometryAdapter.js";
-import { BoardSyncService } from "../sync/BoardSyncService.js";
-import { createSyncApi } from "../sync/syncApi.js";
-import { readSyncSettings } from "../sync/syncSettings.js";
+import { isGeometryHandleTransform } from "../board/geometry/geometryHandles.js";
+import { BoardEndpointHandles } from "../board/geometry/BoardEndpointHandles.js";
+import { BoardSelectionPanelController, hiddenSelectionPanel } from "../board/selection/BoardSelectionPanelController.js";
 
-// Objects whose board ink lives on "stroke" (pencil strokes, shapes).
-// Prefer Fabric class names; isType() also accepts legacy lowercase aliases.
-const STROKE_INK_TYPES = ["Path", "Rect", "Circle", "Line"];
-// Objects whose board ink lives on "fill".
+// Text objects (their ink lives on "fill").
 const FILL_INK_TYPES = ["IText", "Text", "Textbox"];
 
 // Constants
@@ -173,19 +160,37 @@ const CANVAS_EVENTS = [
   "dragover", "dragenter", "dragleave", "drop"
 ];
 
-// Ink colors deliberately omitted: the default ink follows the active board theme
-// for objects created afterwards (see boardThemeConfig().defaultInk).
-const DEFAULT_BRUSH_CONFIG = {
-  width: 2,
-  shadowBlur: 0,
-  shadowOffsetX: 0,
-  shadowOffsetY: 0,
-  shadowColor: "#000000"
-};
 
 
 export default {
-  name: "DrawBoard",
+  name: "BoardCanvas",
+  // The board's public API: the only members App, composables, the live
+  // session, the agent bridge and the desktop bridge may use through the ref.
+  // Vue hides everything else. Tests and E2E instrumentation reach internals
+  // through `ref.$.proxy` instead.
+  expose: [
+    // History
+    "undo", "redo",
+    // Selection
+    "selectAll", "deleteSelection", "duplicateSelection", "groupSelection", "ungroupSelection",
+    "recolorSelection", "restyleSelection", "exportSelectionToStamp",
+    "isTextEditing", "exitTextEditing", "cancelTransientAction",
+    // Insertion
+    "addFormulaToCanvas", "replaceFormula", "savePlot", "insertImage", "insertCustomStamp", "bootstrapFromStamp",
+    // Texify review
+    "acceptTexify", "setTexifyBusy", "clearTexifyRegion", "texifyClientRect",
+    // View
+    "zoomIn", "zoomOut", "resetZoom", "getZoom", "updateCanvasSize", "isCanvasReady",
+    // Saved board (session)
+    "bootstrapPersistence", "bootstrapSharedBoard", "captureBoardDocument", "flushPersistence",
+    "recoverConflictedBoardAsCopy", "getBoardId", "getBoardLibrary", "getBoardSync",
+    "getPersistenceStatus", "flushForDesktopExit",
+    // Agent, capture and desktop bridges (canvas is read-only for them)
+    "getBoardCommandApi", "getBoardStoredCommandApi", "readInteractionState",
+    "readiness", "formulaRenderer", "canvas", "sessionReady",
+    // Live viewing (fork)
+    "addLiveStudentStroke",
+  ],
   components: { SelectionActionsPanel, MatrixCellEditor },
   mixins: [fabricStaticCanvas],
   inject: {
@@ -209,18 +214,7 @@ export default {
     return {
       canvas: null,
       type: "canvas",
-      windowWidth: 0,
-      windowHeight: 0,
-      selectionPanel: {
-        visible: false,
-        x: 0,
-        y: 0,
-        placement: "top",
-        selectionType: null,
-        selectionCount: 0,
-        actions: [],
-        matrix: null,
-      },
+      selectionPanel: { ...hiddenSelectionPanel },
       texifyOverlay: null,
       matrixCellEditor: { ...CLOSED_MATRIX_CELL_EDITOR },
     };
@@ -237,29 +231,56 @@ export default {
     this._boardHistory = new BoardHistory({
       getCanvas: () => this.canvas,
       onDocumentChanged: () => this._notifyDocumentChanged(),
-      syncAutoInk: () => this.syncAutoInk(this.boardThemeConfig),
+      syncAutoInk: () => this._ink.repaintAutoInk(),
     });
     this._pendingTransform = null;
     this._pendingText = null;
     installBoardRendering();
     this._pencilGesture = false;
     this._selectionGesture = false;
-    this._geometryEditing = null;
+    this._endpointHandles = new BoardEndpointHandles({
+      getCanvas: () => this.canvas,
+      getSelectedTool: () => this.selectedTool,
+    });
+    this._selectionPanel = new BoardSelectionPanelController({
+      getCanvas: () => this.canvas,
+      getOverlay: () => this.$refs.selectionOverlay ?? null,
+      isAllowed: () => this._selectionPanelAllowed(),
+      getState: () => this.selectionPanel,
+      setState: (state) => { this.selectionPanel = state; },
+    });
     this._shapeGesture = null;
     this._texifyRegion = null;
     this._panGesture = null;
     this._touchNavigation = null;
     this._textInsertion = null;
-    this._wasSidebarPinned = false;
-    // Services stay off data() so they are not reactive proxies.
-    this._formulaRenderer = this.mathBoardServices.formulaRenderer;
-    this._pendingFormulaRenders = 0;
-    this._boardObjectPolicy = this.mathBoardServices.boardObjectPolicy;
-    this._matrixEditing = new MatrixEditingController({
+    this._viewport = new BoardViewportController({
       getCanvas: () => this.canvas,
-      boardObjectPolicy: this._boardObjectPolicy,
-      getBoardController: () => this._ensureBoardController('ui'),
-      isBoardReady: () => this._boardLifecycle.isReady(),
+      measureRoot: () => this.$refs.boardRoot?.getBoundingClientRect() ?? null,
+      isSidebarPinned: () => this.sidebarPinned,
+      isReady: () => this.sessionReady,
+      onViewChanged: () => this.refreshSelectionPanel(),
+      onWheelZoom: (zoom) => this.$emit('zoom-changed', zoom),
+    });
+    // Services stay off data() so they are not reactive proxies.
+    this.formulaRenderer = this.mathBoardServices.formulaRenderer;
+    this._pendingFormulaRenders = 0;
+    this._kindRegistry = this.mathBoardServices.boardKindRegistry;
+    this._ink = new BoardInkService({
+      getCanvas: () => this.canvas,
+      getThemeName: () => this.boardTheme,
+      getTheme: () => this.boardThemeConfig,
+      getBrushInk: () => this.activeInk,
+      getLineStyle: () => this.lineStyle,
+      formulaRenderer: this.formulaRenderer,
+      kindRegistry: this._kindRegistry,
+      suspendHistory: (flag) => this._boardHistory.setSuspended(flag),
+    });
+    this._matrixCells = new MatrixCellController({
+      getCanvas: () => this.canvas,
+      boardKindRegistry: this._kindRegistry,
+      getBoardCommandApi: () => this._ensureCommandApi('ui'),
+      isBoardReady: () => this.readiness.isReady(),
       getSelectedTool: () => this.selectedTool,
       getCreationInk: (type) => this.creationInk(type),
       getBoardBackground: () => this.boardThemeConfig.background,
@@ -271,37 +292,64 @@ export default {
       onInsertCompleted: () => this.$emit('matrix-insert-completed'),
     });
     this._plotRenderCoordinator = this.mathBoardServices.plotRenderCoordinator;
-    this._boardLifecycle = new BoardLifecycle({
+    this.readiness = new BoardReadiness({
       onReadyChanged: (ready) => {
         if (this.canvas?.upperCanvasEl) {
           this.canvas.upperCanvasEl.style.pointerEvents = ready ? '' : 'none';
         }
       },
     });
-    this._selectionMutations = new SelectionMutations({
+    this._session = new BoardSessionService({
+      getCanvas: () => this.canvas,
+      kindRegistry: this._kindRegistry,
+      readiness: this.readiness,
+      buildFormula: (spec) => this._buildFormulaFromSemanticSpec(spec),
+      onBoardReplaced: () => {
+        this._resetHistory();
+        // Loaded AUTO ink and graph surfaces belong to the destination board theme.
+        this._ink.repaintAutoInk();
+      },
+      suspendHistory: (flag) => this._boardHistory.setSuspended(flag),
+      isDocumentStable: () => this._isBoardInteractionStable(),
+      onActiveBoardChanged: (board) => this.$emit('active-board-changed', board),
+      onStatusChanged: (status) => this.$emit('persistence-status', status),
+    });
+    this._insertion = new BoardInsertionEditor({
+      getCanvas: () => this.canvas,
+      readiness: this.readiness,
+      kindRegistry: this._kindRegistry,
+      ink: this._ink,
+      viewCenter: () => this._viewport.centerScenePoint(),
+      buildFormula: (spec) => this._buildFormulaFromSemanticSpec(spec),
+      isSelectionTool: () => this.selectedTool === 'select' || this.selectedTool === 'pan',
+      clearBoard: () => this._clearBoardContents(),
+      commitAdded: (object, options) => this._commitAdded(object, options),
+      refreshSelectionPanel: () => this.refreshSelectionPanel(),
+    });
+    this._committer = new BoardCommitter({
+      recordCommand: (command, options) => this._boardHistory.record(command, options),
+      runWithoutHistory: (change) => this._boardHistory.runSuspended(change),
+      onCommitted: (effect) => this._recordUiOperation(effect),
+    });
+    this._selectionEditor = new BoardSelectionEditor({
       getCanvas: () => this.canvas,
       history: this._boardHistory,
-      boardObjectPolicy: this._boardObjectPolicy,
+      boardKindRegistry: this._kindRegistry,
       getDefaultInk: () => this.boardThemeConfig.defaultInk,
       onCommittedOperation: (effect) => this._recordUiOperation(effect),
-      lifecycle: this._boardLifecycle,
+      lifecycle: this.readiness,
     });
-    this._persistence = null;
-    this._boardSync = null;
-    this._boardRepository = null;
-    this._documentCommands = null;
-    this._boardWorkspace = null;
-    this._boardControllers = new Map();
+    this._storedCommandApi = null;
+    this._commandApis = new Map();
     this._tools = null;
     this._activeTool = null;
     this._boardAnalytics = createBoardOperationAnalytics({
       trackEvent, trackBoardEngaged, recordProductAction,
     });
-    this._persistenceBootstrapped = false;
   },
   methods: {
     _notifyDocumentChanged() {
-      this._persistence?.notifyDocumentChanged();
+      this._session.notifyDocumentChanged();
       this.$emit('document-changed');
     },
     /**
@@ -312,11 +360,11 @@ export default {
       return insertStudentStroke(spec, {
         getCanvas: () => (this.sessionReady ? this.canvas : null),
         isStable: () => this._isBoardInteractionStable(),
-        policy: this._boardObjectPolicy,
-        assignIds: (object) => regenerateMathBoardObjectIds([object], { boardObjectPolicy: this._boardObjectPolicy }),
+        policy: this._kindRegistry,
+        assignIds: (object) => regenerateMathBoardObjectIds([object], { boardKindRegistry: this._kindRegistry }),
         prepare: (object) => {
-          this._applyBoardDefaultInkToObjectTree(object);
-          applySelectionObjectChrome(object, selectionObjectChromeForBoard(this.boardTheme));
+          this._ink.applyAutoInkToTree(object);
+          this._ink.applyObjectChrome(object);
         },
         runOutsideHistory: (fn) => this._boardHistory.runSuspended(fn),
         getId: getMathBoardObjectId,
@@ -328,127 +376,82 @@ export default {
       return ensureMathBoardObjectId(object);
     },
     getPersistenceStatus() {
-      return this._persistence?.status || null;
+      return this._session.status;
     },
     recoverConflictedBoardAsCopy() {
-      return this._ensurePersistenceService().recoverConflictAsCopy();
+      return this._session.recoverConflictAsCopy();
     },
     getBoardId() {
-      return this._persistence?.boardId || null;
+      return this._session.boardId;
     },
-    _ensurePersistenceService() {
-      if (this._persistence) return this._persistence;
-      this._persistence = new BoardPersistenceService({
-        // Fork: the desktop app also keeps a backup file of each board.
-        repository: this._boardRepository = createLocalBoardRepository(),
-        boardObjectPolicy: this._boardObjectPolicy,
-        getCanvas: () => this.canvas,
-        buildFormula: (spec) => this._buildFormulaFromSemanticSpec(spec),
-        resetHistory: () => {
-          this._resetHistory();
-          // Loaded AUTO ink and graph surfaces belong to the destination board theme.
-          this.syncAutoInk(this.boardThemeConfig);
-        },
-        suspendHistory: (flag) => this._boardHistory.setSuspended(flag),
-        isDocumentStable: () => this._isBoardInteractionStable(),
-        onActiveBoardChanged: (board) => this.$emit('active-board-changed', board),
-        onStatusChanged: (status) => {
-          this.$emit('persistence-status', status);
-          // Fork-only board sync: upload a little after each local save.
-          if (status?.state === 'clean') this._boardSync?.notifyLocalSave();
-        },
-        lifecycle: this._boardLifecycle,
-      });
-      return this._persistence;
+    /** Fork-only, desktop app: save, back up and upload before the app closes. */
+    flushForDesktopExit() {
+      return this._session.flushForDesktopExit();
     },
-    /**
-     * Fork-only, desktop app: called before the app closes, quits or restarts.
-     * Saves pending edits, writes board backups and uploads changed boards.
-     */
-    async flushForDesktopExit() {
-      try { await this._persistence?.flush(); } catch (error) { console.warn('Save before closing failed:', error); }
-      await flushBoardBackups();
-      await this._boardSync?.flushBeforeExit();
-      await flushBoardBackups();
+    /** Fork-only: cloud sync of saved boards. */
+    getBoardSync(callbacks) {
+      return this._session.sync(callbacks);
     },
-    /** Fork-only: syncs boards with the cloud (src/sync/BoardSyncService.js). */
-    getBoardSync({ onStatusChanged, onBoardsChanged } = {}) {
-      if (this._boardSync) return this._boardSync;
-      const persistence = this._ensurePersistenceService();
-      this._boardSync = new BoardSyncService({
-        api: createSyncApi({ getAccessToken: () => readSyncSettings()?.accessToken || '' }),
-        repository: this._boardRepository,
-        persistence,
-        isDocumentStable: () => this._isBoardInteractionStable(),
-        onStatusChanged,
-        onBoardsChanged,
-      });
-      return this._boardSync;
-    },
-    getBoardController(context) {
-      if (!context) return this._ensureBoardController('local_agent');
+    getBoardCommandApi(context) {
+      if (!context) return this._ensureCommandApi('local_agent');
       const guard = context.guard || (() => {
         if (context.signal?.aborted || Date.now() >= context.expiresAtMs)
           throw Object.assign(new Error('Plot request expired.'), { code: 'command_timeout' });
       });
       const buildPlot = this._plotRenderCoordinator.forRequest({ ...context, guard });
-      return this._ensureBoardController('local_agent', guard, undefined, buildPlot);
+      return this._ensureCommandApi('local_agent', guard, undefined, buildPlot);
     },
-    getBoardDocumentCommands() {
-      if (this._documentCommands) return this._documentCommands;
-      this._ensurePersistenceService();
-      this._documentCommands = new BoardDocumentCommandService({
-        repository: this._boardRepository,
-        boardObjectPolicy: this._boardObjectPolicy,
-        lifecycle: this._boardLifecycle,
+    getBoardStoredCommandApi() {
+      if (this._storedCommandApi) return this._storedCommandApi;
+      this._storedCommandApi = new BoardStoredCommandApi({
+        repository: this._session.repository,
+        boardKindRegistry: this._kindRegistry,
+        lifecycle: this.readiness,
         getActiveBoardId: () => this.getBoardId(),
-        getActiveRevision: () => this._persistence?.revision ?? null,
-        getActiveChangeVersion: () => this._persistence?.changeVersion ?? null,
+        getActiveRevision: () => this._session.revision,
+        getActiveChangeVersion: () => this._session.changeVersion,
         getActiveCommitSequence: () => this._boardHistory.committedSequence(),
-        flushActiveThrough: version => this._ensurePersistenceService().flushThrough(version),
+        flushActiveThrough: (version) => this._session.flushThrough(version),
         getActiveController: (guard, buildFormula, interactionChannel, buildPlot) =>
-          this._ensureBoardController(interactionChannel, guard, buildFormula, buildPlot),
+          this._ensureCommandApi(interactionChannel, guard, buildFormula, buildPlot),
         plotRenderCoordinator: this._plotRenderCoordinator,
         buildFormula: (spec) => buildFormulaFromSemanticSpec(spec, {
           defaultInk: this.boardThemeConfig.defaultInk,
-          render: (args) => this._formulaRenderer.render(args),
+          render: (args) => this.formulaRenderer.render(args),
         }),
-        prepareCreatedObject: (object) => this._applyBoardDefaultInkToObjectTree(object),
-        prepareUpdatedObject: (object) => this._syncObjectAutoInk(object, this.boardThemeConfig),
+        prepareCreatedObject: (object) => this._ink.applyAutoInkToTree(object),
+        prepareUpdatedObject: (object) => this._ink.repaintObject(object),
         onCommittedOperation: (effect, interactionChannel) =>
           this._boardAnalytics.record(effect, { interactionChannel }),
       });
-      return this._documentCommands;
+      return this._storedCommandApi;
     },
-    getBoardWorkspace() {
-      if (!this._boardWorkspace) {
-        this._boardWorkspace = new BoardWorkspaceService(this._ensurePersistenceService());
-      }
-      return this._boardWorkspace;
+    getBoardLibrary() {
+      return this._session.library();
     },
-    _ensureBoardController(interactionChannel = 'local_agent', commitGuard, boundedBuildFormula, boundedBuildPlot) {
-      if (!commitGuard && this._boardControllers.has(interactionChannel)) return this._boardControllers.get(interactionChannel);
-      const controller = new BoardController({
+    _ensureCommandApi(interactionChannel = 'local_agent', commitGuard, boundedBuildFormula, boundedBuildPlot) {
+      if (!commitGuard && this._commandApis.has(interactionChannel)) return this._commandApis.get(interactionChannel);
+      const controller = new BoardCommandApi({
         getCanvas: () => this.canvas,
-        boardObjectPolicy: this._boardObjectPolicy,
+        boardKindRegistry: this._kindRegistry,
         buildFormula: boundedBuildFormula || ((spec) => this._buildFormulaFromSemanticSpec(spec)),
         buildPlot: boundedBuildPlot,
         pushHistoryCommand: (command) => this._boardHistory.record(command),
         runWithoutHistory: (callback) => this._boardHistory.runSuspended(callback),
         prepareCreatedObject: (object) => {
-          this._applyBoardDefaultInkToObjectTree(object);
-          applySelectionObjectChrome(object, selectionObjectChromeForBoard(this.boardTheme));
+          this._ink.applyAutoInkToTree(object);
+          this._ink.applyObjectChrome(object);
         },
         afterMutation: () => this.refreshSelectionPanel(),
-        prepareUpdatedObject: (object) => this._syncObjectAutoInk(object, this.boardThemeConfig),
+        prepareUpdatedObject: (object) => this._ink.repaintObject(object),
         isMutationStable: () => this.sessionReady && this._isBoardInteractionStable(),
         getBoardId: () => this.getBoardId(),
         getLayoutSafeArea: () => workspaceSafeArea(this.canvas, this.$el.closest("#app")),
         onCommittedOperation: (effect) => this._boardAnalytics.record(effect, { interactionChannel }),
-        lifecycle: this._boardLifecycle,
+        lifecycle: this.readiness,
         commitGuard,
       });
-      if (!commitGuard) this._boardControllers.set(interactionChannel, controller);
+      if (!commitGuard) this._commandApis.set(interactionChannel, controller);
       return controller;
     },
     _recordUiOperation(effect) {
@@ -480,37 +483,27 @@ export default {
       // or a context switch), clear it so it does not permanently block mutations.
       this._textInsertion?.clearStale();
       if (this._textInsertion?.hasPending() || this._pendingTransform || this._pendingText) return false;
-      if (this._matrixEditing.isEditing()) return false;
+      if (this._matrixCells.isEditing()) return false;
       return !this.canvas.getActiveObject()?.isEditing;
     },
 
-    async bootstrapPersistence({ adoptCurrent = false } = {}) {
-      if (this._persistenceBootstrapped || !this.canvas) return null;
-      const persistence = this._ensurePersistenceService();
-      const record = adoptCurrent
-        ? await persistence.adoptCurrentCanvasAsNewBoard()
-        : await persistence.bootstrap();
-      this._persistenceBootstrapped = true;
+    async bootstrapPersistence(options) {
+      const record = await this._session.load(options);
       this.refreshSelectionPanel();
       return record;
     },
-    /** A consistent, non-mutating snapshot of the current saved board. */
+    /** A snapshot of the saved board, for sharing. Never changes the board. */
     captureBoardDocument() {
-      if (!this._persistenceBootstrapped || !this._isBoardInteractionStable()) {
-        throw new Error('Finish editing before sharing this board.');
-      }
-      return this._ensurePersistenceService().serializeCurrent();
+      return this._session.captureDocument();
     },
-    /** Open a complete shared board as a new local saved document. */
+    /** Opens a complete shared board as a new local board. */
     async bootstrapSharedBoard(document) {
-      if (this._persistenceBootstrapped || !this.canvas) throw new Error('Board is already loaded.');
-      const record = await this._ensurePersistenceService().importSharedBoard(document);
-      this._persistenceBootstrapped = true;
+      const record = await this._session.loadShared(document);
       this.refreshSelectionPanel();
       return record;
     },
-    async flushPersistence() {
-      return this._persistence?.flush();
+    flushPersistence() {
+      return this._session.flush();
     },
     fitToContainer(canvas) {
       canvas.style.width = "100%";
@@ -518,56 +511,23 @@ export default {
       canvas.width = canvas.offsetWidth;
       canvas.height = canvas.offsetHeight;
     },
-    setBackgroundPattern() {
-      this.canvas.backgroundColor = createBoardGridPattern(this.boardThemeConfig);
-      this.canvas.renderAll();
-    },
-    /**
-     * Recolor every object authored with the board default ink to the given board
-     * theme. Objects without the AUTO ink mode (explicit user colors, imported
-     * documents) are left untouched, and no history entry is pushed.
-     * Walks into permanent Groups (and ActiveSelection) so stamp kits follow theme.
-     */
-    _syncObjectAutoInk(object, config) {
-      syncObjectAutoInk(object, config, {
-        formulaRenderer: this._formulaRenderer,
-        objectPolicy: this._boardObjectPolicy,
-      });
-    },
-    syncAutoInk(config) {
-      const services = { formulaRenderer: this._formulaRenderer, boardObjectPolicy: this._boardObjectPolicy };
-      this.canvas.forEachObject((object) => applyBoardTheme(object, config, services));
-    },
     markPathInk({ path }) {
       if (!path) return;
       path.mathboardInkMode = this.inkMode;
     },
     configureObjectRendering({ target }) {
-      configureStrokeRendering(target, this._boardObjectPolicy);
+      configureStrokeRendering(target, this._kindRegistry);
     },
     configureObjectHitTesting({ target }) {
       // Formulas, plots and text retain their bounding-box editing behavior.
-      if (this._boardObjectPolicy.isPath(target)
-        || this._boardObjectPolicy.isShape(target)
-        || this._boardObjectPolicy.isBoardGroup(target)) {
+      if (this._kindRegistry.isPath(target)
+        || this._kindRegistry.isShape(target)
+        || this._kindRegistry.isBoardGroup(target)) {
         target.perPixelTargetFind = true;
       }
     },
-    applyBrushColor() {
-      if (this.canvas?.freeDrawingBrush) {
-        this.canvas.freeDrawingBrush.color = this.activeInk;
-      }
-    },
-    applyBrushLineStyle() {
-      const brush = this.canvas?.freeDrawingBrush;
-      if (!brush) return;
-      const { strokeWidth, strokeDashArray } = strokeStyleProps(this.lineStyle);
-      brush.width = strokeWidth;
-      // The brush keeps round caps, so dotted strokes draw as dots.
-      brush.strokeDashArray = strokeDashArray;
-    },
     restyleSelection(change) {
-      return this._selectionMutations.restyle(change);
+      return this._selectionEditor.restyle(change);
     },
     createEvents() {
       CANVAS_EVENTS.forEach((event) => {
@@ -576,34 +536,7 @@ export default {
       });
     },
     updateCanvasSize() {
-      if (!this.canvas || !this.$refs.boardRoot) return;
-      // Measure the actual drawing viewport; pinning may resize it without window.resize.
-      const { width, height } = this.$refs.boardRoot.getBoundingClientRect();
-      const nextWidth = Math.max(1, Math.round(width));
-      const nextHeight = Math.max(1, Math.round(height));
-      const previousWidth = this.canvas.getWidth();
-      if (previousWidth === nextWidth && this.canvas.getHeight() === nextHeight) return;
-      this.windowWidth = nextWidth;
-      this.windowHeight = nextHeight;
-      // Fabric 7 removed setWidth/setHeight; use setDimensions.
-      this.canvas.setDimensions({ width: nextWidth, height: nextHeight });
-      if (nextWidth !== previousWidth && (this.sidebarPinned || this._wasSidebarPinned)) {
-        // Keep the same scene point at the horizontal center as the usable
-        // viewport grows/shrinks. Scene objects, zoom and history stay intact.
-        const vpt = this.canvas.viewportTransform.slice();
-        vpt[4] += (nextWidth - previousWidth) / 2;
-        this.canvas.setViewportTransform(vpt);
-      }
-      this._wasSidebarPinned = this.sidebarPinned;
-      this.canvas.renderAll();
-      this.canvas.calcOffset();
-      this.refreshSelectionPanel();
-    },
-    getWindowWidth() {
-      this.updateCanvasSize();
-    },
-    getWindowHeight() {
-      this.updateCanvasSize();
+      this._viewport?.resize();
     },
     setObjectsSelectable(selectable) {
       this.canvas.forEachObject((obj) => {
@@ -623,173 +556,30 @@ export default {
       if (tool) tool.applyCursor();
       else this.setCursor(CURSOR_TYPES.default, CURSOR_TYPES.move);
     },
-    /**
-     * Selection outline and handles follow the board theme. Object ink is not
-     * part of this patch, and the command log is not touched.
-     */
-    applySelectionChrome() {
-      if (!this.canvas) return;
-      const chrome = selectionChromeForBoard(this.boardTheme);
-      const {
-        selectionColor,
-        selectionBorderColor,
-        selectionLineWidth,
-        selectionDashArray,
-      } = chrome;
-      const objectChrome = selectionObjectChromeForBoard(this.boardTheme);
-      Object.assign(InteractiveFabricObject.ownDefaults, objectChrome);
-      this.canvas.selectionColor = selectionColor;
-      this.canvas.selectionBorderColor = selectionBorderColor;
-      this.canvas.selectionLineWidth = selectionLineWidth;
-      this.canvas.selectionDashArray = selectionDashArray;
-
-      this._boardHistory.setSuspended(true);
-      try {
-        this.canvas.forEachObject((obj) => applySelectionObjectChrome(obj, objectChrome));
-        const active = this.canvas.getActiveObject();
-        if (active?.isType?.("ActiveSelection")) {
-          applySelectionObjectChrome(active, objectChrome);
-        }
-      } finally {
-        this._boardHistory.setSuspended(false);
-      }
-      this.canvas.requestRenderAll();
-    },
-    _panelAllowed() {
+    _selectionPanelAllowed() {
       if (this.selectionPanelSuspended || this._selectionGesture || this._panGesture?.isActive()
         || this._touchNavigation?.isActive()) return false;
       return this.selectedTool === "select" || this.selectedTool === "pan";
     },
     _hideSelectionPanel() {
-      if (!this.selectionPanel.visible) return;
-      this.selectionPanel = {
-        ...this.selectionPanel,
-        visible: false,
-        actions: [],
-      };
-    },
-    _selectionClientBox(active) {
-      const canvasEl = this.canvas?.upperCanvasEl;
-      if (!active || !canvasEl) return null;
-      const scene = sceneBoxToViewport(active.getBoundingRect(), this.canvas.viewportTransform);
-      if (!scene) return null;
-      const bounds = canvasEl.getBoundingClientRect();
-      const logicalW = this.canvas.getWidth() || bounds.width;
-      const logicalH = this.canvas.getHeight() || bounds.height;
-      const scaleX = logicalW ? bounds.width / logicalW : 1;
-      const scaleY = logicalH ? bounds.height / logicalH : 1;
-      return {
-        left: bounds.left + scene.left * scaleX,
-        top: bounds.top + scene.top * scaleY,
-        width: scene.width * scaleX,
-        height: scene.height * scaleY,
-      };
+      this._selectionPanel.hide();
     },
     refreshSelectionPanel() {
-      if (!this.canvas || !this._panelAllowed()) {
-        this._hideSelectionPanel();
-        return;
-      }
-      const active = this.canvas.getActiveObject();
-      if (!active || active.isEditing) {
-        this._hideSelectionPanel();
-        return;
-      }
-      const meta = selectionMeta(active);
-      const overlay = this.$refs.selectionOverlay;
-      const client = this._selectionClientBox(active);
-      if (!meta.hasSelection || !overlay || !client) {
-        this._hideSelectionPanel();
-        return;
-      }
-      const overlayBounds = overlay.getBoundingClientRect();
-      const position = selectionPanelPosition({
-        frame: {
-          left: client.left - overlayBounds.left,
-          top: client.top - overlayBounds.top,
-          width: client.width,
-          height: client.height,
-        },
-        viewport: { left: 0, top: 0, width: overlayBounds.width, height: overlayBounds.height },
-        panel: panelSize(meta.actions.length),
-      });
-      if (!position) {
-        this._hideSelectionPanel();
-        return;
-      }
-      const next = {
-        visible: true,
-        x: position.x,
-        y: position.y,
-        placement: position.placement,
-        selectionType: meta.selectionType,
-        selectionCount: meta.selectionCount,
-        actions: meta.actions,
-        matrix: meta.matrix || null,
-      };
-      const prev = this.selectionPanel;
-      const same = prev.visible === next.visible
-        && prev.x === next.x
-        && prev.y === next.y
-        && prev.placement === next.placement
-        && prev.selectionType === next.selectionType
-        && prev.selectionCount === next.selectionCount
-        && prev.actions.join() === next.actions.join()
-        && JSON.stringify(prev.matrix || null) === JSON.stringify(next.matrix);
-      if (!same) this.selectionPanel = next;
-    },
-    _clearGeometryEditing() {
-      const previous = this._geometryEditing;
-      if (!previous) return;
-      const { object, controls, hadOwnControls, hasBorders } = previous;
-      if (hadOwnControls) object.controls = controls;
-      else delete object.controls;
-      object.hasBorders = hasBorders;
-      // Fabric keeps cached hit regions (oCoords) keyed by the control names.
-      // Restore those regions together with the original controls.
-      object.setCoords();
-      this._geometryEditing = null;
-      // The old endpoint controls may still be painted on the upper canvas.
-      // Keep visual controls and hit regions in sync immediately.
-      this.canvas?.requestRenderAll();
-    },
-    _syncGeometryEditing() {
-      const active = this.canvas?.getActiveObject();
-      // Line and Arrow share the controls; only their intrinsic geometry differs.
-      const adapter = active?.isType?.('Line') ? lineGeometryAdapter
-        : active?.mathboardShapeType === 'arrow' ? arrowGeometryAdapter : null;
-      const editable = this.selectedTool === 'select'
-        && adapter
-        && this.canvas.getObjects().includes(active)
-        && this.canvas.getActiveObjects().length === 1 ? active : null;
-      if (this._geometryEditing?.object === editable) return;
-      this._clearGeometryEditing();
-      if (!editable) return;
-      this._geometryEditing = {
-        object: editable,
-        controls: editable.controls,
-        hadOwnControls: Object.prototype.hasOwnProperty.call(editable, 'controls'),
-        hasBorders: editable.hasBorders,
-      };
-      editable.controls = geometryControls(adapter);
-      editable.hasBorders = false;
-      // Rebuild oCoords before the next hit test: stale native keys crash findControl.
-      editable.setCoords();
-      this.canvas.requestRenderAll();
+      this._selectionPanel.refresh();
     },
     onSelectionChanged() {
       // Preserve PR #85: ActiveSelection is a transient wrapper, not a canvas object.
       // Apply native selection chrome (including side-control visibility) on selection.
       const active = this.canvas?.getActiveObject();
       if (active) {
-        applySelectionObjectChrome(active, selectionObjectChromeForBoard(this.boardTheme));
+        this._ink.applyObjectChrome(active);
       }
-      this._syncGeometryEditing();
+      this._endpointHandles.sync();
       this.emitSelectionColor();
       this.refreshSelectionPanel();
     },
     onSelectionCleared() {
-      this._syncGeometryEditing();
+      this._endpointHandles.sync();
       this.refreshSelectionPanel();
     },
     onPencilPointerDown() {
@@ -805,37 +595,23 @@ export default {
       this.refreshSelectionPanel();
     },
     onSelectionAction(actionId) {
-      if (!this._boardLifecycle.isReady()) return;
-      if (actionId === ACTION_DELETE) {
-        this.deleteSelection();
-        this.$nextTick(() => this._focusBoard());
-        return;
-      }
-      if (actionId === ACTION_DUPLICATE) {
-        this.duplicateSelection();
-        return;
-      }
-      if (actionId === ACTION_GROUP) {
-        this.groupSelection();
-        return;
-      }
-      if (actionId === ACTION_UNGROUP) {
-        this.ungroupSelection();
-        return;
-      }
-      if (actionId === ACTION_EDIT) {
-        this.editSelection();
-        return;
-      }
-      if (actionId === ACTION_SAVE_STAMP) {
-        this.$emit('save-stamp');
-        return;
-      }
-      if (actionId === ACTION_IMAGE_LOCK || actionId === ACTION_IMAGE_UNLOCK) {
-        this.setSelectedImageLocked(actionId === ACTION_IMAGE_LOCK);
-        return;
-      }
-      this._matrixEditing.onAction(actionId);
+      if (!this.readiness.isReady()) return;
+      const actions = {
+        [ACTION_DELETE]: () => {
+          this.deleteSelection();
+          this.$nextTick(() => this._focusBoard());
+        },
+        [ACTION_DUPLICATE]: () => this.duplicateSelection(),
+        [ACTION_GROUP]: () => this.groupSelection(),
+        [ACTION_UNGROUP]: () => this.ungroupSelection(),
+        [ACTION_EDIT]: () => this.editSelection(),
+        [ACTION_SAVE_STAMP]: () => this.$emit('save-stamp'),
+        [ACTION_IMAGE_LOCK]: () => this.setSelectedImageLocked(true),
+        [ACTION_IMAGE_UNLOCK]: () => this.setSelectedImageLocked(false),
+      };
+      // Anything else is a matrix action (add row, delete column...).
+      const run = actions[actionId] ?? (() => this._matrixCells.onAction(actionId));
+      run();
     },
     _focusBoard() {
       const root = this.$refs.boardRoot;
@@ -850,7 +626,7 @@ export default {
       // proxied objects (visible jump on Cmd/Ctrl+A).
       // Locked pictures stay out of Select all, like out of a selection box.
       const objects = this.canvas.getObjects().map((object) => toRaw(object))
-        .filter((object) => !(this._boardObjectPolicy.isImage(object) && object.mathboardLocked));
+        .filter((object) => !(this._kindRegistry.isImage(object) && object.mathboardLocked));
       if (!objects.length) return false;
 
       this.canvas.discardActiveObject();
@@ -885,59 +661,23 @@ export default {
       return committed;
     },
     _boardImageCanChangeLock(object, locked) {
-      return Boolean(object && this._boardLifecycle.isReady()
-        && this._boardObjectPolicy.isImage(object)
+      return Boolean(object && this.readiness.isReady()
+        && this._kindRegistry.isImage(object)
         && Boolean(object.mathboardLocked) !== Boolean(locked));
     },
-    /**
-     * Put a prepared picture ({ src, width, height } in pixels) on the board,
-     * centred in view at a readable size and selected. One Undo step.
-     * @returns {Promise<{ ok: true, object: object } | { ok: false, message: string }>}
-     */
-    async insertImage(picture) {
-      if (!this.canvas || !this._boardLifecycle.isReady()) {
-        return { ok: false, message: "Board is not ready." };
-      }
-      const canvas = this.canvas;
-      const lease = this._boardLifecycle.capture();
-      let object;
-      try {
-        object = await buildImageObject({ type: 'image', src: picture.src, width: picture.width, height: picture.height });
-      } catch (error) {
-        console.error("insertImage failed", error);
-        return { ok: false, message: "This picture could not be shown on the board." };
-      }
-      if (this.canvas !== canvas || !this._boardLifecycle.assertCurrent(lease)) {
-        return { ok: false, message: "Board is not ready." };
-      }
-      const zoom = canvas.getZoom() || 1;
-      const scale = fitImageScale(picture, {
-        viewWidth: canvas.getWidth() / zoom,
-        viewHeight: canvas.getHeight() / zoom,
-      });
-      const center = this._viewportCenterScenePoint();
-      object.set({ scaleX: scale, scaleY: scale, left: center.x, top: center.y, originX: 'center', originY: 'center' });
-      applySelectionObjectChrome(object, selectionObjectChromeForBoard(this.boardTheme));
-      object.selectable = this.selectedTool === 'select' || this.selectedTool === 'pan';
-      object.setCoords();
-      canvas.add(object);
-      if (!this._recordAdd(object)) return { ok: false, message: "The picture could not be added." };
-      if (object.selectable) canvas.setActiveObject(object);
-      this._presentAfterUiCommit(() => {
-        canvas.requestRenderAll();
-        this.refreshSelectionPanel();
-      });
-      return { ok: true, object };
+    /** Adds a picture (one undo step). */
+    insertImage(picture) {
+      return this._insertion.insertImage(picture);
     },
     async duplicateSelection() {
-      const changed = await this._selectionMutations.duplicate();
+      const changed = await this._selectionEditor.duplicate();
       if (changed) this.refreshSelectionPanel();
       return changed;
     },
     editSelection() {
       const active = this.canvas?.getActiveObject();
-      if (this._boardObjectPolicy.isPlot(active)) { this.requestPlotEdit(active); return; }
-      if (!active || active.isEditing || !this._boardObjectPolicy.isFormula(active)) return;
+      if (this._kindRegistry.isPlot(active)) { this.requestPlotEdit(active); return; }
+      if (!active || active.isEditing || !this._kindRegistry.isFormula(active)) return;
       this.$emit("edit-formula", {
         latex: active.latex,
         position: { x: active.left, y: active.top },
@@ -947,167 +687,15 @@ export default {
     isBoardEmpty() {
       return !this.canvas || this.canvas.getObjects().length === 0;
     },
-    _viewportCenterScenePoint() {
-      const vpt = this.canvas.viewportTransform;
-      const width = this.canvas.getWidth();
-      const height = this.canvas.getHeight();
-      return {
-        x: (width / 2 - vpt[4]) / vpt[0],
-        y: (height / 2 - vpt[5]) / vpt[3],
-      };
-    },
     async _buildFormulaFromSemanticSpec(spec) {
       return buildFormulaFromSemanticSpec(spec, {
         defaultInk: this.boardThemeConfig.defaultInk,
         render: ({ latex, position, ink }) => this._buildFormulaObject({ latex, ink }, position),
       });
     },
-    async _materializeStamp(encoded) {
-      const doc = decodeStampString(encoded);
-      return materializeStampDocument(doc, {
-        buildFormula: (spec) => this._buildFormulaFromSemanticSpec(spec),
-      });
-    },
-    _wrapAsStampGroup(objects) {
-      // A Formula may be implemented as a Fabric Group; only semantic Board Groups
-      // count as an existing Stamp wrapper.
-      const root = resolveStampRoot(objects, {
-        isBoardGroup: (object) => this._boardObjectPolicy.isBoardGroup(object),
-        wrap: (members) => new Group(members, {
-          subTargetCheck: false,
-          interactive: false,
-        }),
-      });
-
-      // A formula-only Stamp has a technical wrapper Group. Fabric does not include
-      // child padding in the parent's selection box, so mirror the Formula runtime
-      // padding onto the root without persisting it in the Stamp payload.
-      if (this._boardObjectPolicy.isBoardGroup(root)) {
-        const members =
-          typeof root.getObjects === "function" ? root.getObjects() : [];
-        if (
-          members.length === 1
-          && this._boardObjectPolicy.isFormula(members[0])
-        ) {
-          root.set("padding", members[0].padding ?? 0);
-        }
-      }
-
-      return root;
-    },
-    _placeGroupAtViewportCenter(group) {
-      const center = this._viewportCenterScenePoint();
-      group.set({
-        left: center.x,
-        top: center.y,
-        originX: "center",
-        originY: "center",
-      });
-      group.setCoords();
-    },
-    /**
-     * Native kits mark ink as AUTO. Apply the board default ink so stamps
-     * follow the theme Main color instead of baked placeholder hex values.
-     * Explicit FIXED colors from imported stamps are left alone.
-     */
-    _applyBoardDefaultInkToObjectTree(root) {
-      if (!root) return;
-      const ink = this.boardThemeConfig.defaultInk;
-      const walk = (object) => {
-        if (!object) return;
-
-        if (this._boardObjectPolicy.isPlot(object)) {
-          object.applyTheme(this.boardThemeConfig);
-          return;
-        }
-        if (this._boardObjectPolicy.isMatrix(object)) {
-          if (object.mathboardInkMode !== INK_MODE_FIXED) {
-            object.mathboardInkMode = INK_MODE_AUTO;
-            object.applyInk(ink);
-          }
-          return;
-        }
-        if (this._boardObjectPolicy.isFormula(object)) {
-          if (object.mathboardInkMode !== INK_MODE_FIXED) {
-            object.mathboardInkMode = INK_MODE_AUTO;
-            this._formulaRenderer.syncInk(object, this.boardThemeConfig);
-          }
-          return;
-        }
-
-        if (this._boardObjectPolicy.isBoardGroup(object)) {
-          const members = typeof object.getObjects === "function" ? object.getObjects() : [];
-          members.forEach(walk);
-          return;
-        }
-
-        if (object.mathboardInkMode === INK_MODE_FIXED) return;
-
-        const extended = extendedShapeInkPatch(object, ink);
-        if (extended) {
-          object.set({ ...extended, mathboardInkMode: INK_MODE_AUTO });
-          return;
-        }
-        if (object.isType?.(...STROKE_INK_TYPES)) {
-          const patch = { stroke: ink, mathboardInkMode: INK_MODE_AUTO };
-          if (
-            object.isType("Circle")
-            && object.fill
-            && object.fill !== "transparent"
-          ) {
-            patch.fill = ink;
-          }
-          object.set(patch);
-          return;
-        }
-        if (object.isType?.(...FILL_INK_TYPES)) {
-          object.set({ fill: ink, mathboardInkMode: INK_MODE_AUTO });
-        }
-      };
-      walk(root);
-    },
-    /**
-     * Insert a stamp without clearing the board. One history `add` for the group.
-     * @returns {Promise<{ ok: true, group: object } | { ok: false, message: string }>}
-     */
-    async insertStamp(encoded, { at = null } = {}) {
-      if (!this.canvas || !this._boardLifecycle.isReady()) {
-        return { ok: false, message: "Board is not ready." };
-      }
-      const canvas = this.canvas;
-      const lease = this._boardLifecycle.capture();
-      let objects;
-      try {
-        objects = await this._materializeStamp(encoded);
-      } catch (error) {
-        const message = error instanceof StampError
-          ? error.message
-          : "Could not recreate stamp objects.";
-        console.error("insertStamp failed", error);
-        return { ok: false, message };
-      }
-      if (this.canvas !== canvas || !this._boardLifecycle.assertCurrent(lease)) {
-        return { ok: false, message: "Board is not ready." };
-      }
-
-      const group = this._wrapAsStampGroup(objects);
-      regenerateMathBoardObjectIds(group);
-      this._applyBoardDefaultInkToObjectTree(group);
-      if (at) {
-        group.set({ left: at.x, top: at.y, originX: "center", originY: "center" });
-        group.setCoords();
-      } else {
-        this._placeGroupAtViewportCenter(group);
-      }
-      this.canvas.add(group);
-      this.canvas.setActiveObject(group);
-      if (!this._recordAdd(group)) return { ok: false, message: "Stamp could not be committed." };
-      this._recordUiOperation({ kind: 'create', objectKinds: ['stamp'] });
-      this._presentAfterUiCommit(() => {
-        this.canvas.requestRenderAll();
-        this.refreshSelectionPanel();
-      });
-      return { ok: true, group };
+    /** Adds a stamp at `at` or the view centre (one undo step). */
+    insertStamp(encoded, options) {
+      return this._insertion.insertStamp(encoded, options);
     },
     _resetHistory() {
       this._boardHistory.reset();
@@ -1128,47 +716,9 @@ export default {
       this._resetHistory();
       this.refreshSelectionPanel();
     },
-    /**
-     * Clear the board, reset history, then insert a stamp (template / URL).
-     * Materializes before clearing so a failed stamp leaves the board intact.
-     */
-    async bootstrapFromStamp(encoded) {
-      if (!this.canvas || !this._boardLifecycle.isReady()) {
-        return { ok: false, message: "Board is not ready." };
-      }
-      return this._boardLifecycle.transition(async (token) => {
-        const canvas = this.canvas;
-        let objects;
-        try {
-          objects = await this._materializeStamp(encoded);
-        } catch (error) {
-          const message = error instanceof StampError
-            ? error.message
-            : "Could not recreate stamp objects.";
-          console.error("bootstrapFromStamp failed", error);
-          return { ok: false, message };
-        }
-        if (this.canvas !== canvas || !this._boardLifecycle.assertTransition(token)) {
-          return { ok: false, message: "Board is not ready." };
-        }
-
-        this._clearBoardContents();
-        const group = this._wrapAsStampGroup(objects);
-        regenerateMathBoardObjectIds(group);
-        this._applyBoardDefaultInkToObjectTree(group);
-        this._placeGroupAtViewportCenter(group);
-        this.canvas.add(group);
-        this.canvas.setActiveObject(group);
-        if (!this._recordAdd(group, { transitionToken: token })) {
-          return { ok: false, message: "Stamp could not be committed." };
-        }
-        this._recordUiOperation({ kind: 'create', objectKinds: ['stamp_template'] });
-        this._presentAfterUiCommit(() => {
-          this.canvas.requestRenderAll();
-          this.refreshSelectionPanel();
-        });
-        return { ok: true, group };
-      });
+    /** Replaces the board with a stamp (templates, `#s=` links) and resets history. */
+    bootstrapFromStamp(encoded) {
+      return this._insertion.replaceBoardWithStamp(encoded);
     },
     exportSelectionToStamp() {
       if (!this.canvas) {
@@ -1184,19 +734,18 @@ export default {
       return encodeObjectsAsStamp(sources);
     },
     groupSelection() {
-      const changed = this._selectionMutations.group();
+      const changed = this._selectionEditor.group();
       if (changed) {
         this._presentAfterUiCommit(() => this.refreshSelectionPanel());
       }
       return changed;
     },
     ungroupSelection() {
-      const changed = this._selectionMutations.ungroup();
+      const changed = this._selectionEditor.ungroup();
       if (changed) {
         this._presentAfterUiCommit(() => {
           const objects = this.canvas.getActiveObjects();
-          const chrome = selectionObjectChromeForBoard(this.boardTheme);
-          objects.forEach((object) => applySelectionObjectChrome(object, chrome));
+          objects.forEach((object) => this._ink.applyObjectChrome(object));
           this.refreshSelectionPanel();
         });
       }
@@ -1216,7 +765,7 @@ export default {
     async _buildFormulaObject(formulaData, position) {
       this._pendingFormulaRenders += 1;
       try {
-        return await this._formulaRenderer.render({
+        return await this.formulaRenderer.render({
           latex: formulaData.latex,
           html: formulaData.html,
           position,
@@ -1230,20 +779,11 @@ export default {
         this._pendingFormulaRenders -= 1;
       }
     },
-    /** Portable stamp string for a built-in kit or a custom stamp id. */
-    stampEncoding(id) {
-      if (isCustomStampId(id)) {
-        const entry = customStampLibrary.get(id);
-        if (!entry) throw new Error("This stamp was deleted.");
-        return entry.encoded;
-      }
-      return getKitById(id);
-    },
     /** Shortcut insertion: under the pointer when it is on the board, else at the view centre. */
     async insertCustomStamp(id) {
       let encoded;
       try {
-        encoded = this.stampEncoding(id);
+        encoded = resolveStampEncoding(id);
       } catch (error) {
         return { ok: false, message: error.message };
       }
@@ -1255,44 +795,44 @@ export default {
       const point = opt.scenePoint || this.canvas.getScenePoint(opt.e);
       this._stampPlacing = true;
       try {
-        this.$emit('stamp-placed', await this.insertStamp(this.stampEncoding(this.selectedKit), { at: point }));
+        this.$emit('stamp-placed', await this.insertStamp(resolveStampEncoding(this.selectedKit), { at: point }));
       } catch (error) {
         this.$emit('stamp-placed', { ok: false, message: error?.message || 'Unknown kit.' });
       } finally {
         this._stampPlacing = false;
       }
     },
-    // Matrix tool and cell editing live in MatrixEditingController; these are
+    // Matrix tool and cell editing live in MatrixCellController; these are
     // the entry points the template, App and tests use.
     onMatrixToolPointerDown(opt) {
-      return this._matrixEditing.onToolPointerDown(opt);
+      return this._matrixCells.onToolPointerDown(opt);
     },
     openMatrixCellEditor(object, row, col) {
-      return this._matrixEditing.openCell(object, row, col);
+      return this._matrixCells.openCell(object, row, col);
     },
     commitMatrixCell(direction) {
-      return this._matrixEditing.commitCell(direction);
+      return this._matrixCells.commitCell(direction);
     },
     cancelMatrixCell() {
-      this._matrixEditing.cancelCell();
+      this._matrixCells.cancelCell();
     },
     isMatrixCellEditing() {
-      return this._matrixEditing.isEditing();
+      return this._matrixCells.isEditing();
     },
     onMatrixCellKeydown(event) {
-      this._matrixEditing.onCellKeydown(event);
+      this._matrixCells.onCellKeydown(event);
     },
     onMatrixCellBlur() {
-      this._matrixEditing.onCellBlur();
+      this._matrixCells.onCellBlur();
     },
     convertMatrixToFormula(object) {
-      return this._matrixEditing.convertToFormula(object);
+      return this._matrixCells.convertToFormula(object);
     },
     requestPlotEdit(object) {
       this.$emit('edit-plot', { spec: plotSemanticProps(object.plotSpec), id: getMathBoardObjectId(object) });
     },
     async savePlot(spec, id, position) {
-      const controller = this._ensureBoardController('ui');
+      const controller = this._ensureCommandApi('ui');
       const props = plotSemanticProps(spec);
       if (id) return controller.update(id, props, { select: true });
       if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.y)) {
@@ -1311,7 +851,7 @@ export default {
     },
     async addFormulaToCanvas(formulaData, position) {
       try {
-        await this._ensureBoardController('ui').create({
+        await this._ensureCommandApi('ui').create({
           type: 'formula',
           latex: formulaData.latex,
           left: position.x,
@@ -1319,7 +859,7 @@ export default {
           ...this.creationInk('formula'),
         }, { select: true });
       } catch (error) {
-        if (error.code === BOARD_CONTROLLER_ERROR_CODES.FORMULA_RENDER_FAILED) {
+        if (error.code === BOARD_COMMAND_API_ERROR_CODES.FORMULA_RENDER_FAILED) {
           trackEvent(ANALYTICS_EVENTS.FORMULA_RENDER_FAILED, {
             mode: ANALYTICS_FORMULA_MODES.CREATE,
           });
@@ -1332,11 +872,11 @@ export default {
       existing = toRaw(existing);
       if (!existing || !this.canvas) return false;
       try {
-        await this._ensureBoardController('ui').update(getMathBoardObjectId(existing), {
+        await this._ensureCommandApi('ui').update(getMathBoardObjectId(existing), {
           latex: formulaData.latex,
         });
       } catch (error) {
-        if (error.code === BOARD_CONTROLLER_ERROR_CODES.FORMULA_RENDER_FAILED) {
+        if (error.code === BOARD_COMMAND_API_ERROR_CODES.FORMULA_RENDER_FAILED) {
           trackEvent(ANALYTICS_EVENTS.FORMULA_RENDER_FAILED, {
             mode: ANALYTICS_FORMULA_MODES.EDIT,
           });
@@ -1366,15 +906,15 @@ export default {
     async acceptTexify({ ids, latex, bounds }) {
       let result;
       try {
-        result = await this._ensureBoardController('ui').replaceWithFormula(ids, { type: 'formula', latex }, {
+        result = await this._ensureCommandApi('ui').replaceWithFormula(ids, { type: 'formula', latex }, {
           fit: { box: bounds, minScale: 0.5, maxScale: 3 },
         });
       } catch (error) {
-        if (error.code === BOARD_CONTROLLER_ERROR_CODES.FORMULA_RENDER_FAILED) {
+        if (error.code === BOARD_COMMAND_API_ERROR_CODES.FORMULA_RENDER_FAILED) {
           trackEvent(ANALYTICS_EVENTS.FORMULA_RENDER_FAILED, { mode: ANALYTICS_FORMULA_MODES.CREATE });
           throw new Error('This LaTeX could not be rendered. Edit it and try again.', { cause: error });
         }
-        if (error.code === BOARD_CONTROLLER_ERROR_CODES.OBJECT_NOT_FOUND) {
+        if (error.code === BOARD_COMMAND_API_ERROR_CODES.OBJECT_NOT_FOUND) {
           throw new Error('Some of the selected handwriting is gone. Cancel and select it again.', { cause: error });
         }
         throw new Error('The board changed while the formula was being placed. Try again.', { cause: error });
@@ -1414,11 +954,11 @@ export default {
      * drag coalesces into one history entry; a swatch click is its own undo step.
      */
     recolorSelection(color, options = {}) {
-      return this._selectionMutations.recolor(color, options);
+      return this._selectionEditor.recolor(color, options);
     },
 
     deleteSelection() {
-      const removed = this._selectionMutations.delete();
+      const removed = this._selectionEditor.delete();
       if (!removed.length) return;
       this._presentAfterUiCommit(() => {
         this.refreshSelectionPanel();
@@ -1480,7 +1020,7 @@ export default {
       // use a hit object skip it, so pen moves stay cheap on big boards.
       this.canvas.skipTargetFind = tool ? !tool.findsTargets : false;
       this.applyToolCursor(newTool);
-      this._syncGeometryEditing();
+      this._endpointHandles.sync();
       this.refreshSelectionPanel();
     },
     cancelTransientAction() {
@@ -1490,24 +1030,21 @@ export default {
       if (this._cancelGeometryTransform()) return true;
       return this.clearSelection();
     },
-    _recordAdd(object, { transitionToken = null } = {}) {
+    /**
+     * Commits an object that is already on the canvas (pen stroke, shape,
+     * text, stamp, picture) as one undo step; takes it off again if the board
+     * isn't accepting changes or history refuses it.
+     */
+    _commitAdded(object, { effect, present, transitionToken = null } = {}) {
       if (!object || !this.canvas) return false;
       this._ensureObjectId(object);
-      const index = this.canvas.getObjects().indexOf(object);
-      if (index < 0) return false;
-      let committed = false;
-      if (this._boardLifecycle.isReady() || this._boardLifecycle.assertTransition(transitionToken)) {
-        try {
-          committed = this._boardHistory.record({ type: 'add', object, index }) === true;
-        } catch (error) {
-          console.error('Board object could not be recorded.', error);
-        }
+      if (!this.readiness.isReady() && !this.readiness.assertTransition(transitionToken)) {
+        if (this.canvas.getActiveObjects().includes(object)) this.canvas.discardActiveObject();
+        this.canvas.remove(object);
+        this.canvas.requestRenderAll();
+        return false;
       }
-      if (committed) return true;
-      if (this.canvas.getActiveObjects().includes(object)) this.canvas.discardActiveObject();
-      this.canvas.remove(object);
-      this.canvas.requestRenderAll();
-      return false;
+      return this._committer.commitAdded(this.canvas, object, { effect, present });
     },
     _runHistory(direction) {
       if (!this.canvas) return null;
@@ -1517,7 +1054,7 @@ export default {
       return command;
     },
     undo() {
-      if (!this._boardLifecycle.isReady()) return;
+      if (!this.readiness.isReady()) return;
       const command = this._runHistory('undo');
       if (!command) return;
       this._recordUiOperation({ kind: 'undo', commandType: command.type });
@@ -1526,7 +1063,7 @@ export default {
       }
     },
     redo() {
-      if (!this._boardLifecycle.isReady()) return;
+      if (!this.readiness.isReady()) return;
       const command = this._runHistory('redo');
       if (!command) return;
       this._recordUiOperation({ kind: 'redo', commandType: command.type });
@@ -1536,9 +1073,7 @@ export default {
     },
     onPathCreated({ path }) {
       this._pencilGesture = false;
-      if (this._recordAdd(path)) {
-        this._recordUiOperation({ kind: 'create', objectKinds: ['path'] });
-      }
+      this._commitAdded(path, { effect: { kind: 'create', objectKinds: ['path'] } });
     },
     onBeforeTransform({ transform }) {
       if (!this._selectionGesture) {
@@ -1607,63 +1142,23 @@ export default {
       }
     },
     onWheelZoom(event) {
-      if (!this.sessionReady || !this.canvas) return;
-      // Capture native wheel events on the board root, preventing page scroll
-      // while zooming. Fabric owns the canvas viewport transform.
-      event.preventDefault();
-      event.stopPropagation();
-      const currentZoom = this.canvas.getZoom();
-      const nextZoom = wheelZoomLevel(currentZoom, event.deltaY, event.deltaMode);
-      if (nextZoom === currentZoom) return;
-      this.canvas.zoomToPoint(this.canvas.getViewportPoint(event), nextZoom);
-      this.canvas.requestRenderAll();
-      this.refreshSelectionPanel();
-      this.$emit('zoom-changed', nextZoom);
+      this._viewport.zoomWithWheel(event);
     },
     zoomIn() {
-      const currentZoom = this.canvas.getZoom();
-      const newZoom = currentZoom * 1.1;
-      if (newZoom > 5) return; // Limite massimo di zoom
-      this.canvas.setZoom(newZoom);
-      this.canvas.requestRenderAll();
-      this.refreshSelectionPanel();
+      this._viewport.zoomIn();
     },
     zoomOut() {
-      const currentZoom = this.canvas.getZoom();
-      const newZoom = currentZoom / 1.1;
-      if (newZoom < 0.1) return; // Limite minimo di zoom
-      this.canvas.setZoom(newZoom);
-      this.canvas.requestRenderAll();
-      this.refreshSelectionPanel();
+      this._viewport.zoomOut();
     },
     resetZoom() {
-      this.canvas.setZoom(1);
-      this.canvas.viewportTransform[4] = 0; // Reset pan X
-      this.canvas.viewportTransform[5] = 0; // Reset pan Y
-      this.canvas.requestRenderAll();
-      this.refreshSelectionPanel();
+      this._viewport.reset();
     },
     getZoom() {
-      return this.canvas.getZoom();
+      return this._viewport.getZoom();
     },
-    initializeBrush() {
-      const brush = new PencilBrush(this.canvas);
-      // Explicit palette ink wins; otherwise new strokes follow the board theme.
-      brush.color = this.activeInk;
-      brush.width = DEFAULT_BRUSH_CONFIG.width;
-      brush.shadow = new Shadow({
-        blur: DEFAULT_BRUSH_CONFIG.shadowBlur,
-        offsetX: DEFAULT_BRUSH_CONFIG.shadowOffsetX,
-        offsetY: DEFAULT_BRUSH_CONFIG.shadowOffsetY,
-        affectStroke: true,
-        color: DEFAULT_BRUSH_CONFIG.shadowColor,
-      });
-      // Fabric draws a straight line while Shift is held; Shift+pen is the
-      // laser here instead (lines have their own L shortcut).
-      brush.straightLineKey = null;
-      installStrokeSimplification(brush);
-      this.canvas.freeDrawingBrush = brush;
-      this.applyBrushLineStyle();
+    /** True once the Fabric canvas exists (App waits for it before loading a board). */
+    isCanvasReady() {
+      return Boolean(this.canvas);
     },
     setupEventListeners() {
       // Pencil strokes are Path objects built by the brush. "before:path:created"
@@ -1683,9 +1178,9 @@ export default {
       this.canvas.on('selection:cleared', this.onSelectionCleared);
       this.canvas.on('mouse:down', this.onPencilPointerDown);
       this.canvas.on('mouse:up', this.onSelectionPointerUp);
-      this._onMatrixPointerDownBefore = (opt) => this._matrixEditing.onPointerDownBefore(opt);
-      this._onMatrixPointerUp = (opt) => this._matrixEditing.onPointerUp(opt);
-      this._positionMatrixCellEditor = () => this._matrixEditing.positionEditor();
+      this._onMatrixPointerDownBefore = (opt) => this._matrixCells.onPointerDownBefore(opt);
+      this._onMatrixPointerUp = (opt) => this._matrixCells.onPointerUp(opt);
+      this._positionMatrixCellEditor = () => this._matrixCells.positionEditor();
       this.canvas.on('mouse:down:before', this._onMatrixPointerDownBefore);
       this.canvas.on('mouse:up', this._onMatrixPointerUp);
       this.canvas.on('after:render', this._positionMatrixCellEditor);
@@ -1697,18 +1192,18 @@ export default {
         if (target && target.isType(...FILL_INK_TYPES) && target.editable) {
           target.enterEditing();
           target.selectAll();
-        } else if (this._boardObjectPolicy.isPlot(target)) {
+        } else if (this._kindRegistry.isPlot(target)) {
           this.requestPlotEdit(target);
-        } else if (this._boardObjectPolicy.isMatrix(target)) {
-          this._matrixEditing.onDoubleClick(target, opt);
-        } else if (this._boardObjectPolicy.isImage(target) && target.mathboardLocked
+        } else if (this._kindRegistry.isMatrix(target)) {
+          this._matrixCells.onDoubleClick(target, opt);
+        } else if (this._kindRegistry.isImage(target) && target.mathboardLocked
           && this.selectedTool === 'select') {
           // A locked picture ignores clicks and selection boxes; double-click
           // selects it on purpose so the panel can offer Unlock.
           this.canvas.setActiveObject(target);
           this.canvas.requestRenderAll();
           this.refreshSelectionPanel();
-        } else if (target && this._boardObjectPolicy.isFormula(target)) {
+        } else if (target && this._kindRegistry.isFormula(target)) {
           // Edit formula
           this.$emit('edit-formula', { 
             latex: target.latex, 
@@ -1755,11 +1250,11 @@ export default {
       // localStorage 'mathboard.freeze' = 'off' turns it off for troubleshooting.
       if (!freezeDisabledByUser()) {
         this._strokeFreezer = new StrokeFreezer(this.canvas, {
-          isStroke: (object) => this._boardObjectPolicy.isPath(object),
+          isStroke: (object) => this._kindRegistry.isPath(object),
         }).install();
       }
       
-      this._ensureBoardController();
+      this._ensureCommandApi();
       this._shapeGesture = new ShapeGesture({
         canvas: this.canvas,
         getShape: () => this.selectedShape,
@@ -1768,23 +1263,21 @@ export default {
         getStrokeStyle: (shapeType) => strokeStyleProps(
           this.lineStyle, shapeType === 'arrow' ? BASE_LINE_WIDTH : undefined),
         onCommitted: (shape, shapeType) => {
-          if (this._recordAdd(shape)) {
-            this._recordUiOperation({ kind: 'create', objectKinds: ['shape'], shape: shapeType });
-          }
+          this._commitAdded(shape, { effect: { kind: 'create', objectKinds: ['shape'], shape: shapeType } });
         },
         onComplete: () => this.$emit('shape-drawing-completed'),
       });
       this._texifyRegion = new TexifyRegionController({
         canvas: this.canvas,
-        policy: this._boardObjectPolicy,
+        policy: this._kindRegistry,
         onOverlay: (overlay) => { this.texifyOverlay = overlay; },
         onRegion: (region) => this.$emit('texify-region', region),
         onEmpty: () => this.$emit('texify-empty'),
       });
       this._eraser = new EraserToolController({
         canvas: this.canvas,
-        policy: this._boardObjectPolicy,
-        onErase: (result) => this._selectionMutations.commitErase(result),
+        policy: this._kindRegistry,
+        onErase: (result) => this._selectionEditor.commitErase(result),
         setObjectsSelectable: (selectable) => this.setObjectsSelectable(selectable),
         isReady: () => this.sessionReady,
         spatialIndex: this._spatialIndex,
@@ -1810,7 +1303,7 @@ export default {
       this._panGesture.enableMiddleMouse();
       this._touchNavigation = new TouchNavigation({
         canvas: this.canvas,
-        canStart: () => this.sessionReady && this._boardLifecycle.isReady(),
+        canStart: () => this.sessionReady && this.readiness.isReady(),
         panWithOneFinger: () => this.selectedTool === 'pan',
         onStart: () => this._hideSelectionPanel(),
         onFinish: () => this.refreshSelectionPanel(),
@@ -1827,9 +1320,7 @@ export default {
           trackEvent(ANALYTICS_EVENTS.TEXT_CREATION_CANCELLED);
         },
         onCommitted: (text) => {
-          if (this._recordAdd(text)) {
-            this._recordUiOperation({ kind: 'create', objectKinds: ['text'] });
-          }
+          this._commitAdded(text, { effect: { kind: 'create', objectKinds: ['text'] } });
         },
         onComplete: () => this.$emit('text-editing-completed'),
       });
@@ -1854,9 +1345,9 @@ export default {
           stamps: this.onStampToolPointerDown,
         },
       });
-      this.initializeBrush();
-      this.setBackgroundPattern();
-      this.applySelectionChrome();
+      this._ink.setupBrush();
+      this._ink.paintBackground();
+      this._ink.applySelectionChrome();
       this.createEvents();
       this.canvas.on('mouse:move', (opt) => { if (opt.scenePoint) this._lastPointerScene = opt.scenePoint; });
       this.canvas.upperCanvasEl?.addEventListener('pointerleave', () => { this._lastPointerScene = null; });
@@ -1910,10 +1401,10 @@ export default {
     });
   },
   beforeUnmount() {
-    this._boardLifecycle.dispose();
+    this.readiness.dispose();
     this._activeTool?.deactivate();
     this._activeTool = null;
-    this._clearGeometryEditing();
+    this._endpointHandles.clear();
     this._shapeGesture?.dispose();
     this._texifyRegion?.dispose();
     this._eraser?.dispose();
@@ -1926,8 +1417,7 @@ export default {
     this._spatialIndex?.dispose();
     this.$refs.boardRoot.removeEventListener('wheel', this.onWheelZoom);
     this._boardResizeObserver?.disconnect();
-    this._boardSync?.stop();
-    this._persistence?.dispose();
+    this._session.dispose();
     CANVAS_EVENTS.forEach((event) => {
       this.canvas.off(event);
     });
@@ -1969,25 +1459,17 @@ export default {
     },
     lineStyle: {
       deep: true,
-      handler() { this.applyBrushLineStyle(); },
+      handler() { this._ink.updateBrushLineStyle(); },
     },
     selectedColor() {
       // Brush only. The current selection is recolored from the palette event,
       // including a second click on the color that is already active.
-      this.applyBrushColor();
+      this._ink.updateBrushInk();
     },
     boardTheme() {
-      if (!this.canvas) return;
-      
-      // Presentation-only update: repaint the grid/background, refresh the brush
-      // ink for FUTURE strokes and recolor the objects authored with the board
-      // default ink. Explicitly colored objects are never touched and no history
-      // entry is pushed.
-      this.setBackgroundPattern();
-      this.applyBrushColor();
-      this.applySelectionChrome();
-      this.syncAutoInk(this.boardThemeConfig);
-      this.canvas.requestRenderAll();
+      // Presentation only: grid, brush, selection chrome and AUTO-ink objects
+      // follow the theme. Fixed colours stay; no history entry is pushed.
+      this._ink.applyTheme();
     },
     selectedTool(newTool) {
       this._eraser?.stopPenEraser();

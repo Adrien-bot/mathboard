@@ -27,7 +27,7 @@ async function command(request, method, params = {}) {
 }
 async function boardAction(page, action) {
   return page.evaluate(async (action) => {
-    const board = document.querySelector('#app').__vue_app__._instance.proxy.drawBoardRef
+    const board = document.querySelector('#app').__vue_app__._instance.proxy.boardCanvasRef.$.proxy
     if (action === 'dark') board.$parent.boardTheme = 'dark'
     if (action === 'flush') await board.flushPersistence()
     return board.canvas.getObjects().map((object) => ({ fill: object.fill, stroke: object.stroke }))

@@ -17,8 +17,8 @@ Changing the colour only affects elements created afterwards (and the current se
 
 ## How it is wired
 
-- `src/board/objects/creationInk.js` exports `creationInkProps(type, selectedColor)`. It returns the paint props to merge into a `BoardController.create()` spec, or `{}` when no colour is selected or the type opts out.
-- `DrawBoard.creationInk(type)` wraps it with the current toolbar colour. Formula insertion and the matrix tool use it. Pen, text and shapes read the same colour through `activeInk` / `inkMode`.
+- `src/board/objects/creationInk.js` exports `creationInkProps(type, selectedColor)`. It returns the paint props to merge into a `BoardCommandApi.create()` spec, or `{}` when no colour is selected or the type opts out.
+- `BoardCanvas.creationInk(type)` wraps it with the current toolbar colour. Formula insertion and the matrix tool use it. Pen, text and shapes read the same colour through `activeInk` / `inkMode`.
 - Opt-outs are listed **explicitly** in `CREATION_INK_OPT_OUT`. A new element type follows the rule by default: add its creation spec through `creationInk(type)`, and add it to the opt-out list only if it must keep its own colours.
 - The colour is stored on the semantic object (FIXED ink), so saving, board sync, live viewing and stamps carry it with no extra work. A FIXED matrix stores its colour as `stroke`, and turning it into a formula keeps it.
 - Agent/MCP creation is not affected: agents pass their own paint.

@@ -55,7 +55,7 @@ test('filled polygons preserve area paint, transformed geometry and history acro
   const dark = await command(request, 'observe')
   expect(dark.objects[2].stroke).toBe('#f5f5f5')
   expect(dark.objects[1]).toMatchObject({ fill: '#fff0aa', stroke: '#1565c0' })
-  await page.evaluate(async () => { await document.querySelector('#app').__vue_app__._instance.proxy.drawBoardRef.flushPersistence() })
+  await page.evaluate(async () => { await document.querySelector('#app').__vue_app__._instance.proxy.boardCanvasRef.flushPersistence() })
   await page.reload()
   await expect.poll(async () => (await command(request, 'observe')).objects.length).toBe(4)
   const restored = await command(request, 'observe')

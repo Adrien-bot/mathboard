@@ -29,7 +29,7 @@ mathboard --mathboard-mcp-stdio       [future; currently rejects launch]
 Running MathBoard Tauri desktop app
     | one MCP On/Off broker gate, board leases and existing services
     v
-BoardDocumentCommandService / BoardWorkspaceService / screenshot adapter
+BoardStoredCommandApi / BoardLibraryService / screenshot adapter
 ```
 
 ### Constraints for a future implementation

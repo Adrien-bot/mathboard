@@ -17,10 +17,10 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-import { BoardObjectPolicy } from './BoardObjectPolicy.js'
+import { BoardKindRegistry } from './BoardKindRegistry.js'
 
 const ID_PREFIX = 'mbobj_'
-const defaultPolicy = new BoardObjectPolicy()
+const defaultPolicy = new BoardKindRegistry()
 
 /**
  * @returns {string} mbobj_<uuid>
@@ -62,11 +62,11 @@ export function ensureMathBoardObjectId(object, preferredId) {
   return next
 }
 
-function walkFreshIds(object, boardObjectPolicy) {
+function walkFreshIds(object, boardKindRegistry) {
   if (!object) return
   object.mathboardId = createMathBoardObjectId()
-  if (boardObjectPolicy.isBoardGroup(object)) {
-    object.getObjects().forEach((child) => walkFreshIds(child, boardObjectPolicy))
+  if (boardKindRegistry.isBoardGroup(object)) {
+    object.getObjects().forEach((child) => walkFreshIds(child, boardKindRegistry))
   }
 }
 
@@ -76,7 +76,7 @@ function walkFreshIds(object, boardObjectPolicy) {
  * Used for Stamp import and board copy.
  * @param {object|object[]} objects
  */
-export function regenerateMathBoardObjectIds(objects, { boardObjectPolicy = defaultPolicy } = {}) {
+export function regenerateMathBoardObjectIds(objects, { boardKindRegistry = defaultPolicy } = {}) {
   const list = Array.isArray(objects) ? objects : [objects]
-  list.forEach((object) => walkFreshIds(object, boardObjectPolicy))
+  list.forEach((object) => walkFreshIds(object, boardKindRegistry))
 }

@@ -14,7 +14,7 @@ import {
   clearSyncSettings, forgetShareLink, readShareHistory, readSyncSettings, writeSyncSettings,
 } from '../sync/syncSettings.js'
 
-export function useBoardSync({ boardSessionReady, drawBoardRef, desktopRuntime, onBoardsChanged = () => {} }) {
+export function useBoardSync({ boardSessionReady, boardCanvasRef, desktopRuntime, onBoardsChanged = () => {} }) {
   const syncAvailable = forkWorkerAvailable(desktopRuntime)
   const showCloudPanel = ref(false)
   const syncStatus = ref({ state: 'off', lastSyncedAt: null, error: null, errorCode: null, conflicts: 0 })
@@ -31,7 +31,7 @@ export function useBoardSync({ boardSessionReady, drawBoardRef, desktopRuntime, 
 
   const getService = () => {
     if (service || !syncAvailable) return service
-    service = drawBoardRef.value?.getBoardSync({
+    service = boardCanvasRef.value?.getBoardSync({
       onStatusChanged: status => { syncStatus.value = { ...status } },
       onBoardsChanged,
     }) || null

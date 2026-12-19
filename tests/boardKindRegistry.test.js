@@ -2,8 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   BOARD_OBJECT_KINDS,
-  BoardObjectPolicy,
-} from '../src/board/BoardObjectPolicy.js'
+  BoardKindRegistry,
+} from '../src/board/BoardKindRegistry.js'
 import {
   FORMULA_CAPABILITIES,
   GROUP_CAPABILITIES,
@@ -12,7 +12,7 @@ import { FORMULA_TYPE } from '../src/formulas/constants.js'
 import { flattenInkTargets } from '../src/config/colors.js'
 import { serializeFabricObject } from '../src/stamps/serialize.js'
 
-const policy = new BoardObjectPolicy()
+const policy = new BoardKindRegistry()
 
 function objectOf(type, extra = {}) {
   return {

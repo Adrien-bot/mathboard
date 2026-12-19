@@ -84,7 +84,7 @@ export function kindDefinition(kind) {
 
 /**
  * The kind definition this Fabric object belongs to, or null.
- * ActiveSelection is not a kind: callers handle it first (BoardObjectPolicy).
+ * ActiveSelection is not a kind: callers handle it first (BoardKindRegistry).
  */
 export function kindOfObject(object) {
   if (!object) return null

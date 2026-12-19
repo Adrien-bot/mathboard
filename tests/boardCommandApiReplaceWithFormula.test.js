@@ -22,11 +22,11 @@ import assert from 'node:assert/strict'
 import { Path, Rect, ActiveSelection } from 'fabric'
 import { installFabricDomStub } from './helpers/fabric-dom-stub.js'
 import { makeControllerCanvas } from './helpers/controller-canvas.js'
-import { BoardObjectPolicy } from '../src/board/BoardObjectPolicy.js'
+import { BoardKindRegistry } from '../src/board/BoardKindRegistry.js'
 import { FormulaObject } from '../src/formulas/FormulaObject.js'
 import { BoardHistory } from '../src/history/BoardHistory.js'
 import { ensureMathBoardObjectId, getMathBoardObjectId } from '../src/board/ids.js'
-import { BoardController, BOARD_CONTROLLER_ERROR_CODES as C } from '../src/board/BoardController.js'
+import { BoardCommandApi, BOARD_COMMAND_API_ERROR_CODES as C } from '../src/board/BoardCommandApi.js'
 
 installFabricDomStub()
 
@@ -43,9 +43,9 @@ function setup({ buildFormula } = {}) {
   const b = stroke('M 40 10 L 60 40')
   const canvas = makeControllerCanvas([a, other, b])
   const history = new BoardHistory({ getCanvas: () => canvas, onDocumentChanged: () => {}, syncAutoInk: () => {} })
-  const controller = new BoardController({
+  const controller = new BoardCommandApi({
     getCanvas: () => canvas,
-    boardObjectPolicy: new BoardObjectPolicy(),
+    boardKindRegistry: new BoardKindRegistry(),
     buildFormula: buildFormula
       ?? (async (spec) => new FormulaObject([new Path('M 0 0 L 40 20')], { ...spec, latex: spec.latex })),
     pushHistoryCommand: (command) => history.record(command),

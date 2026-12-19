@@ -56,7 +56,7 @@ export const CLOSED_MATRIX_CELL_EDITOR = Object.freeze({
 })
 
 /**
- * Matrix tool and in-place cell editing, kept out of DrawBoard.
+ * Matrix tool and in-place cell editing, kept out of BoardCanvas.
  *
  * Owns: inserting a matrix with the Matrix tool, opening the HTML cell input
  * over a cell (click on a selected matrix, double-click, Tab/Enter moves),
@@ -65,11 +65,11 @@ export const CLOSED_MATRIX_CELL_EDITOR = Object.freeze({
  * The view state (`editor`) is a plain object the host renders; the host keeps
  * it reactive through `getEditor` / `setEditor`.
  */
-export class MatrixEditingController {
+export class MatrixCellController {
   constructor({
     getCanvas,
-    boardObjectPolicy,
-    getBoardController,
+    boardKindRegistry,
+    getBoardCommandApi,
     isBoardReady,
     getSelectedTool,
     getCreationInk = () => ({}),
@@ -82,8 +82,8 @@ export class MatrixEditingController {
     onInsertCompleted = () => {},
   }) {
     this._getCanvas = getCanvas
-    this._policy = boardObjectPolicy
-    this._getBoardController = getBoardController
+    this._policy = boardKindRegistry
+    this._getCommandApi = getBoardCommandApi
     this._isBoardReady = isBoardReady
     this._getSelectedTool = getSelectedTool
     this._getCreationInk = getCreationInk
@@ -129,7 +129,7 @@ export class MatrixEditingController {
       cell = target.cellAtScenePoint(point) || cell
     } else {
       try {
-        const created = await this._getBoardController().create({
+        const created = await this._getCommandApi().create({
           type: 'matrix', ...createMatrixSpec(), left: point.x, top: point.y, ...this._getCreationInk('matrix'),
         }, { select: true })
         id = created.id
@@ -267,7 +267,7 @@ export class MatrixEditingController {
       const props = setMatrixCell(object.matrixSpec, edit.row, edit.col, value)
       if (!props) return false
       try {
-        await this._getBoardController().update(edit.id, props, { select: true })
+        await this._getCommandApi().update(edit.id, props, { select: true })
       } catch (error) {
         console.error('Matrix cell update failed.', error)
         return false
@@ -322,7 +322,7 @@ export class MatrixEditingController {
     if (!result) return false
     const { props, cell } = result.props ? result : { props: result, cell: this._selectedCell(object) }
     try {
-      await this._getBoardController().update(id, props, { select: true })
+      await this._getCommandApi().update(id, props, { select: true })
     } catch (error) {
       console.error('Matrix update failed.', error)
       return false
@@ -359,7 +359,7 @@ export class MatrixEditingController {
     const current = this._findTopLevelObject(id)
     if (!current) return false
     try {
-      await this._getBoardController().convertMatrixToFormula(id, matrixToLatex(current.matrixSpec), { select: true })
+      await this._getCommandApi().convertMatrixToFormula(id, matrixToLatex(current.matrixSpec), { select: true })
       return true
     } catch (error) {
       console.error('Matrix conversion failed.', error)

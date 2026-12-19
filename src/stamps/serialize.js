@@ -17,13 +17,13 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-import { BoardObjectPolicy } from '../board/BoardObjectPolicy.js'
+import { BoardKindRegistry } from '../board/BoardKindRegistry.js'
 import { readSemanticBoardObject, toStampNode } from '../board/objects/serialize.js'
 import { STAMP_VERSION, STAMP_ERROR_CODES, StampError } from './schema.js'
 import { formatVersionFor } from '../board/kinds/index.js'
 import { encodeStampDocument } from './encode.js'
 
-const boardObjectPolicy = new BoardObjectPolicy()
+const boardKindRegistry = new BoardKindRegistry()
 
 /**
  * Serialize one Fabric object (or permanent Group) to a stamp node.
@@ -33,7 +33,7 @@ const boardObjectPolicy = new BoardObjectPolicy()
 export function serializeFabricObject(object) {
   try {
     const semantic = readSemanticBoardObject(object, {
-      boardObjectPolicy,
+      boardKindRegistry,
       includeId: false,
     })
     return toStampNode(semantic)
@@ -61,8 +61,8 @@ export function serializeFabricObject(object) {
 }
 
 function holdsPicture(object) {
-  return boardObjectPolicy.isImage(object)
-    || (boardObjectPolicy.isBoardGroup(object) && object.getObjects().some(holdsPicture))
+  return boardKindRegistry.isImage(object)
+    || (boardKindRegistry.isBoardGroup(object) && object.getObjects().some(holdsPicture))
 }
 
 export function stampDocumentFromObjects(objects) {

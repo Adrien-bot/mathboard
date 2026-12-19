@@ -17,8 +17,13 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-/** Fences asynchronous board work from document replacement and teardown. */
-export class BoardLifecycle {
+/**
+ * Says whether the board may change right now. Asynchronous work (formula
+ * rendering, stamp decoding, agent commands) takes a lease before it starts
+ * and checks it before committing, so it cannot land on a board that was
+ * replaced, reloaded or torn down in the meantime.
+ */
+export class BoardReadiness {
   constructor({ onReadyChanged = () => {} } = {}) {
     this._epoch = 0
     this._transitionToken = null

@@ -402,6 +402,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script>
+/*
+ * ToolRail: the fixed strip of tool buttons (pen, shapes, text, stamps...),
+ * the colour palette and the line style row. It only emits choices; App
+ * passes them to BoardCanvas, which applies them.
+ */
 import { getToolShortcutHint } from '../config/shortcuts.js'
 import { COLOR_PRESETS } from '../config/colors.js'
 import { DEFAULT_LINE_STYLE, LINE_DASHES, LINE_WIDTHS } from '../config/lineStyles.js'
@@ -410,7 +415,7 @@ import { customStampLibrary } from '../stamps/customStampStore.js'
 import { formatShortcut } from '../stamps/stampShortcuts.js'
 
 export default {
-  name: "ToolsPanel",
+  name: "ToolRail",
   props: {
     selectedTool: {
       type: String,

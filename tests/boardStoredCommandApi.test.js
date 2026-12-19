@@ -23,12 +23,12 @@ import { indexedDB as fakeIndexedDB } from 'fake-indexeddb'
 import { Rect, Path } from 'fabric'
 import { installFabricDomStub } from './helpers/fabric-dom-stub.js'
 import { makeControllerCanvas } from './helpers/controller-canvas.js'
-import { BoardObjectPolicy } from '../src/board/BoardObjectPolicy.js'
-import { BoardLifecycle } from '../src/board/BoardLifecycle.js'
+import { BoardKindRegistry } from '../src/board/BoardKindRegistry.js'
+import { BoardReadiness } from '../src/board/BoardReadiness.js'
 import { FormulaObject } from '../src/formulas/FormulaObject.js'
 import { IndexedDbBoardRepository, createBoardRecord } from '../src/storage/local/IndexedDbBoardRepository.js'
 import { openMathBoardDb } from '../src/storage/local/indexedDb.js'
-import { BoardDocumentCommandService } from '../src/board/BoardDocumentCommandService.js'
+import { BoardStoredCommandApi } from '../src/board/BoardStoredCommandApi.js'
 import { DEFAULT_PLOT } from '../src/plots/plotSpec.js'
 import { buildPlotObject } from '../src/plots/buildPlotObject.js'
 import { createPlotRenderCoordinator } from '../src/plots/PlotRenderCoordinator.js'
@@ -46,13 +46,13 @@ async function fixture() {
   await repository.create(createBoardRecord({ id: activeId, document: documentWith() }))
   await repository.create(createBoardRecord({ id: targetId, document: documentWith() }))
   const visible = makeControllerCanvas([new Rect({ width: 7, height: 7 })])
-  const lifecycle = new BoardLifecycle()
+  const lifecycle = new BoardReadiness()
   let currentId = activeId
   let disposed = 0
   const effects = []
-  const service = new BoardDocumentCommandService({
+  const service = new BoardStoredCommandApi({
     repository,
-    boardObjectPolicy: new BoardObjectPolicy(),
+    boardKindRegistry: new BoardKindRegistry(),
     lifecycle,
     getActiveBoardId: () => currentId,
     getActiveController: () => { throw new Error('Inactive command touched live controller') },

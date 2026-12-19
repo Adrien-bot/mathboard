@@ -23,28 +23,28 @@ test('a delayed UI stamp cannot land on a board opened during materialization', 
   await page.goto('/')
   await expect(page.locator('canvas.upper-canvas')).toBeVisible()
   await expect.poll(() => page.evaluate(() => Boolean(
-    document.querySelector('#app').__vue_app__._instance.proxy.drawBoardRef?.sessionReady,
+    document.querySelector('#app').__vue_app__._instance.proxy.boardCanvasRef?.$.proxy?.sessionReady,
   ))).toBe(true)
 
   await page.evaluate(async () => {
-    const board = document.querySelector('#app').__vue_app__._instance.proxy.drawBoardRef
-    await board.getBoardController().create({ type: 'rect', width: 40, height: 30 })
+    const board = document.querySelector('#app').__vue_app__._instance.proxy.boardCanvasRef.$.proxy
+    await board.getBoardCommandApi().create({ type: 'rect', width: 40, height: 30 })
     const clone = await board.canvas.getObjects()[0].clone()
     let resume
-    board._materializeStamp = () => new Promise(resolve => { resume = () => resolve([clone]) })
+    board._insertion._materializeStamp = () => new Promise(resolve => { resume = () => resolve([clone]) })
     window.__resumeStampForTest = () => resume()
     window.__pendingStampForTest = board.insertStamp('deferred')
   })
 
   await page.evaluate(async () => {
-    const board = document.querySelector('#app').__vue_app__._instance.proxy.drawBoardRef
-    await board.getBoardWorkspace().create({ title: 'Next board' })
+    const board = document.querySelector('#app').__vue_app__._instance.proxy.boardCanvasRef.$.proxy
+    await board.getBoardLibrary().create({ title: 'Next board' })
   })
   const result = await page.evaluate(async () => {
     window.__resumeStampForTest()
     const stamp = await window.__pendingStampForTest
-    const board = document.querySelector('#app').__vue_app__._instance.proxy.drawBoardRef
-    return { stamp, objects: board.getBoardController().observe().objects }
+    const board = document.querySelector('#app').__vue_app__._instance.proxy.boardCanvasRef.$.proxy
+    return { stamp, objects: board.getBoardCommandApi().observe().objects }
   })
 
   expect(result.stamp.ok).toBe(false)
@@ -55,18 +55,18 @@ test('a direct UI add is rolled back while a board transition is pending', async
   await page.goto('/')
   await expect(page.locator('canvas.upper-canvas')).toBeVisible()
   await expect.poll(() => page.evaluate(() => Boolean(
-    document.querySelector('#app').__vue_app__._instance.proxy.drawBoardRef?.sessionReady,
+    document.querySelector('#app').__vue_app__._instance.proxy.boardCanvasRef?.$.proxy?.sessionReady,
   ))).toBe(true)
 
   const result = await page.evaluate(async () => {
-    const board = document.querySelector('#app').__vue_app__._instance.proxy.drawBoardRef
-    await board.getBoardController().create({ type: 'rect', width: 40, height: 30 })
+    const board = document.querySelector('#app').__vue_app__._instance.proxy.boardCanvasRef.$.proxy
+    await board.getBoardCommandApi().create({ type: 'rect', width: 40, height: 30 })
     const clone = await board.canvas.getObjects()[0].clone()
     let finish
-    const pending = board._boardLifecycle.transition(async () => new Promise(resolve => { finish = resolve }))
+    const pending = board.readiness.transition(async () => new Promise(resolve => { finish = resolve }))
     const pointerEvents = board.canvas.upperCanvasEl.style.pointerEvents
     board.canvas.add(clone)
-    const committed = board._recordAdd(clone)
+    const committed = board._commitAdded(clone)
     const count = board.canvas.getObjects().length
     finish()
     await pending
@@ -81,19 +81,19 @@ for (const mode of ['same-board reopen', 'A to B to A']) {
     await page.goto('/')
     await expect(page.locator('canvas.upper-canvas')).toBeVisible()
     await expect.poll(() => page.evaluate(() => Boolean(
-      document.querySelector('#app').__vue_app__._instance.proxy.drawBoardRef?.sessionReady,
+      document.querySelector('#app').__vue_app__._instance.proxy.boardCanvasRef?.$.proxy?.sessionReady,
     ))).toBe(true)
 
     const result = await page.evaluate(async (transitionMode) => {
-      const board = document.querySelector('#app').__vue_app__._instance.proxy.drawBoardRef
+      const board = document.querySelector('#app').__vue_app__._instance.proxy.boardCanvasRef.$.proxy
       const boardId = board.getBoardId()
-      const controller = board.getBoardController()
+      const controller = board.getBoardCommandApi()
       const buildFormula = controller._buildFormula
       let finish
       controller._buildFormula = spec => new Promise(resolve => { finish = () => resolve(buildFormula(spec)) })
       const pending = controller.create({ type: 'formula', latex: 'x=1' })
         .then(() => ({ ok: true }), error => ({ ok: false, code: error.code }))
-      const workspace = board.getBoardWorkspace()
+      const workspace = board.getBoardLibrary()
       if (transitionMode === 'A to B to A') await workspace.create({ title: 'B' })
       await workspace.open({ boardId })
       finish()

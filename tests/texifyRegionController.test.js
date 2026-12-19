@@ -21,7 +21,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Path, Rect } from 'fabric'
 import { installFabricDomStub } from './helpers/fabric-dom-stub.js'
-import { BoardObjectPolicy } from '../src/board/BoardObjectPolicy.js'
+import { BoardKindRegistry } from '../src/board/BoardKindRegistry.js'
 import { TexifyRegionController } from '../src/board/interactions/TexifyRegionController.js'
 
 installFabricDomStub()
@@ -38,7 +38,7 @@ function setup(objects) {
   const events = { overlays: [], regions: [], empty: 0 }
   const controller = new TexifyRegionController({
     canvas,
-    policy: new BoardObjectPolicy(),
+    policy: new BoardKindRegistry(),
     onOverlay: (overlay) => events.overlays.push(overlay),
     onRegion: (region) => events.regions.push(region),
     onEmpty: () => { events.empty += 1 },

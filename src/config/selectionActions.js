@@ -21,10 +21,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
  * Which contextual actions a selection gets, and where the panel sits.
  * Fabric stays the authority for the active object. This module never sees
  * the canvas and never copies an object graph.
- * Classification is owned by BoardObjectPolicy (Formula before Group).
+ * Classification is owned by BoardKindRegistry (Formula before Group).
  */
 
-import { BoardObjectPolicy } from '../board/BoardObjectPolicy.js'
+import { BoardKindRegistry } from '../board/BoardKindRegistry.js'
 import { kindDefinition } from '../board/kinds/index.js'
 import {
   ACTION_DELETE, ACTION_DUPLICATE, ACTION_GROUP, ACTION_IMAGE_UNLOCK, ACTION_SAVE_STAMP,
@@ -49,14 +49,14 @@ export const EMPTY_SELECTION = {
   actions: [],
 }
 
-const boardObjectPolicy = new BoardObjectPolicy()
+const boardKindRegistry = new BoardKindRegistry()
 
 /**
  * Semantic kind. Multi-selection is one kind: no per-type action is added
  * when the selection mixes objects.
  */
 export function selectionKind(object) {
-  return boardObjectPolicy.kindOf(object)
+  return boardKindRegistry.kindOf(object)
 }
 
 /**

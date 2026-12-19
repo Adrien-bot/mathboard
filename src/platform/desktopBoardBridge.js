@@ -22,7 +22,7 @@ import { listen } from '@tauri-apps/api/event'
 import { createVisualCaptureAdapter } from '../board/capture/visual-capture.js'
 import { createLocalMcpAnalytics } from '../analytics/mcp.js'
 import { boardCommandMutatesBoard, executeBoardCommand, getBoardCommandDescriptors } from '../board/agent/command-registry.js'
-import { validateBoardId } from '../board/BoardDocumentCommandService.js'
+import { validateBoardId } from '../board/BoardStoredCommandApi.js'
 
 const SCHEMA_VERSION = 2
 const MAX_REPLY_BYTES = 7 * 1024 * 1024
@@ -71,7 +71,7 @@ export async function connectDesktopBoardBridge(getBoard, {
   trackEvent = () => {},
 } = {}) {
   const board = getBoard()
-  const lifecycle = board?._boardLifecycle
+  const lifecycle = board?.readiness
   if (!board?.sessionReady || !lifecycle?.isReady()) throw new Error('Board is not ready for desktop bridge.')
   const capture = captureFactory(getBoard)
   capture.attach()
@@ -122,8 +122,8 @@ export async function connectDesktopBoardBridge(getBoard, {
         ? capture.beginMutation() : () => {}
       try {
         reply.result = request.method.startsWith('boards.')
-          ? await executeBoardCommand(null, request, null, board.getBoardWorkspace(), signal)
-          : await board.getBoardDocumentCommands().executeOnBoard(request, {
+          ? await executeBoardCommand(null, request, null, board.getBoardLibrary(), signal)
+          : await board.getBoardStoredCommandApi().executeOnBoard(request, {
             expiresAtMs: request.expiresAtMs,
             interactionChannel: 'mcp',
             awaitPersistence: true,

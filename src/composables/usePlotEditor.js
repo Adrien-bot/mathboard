@@ -21,7 +21,7 @@ import { nextTick, ref } from 'vue'
 import { ANALYTICS_EVENTS } from '../analytics/events.js'
 
 // Owns the Graph editor lifecycle; the board controller remains responsible for mutations.
-export function usePlotEditor({ drawBoardRef, selectedTool, trackEvent }) {
+export function usePlotEditor({ boardCanvasRef, selectedTool, trackEvent }) {
   const showPlotModal = ref(false)
   const editingPlotSpec = ref(null)
   const plotBusy = ref(false)
@@ -78,7 +78,7 @@ export function usePlotEditor({ drawBoardRef, selectedTool, trackEvent }) {
     trackEvent(ANALYTICS_EVENTS.PLOT_SUBMITTED, { mode })
     let saved = false
     try {
-      await drawBoardRef.value.savePlot(spec, editingPlotId, plotPosition)
+      await boardCanvasRef.value.savePlot(spec, editingPlotId, plotPosition)
       saved = true
     } catch (error) {
       trackEvent(ANALYTICS_EVENTS.PLOT_SAVE_FAILED, { mode })

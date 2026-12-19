@@ -18,13 +18,13 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
 import { Canvas } from 'fabric'
-import { BoardController } from '../../../../src/board/BoardController.js'
+import { BoardCommandApi } from '../../../../src/board/BoardCommandApi.js'
 import { createMathBoardServices } from '../../../../src/core/createMathBoardServices.js'
 import { materializeBoardDocument } from '../../../../src/board/persistence/materializeBoardDocument.js'
 import { serializeBoardDocument } from '../../../../src/board/persistence/serializeBoardDocument.js'
 
 export async function runDetachedFeasibility() {
-  const { boardObjectPolicy, formulaRenderer } = createMathBoardServices()
+  const { boardKindRegistry, formulaRenderer } = createMathBoardServices()
   const buildFormula = async spec => {
     const formula = await formulaRenderer.render({ latex: spec.latex,
       position: { x: spec.left ?? 0, y: spec.top ?? 0 }, ink: '#000000' })
@@ -41,7 +41,7 @@ export async function runDetachedFeasibility() {
         { id: 'mbobj_two', type: 'rect', left: 40, top: 20, width: 20, height: 20 },
       ] }, { buildFormula })
     canvas.add(...objects)
-    const controller = new BoardController({ getCanvas: () => canvas, boardObjectPolicy, buildFormula,
+    const controller = new BoardCommandApi({ getCanvas: () => canvas, boardKindRegistry, buildFormula,
       pushHistoryCommand: command => history.push(command), isMutationStable: () => true,
       getBoardId: () => 'mb_detached' })
     const created = await controller.create({ type: 'rect', left: 70, top: 20, width: 20, height: 20 })
@@ -52,7 +52,7 @@ export async function runDetachedFeasibility() {
     await controller.update(created.id, { left: 80 })
     const measured = controller.measure(batch[1].id)
     const group = await controller.group(['mbobj_one', 'mbobj_two'])
-    const beforeDelete = serializeBoardDocument({ canvas, boardObjectPolicy, title: 'Detached' })
+    const beforeDelete = serializeBoardDocument({ canvas, boardKindRegistry, title: 'Detached' })
     await controller.delete(batch[0].id)
     await controller.deleteMany([batch[1].id, created.id])
     await controller.clear()

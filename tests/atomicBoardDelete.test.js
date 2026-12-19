@@ -22,9 +22,9 @@ import assert from 'node:assert/strict'
 import { ActiveSelection, Path } from 'fabric'
 import { installFabricDomStub } from './helpers/fabric-dom-stub.js'
 import { makeControllerCanvas } from './helpers/controller-canvas.js'
-import { BoardObjectPolicy } from '../src/board/BoardObjectPolicy.js'
+import { BoardKindRegistry } from '../src/board/BoardKindRegistry.js'
 import { FormulaObject } from '../src/formulas/FormulaObject.js'
-import { BoardController, BOARD_CONTROLLER_ERROR_CODES as C } from '../src/board/BoardController.js'
+import { BoardCommandApi, BOARD_COMMAND_API_ERROR_CODES as C } from '../src/board/BoardCommandApi.js'
 
 installFabricDomStub()
 
@@ -32,9 +32,9 @@ function setup() {
   const canvas = makeControllerCanvas()
   const history = []
   let rejectHistory = false
-  const controller = new BoardController({
+  const controller = new BoardCommandApi({
     getCanvas: () => canvas,
-    boardObjectPolicy: new BoardObjectPolicy(),
+    boardKindRegistry: new BoardKindRegistry(),
     buildFormula: async (spec) => new FormulaObject([new Path('M 0 0 L 20 20')], { ...spec, latex: spec.latex }),
     pushHistoryCommand: (command) => {
       if (rejectHistory) throw new Error('history unavailable')

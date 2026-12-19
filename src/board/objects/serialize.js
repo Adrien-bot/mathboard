@@ -18,13 +18,13 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
 import { util } from 'fabric'
-import { BoardObjectPolicy } from '../BoardObjectPolicy.js'
+import { BoardKindRegistry } from '../BoardKindRegistry.js'
 import { ensureMathBoardObjectId, getMathBoardObjectId } from '../ids.js'
 import { kindDefinition } from '../kinds/index.js'
 import { isActiveSelection } from '../kinds/fabricType.js'
 import { STYLE_KEYS, TRANSFORM_KEYS } from './constants.js'
 
-const defaultPolicy = new BoardObjectPolicy()
+const defaultPolicy = new BoardKindRegistry()
 
 const PLANE_RESTORE_KEYS = [
   'left',
@@ -104,7 +104,7 @@ function commonProps(object) {
  * ActiveSelection is rejected — callers must pass members.
  *
  * @param {object} object
- * @param {{ boardObjectPolicy?: BoardObjectPolicy, includeId?: boolean, ensureId?: boolean }} [options]
+ * @param {{ boardKindRegistry?: BoardKindRegistry, includeId?: boolean, ensureId?: boolean }} [options]
  * @returns {object}
  */
 export function readSemanticBoardObject(object, options = {}) {
@@ -116,7 +116,7 @@ export function readSemanticBoardObject(object, options = {}) {
     throw new Error('ActiveSelection cannot be serialized; export its members.')
   }
 
-  const policy = options.boardObjectPolicy || defaultPolicy
+  const policy = options.boardKindRegistry || defaultPolicy
   const includeId = options.includeId !== false
   const ensureId = options.ensureId !== false
 

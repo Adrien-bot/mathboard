@@ -38,7 +38,7 @@ function createHarness(savePlot = async () => {}) {
   }
   const calls = []
   const events = []
-  const drawBoardRef = ref({
+  const boardCanvasRef = ref({
     savePlot: async (...args) => {
       calls.push(args)
       return savePlot(...args)
@@ -46,7 +46,7 @@ function createHarness(savePlot = async () => {}) {
   })
   const selectedTool = ref('graph')
   const editor = usePlotEditor({
-    drawBoardRef, selectedTool,
+    boardCanvasRef, selectedTool,
     trackEvent: (name, metadata) => events.push({ name, metadata }),
   })
   return {

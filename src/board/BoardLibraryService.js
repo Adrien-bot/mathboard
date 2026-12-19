@@ -18,10 +18,11 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
 /**
- * Single application-level entry for library actions used by UI and the local agent.
- * Serializes transitions and metadata writes; BoardDocument remains a snapshot.
+ * The board library: create, open, rename, archive, trash and restore boards.
+ * The UI sidebar and the local agent both go through it, and it runs one
+ * library action at a time so board switches never overlap.
  */
-export class BoardWorkspaceService {
+export class BoardLibraryService {
   constructor(persistence) {
     this._persistence = persistence
     this._pending = Promise.resolve()

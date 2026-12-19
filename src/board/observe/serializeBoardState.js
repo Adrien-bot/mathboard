@@ -22,7 +22,7 @@ import { readSemanticBoardObject, toBoardDocumentNode } from '../objects/seriali
 import { withPlotStatus } from './publicPlotStatus.js'
 
 /** Read-only scene observation, independent of history and persistence format. */
-export function serializeBoardState({ canvas, boardObjectPolicy, boardId = null, detail = 'full' }) {
+export function serializeBoardState({ canvas, boardKindRegistry, boardId = null, detail = 'full' }) {
   return {
     version: 1,
     boardId,
@@ -34,7 +34,7 @@ export function serializeBoardState({ canvas, boardObjectPolicy, boardId = null,
     },
     selection: { ids: canvas.getActiveObjects().map(getMathBoardObjectId).filter(Boolean) },
     objects: canvas.getObjects().map((object) => {
-      const semantic = toBoardDocumentNode(readSemanticBoardObject(object, { boardObjectPolicy, ensureId: false }))
+      const semantic = toBoardDocumentNode(readSemanticBoardObject(object, { boardKindRegistry, ensureId: false }))
       // Fabric getBoundingRect uses scene corners, including an ActiveSelection's transform.
       const rectangle = object.getBoundingRect()
       const bounds = {}
@@ -47,10 +47,10 @@ export function serializeBoardState({ canvas, boardObjectPolicy, boardId = null,
           ...(text !== undefined ? { text } : {}),
           ...(latex !== undefined ? { latex } : {}),
           ...(mathboardInkMode !== undefined ? { mathboardInkMode } : {}),
-          ...(boardObjectPolicy.isPlot(object) && ['ok', 'partial'].includes(object.plotStatus)
+          ...(boardKindRegistry.isPlot(object) && ['ok', 'partial'].includes(object.plotStatus)
             ? { plotStatus: object.plotStatus } : {}) })
       }
-      return { ...withPlotStatus(semantic, object, boardObjectPolicy), bounds }
+      return { ...withPlotStatus(semantic, object, boardKindRegistry), bounds }
     }),
   }
 }

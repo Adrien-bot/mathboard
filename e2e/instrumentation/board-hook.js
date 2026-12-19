@@ -183,7 +183,7 @@ function getBoardState(board) {
       )
     : 0
 
-  const persistence = board._persistence?.status || null
+  const persistence = board.getPersistenceStatus?.() || null
 
   return {
     zoom: Number(canvas.getZoom()),
@@ -193,7 +193,7 @@ function getBoardState(board) {
       type: objectType(active),
       selectionCount,
     },
-    boardId: board._persistence?.boardId ?? null,
+    boardId: board.getBoardId?.() ?? null,
     persistence: persistence
       ? {
           state: persistence.state,
@@ -235,11 +235,11 @@ export function installBoardE2eHook(getBoard, bootstrapGate) {
     getState: () => getBoardState(getBoard()),
     setFormulaTransform: (latex, patch) => setFormulaTransform(getBoard, latex, patch),
     flushPersistence: () => getBoard()?.flushPersistence?.(),
-    createObjects: (specs, options) => getBoard().getBoardController().createMany(specs, options),
-    updateObject: (id, patch) => getBoard().getBoardController().update(id, patch),
+    createObjects: (specs, options) => getBoard().getBoardCommandApi().createMany(specs, options),
+    updateObject: (id, patch) => getBoard().getBoardCommandApi().update(id, patch),
     recolorSelected: (color, options) => getBoard().recolorSelection(color, options),
     failNextDocumentChange: () => {
-      const persistence = getBoard()?._persistence
+      const persistence = getBoard()?._session?._persistence
       if (!persistence) return false
       const original = persistence.notifyDocumentChanged
       persistence.notifyDocumentChanged = function (...args) {
@@ -248,10 +248,10 @@ export function installBoardE2eHook(getBoard, bootstrapGate) {
       }
       return true
     },
-    deleteObject: (id) => getBoard().getBoardController().delete(id),
-    measureObject: (id) => getBoard().getBoardController().measure(id),
-    layoutObjects: (options) => getBoard().getBoardController().layout(options),
-    observeBoard: () => getBoard().getBoardController().observe(),
+    deleteObject: (id) => getBoard().getBoardCommandApi().delete(id),
+    measureObject: (id) => getBoard().getBoardCommandApi().measure(id),
+    layoutObjects: (options) => getBoard().getBoardCommandApi().layout(options),
+    observeBoard: () => getBoard().getBoardCommandApi().observe(),
     startAnalyticsCapture: () => {
       if (restoreAnalytics) return true
       const analytics = getBoard()?._boardAnalytics
@@ -282,7 +282,7 @@ export function installBoardE2eHook(getBoard, bootstrapGate) {
     },
     holdFormulaRenders: () => {
       if (formulaRenderGate) return false
-      const renderer = getBoard()?._formulaRenderer
+      const renderer = getBoard()?.formulaRenderer
       if (!renderer) return false
       const original = renderer.render
       const pending = []

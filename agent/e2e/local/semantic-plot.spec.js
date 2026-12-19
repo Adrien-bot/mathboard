@@ -74,7 +74,7 @@ test('public Plot discovery creates, edits and persists semantic source', async 
     (await command(request, 'observe', { detail: 'full' })).objects[0]?.latex).toBe('\\sin(x)')
   expect((await command(request, 'observe', { detail: 'full' })).objects[0].transparentBackground).toBe(false)
   await page.evaluate(async () => {
-    await document.querySelector('#app').__vue_app__._instance.proxy.drawBoardRef.flushPersistence()
+    await document.querySelector('#app').__vue_app__._instance.proxy.boardCanvasRef.flushPersistence()
   })
   await page.reload()
   await expect.poll(async () =>
@@ -168,7 +168,7 @@ test('Plot screenshot captures rendered geometry at root, nested and after reloa
   png(nested)
   expect((await command(request, 'observe', { detail: 'full' })).objects[1].objects[0].type).toBe('plot')
   await page.evaluate(async () => {
-    await document.querySelector('#app').__vue_app__._instance.proxy.drawBoardRef.flushPersistence()
+    await document.querySelector('#app').__vue_app__._instance.proxy.boardCanvasRef.flushPersistence()
   })
   await page.reload()
   await expect.poll(async () => (await command(request, 'observe')).objects.length).toBe(2)

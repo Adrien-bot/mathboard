@@ -39,7 +39,7 @@ import {
 } from '../src/matrices/matrixSpec.js'
 import { computeMatrixLayout, matrixCellAtLocalPoint } from '../src/matrices/matrixLayout.js'
 import { MatrixObject, buildMatrixObject, mathItalicStyles } from '../src/matrices/MatrixObject.js'
-import { BoardObjectPolicy } from '../src/board/BoardObjectPolicy.js'
+import { BoardKindRegistry } from '../src/board/BoardKindRegistry.js'
 import { readSemanticBoardObject } from '../src/board/objects/serialize.js'
 import { materializeBoardObject } from '../src/board/objects/materialize.js'
 import { validateCreateSpec, validateObjectPatch } from '../src/board/objects/validateCreateSpec.js'
@@ -47,7 +47,7 @@ import { boardDocumentVersionForObjects, validateBoardDocument } from '../src/bo
 import { stampDocumentFromObjects } from '../src/stamps/serialize.js'
 import { validateStampDocument } from '../src/stamps/schema.js'
 import { FormulaObject } from '../src/formulas/FormulaObject.js'
-import { BoardController } from '../src/board/BoardController.js'
+import { BoardCommandApi } from '../src/board/BoardCommandApi.js'
 import { selectionActions, panelSize, selectionMeta } from '../src/config/selectionActions.js'
 
 installFabricDomStub()
@@ -159,7 +159,7 @@ test('layout sizes columns to the widest cell and maps points to cells', () => {
 })
 
 test('MatrixObject is a semantic matrix, round-trips through serialize/materialize, and finds cells', async () => {
-  const policy = new BoardObjectPolicy()
+  const policy = new BoardKindRegistry()
   const object = buildMatrixObject(spec({ cells: [['1', '2'], ['3', '4']], left: 50, top: 60 }))
   assert.ok(object instanceof MatrixObject)
   assert.equal(policy.kindOf(object), 'matrix')
@@ -227,9 +227,9 @@ test('selection panel offers matrix actions in two columns', () => {
 function setup() {
   const canvas = makeControllerCanvas()
   const history = []
-  const controller = new BoardController({
+  const controller = new BoardCommandApi({
     getCanvas: () => canvas,
-    boardObjectPolicy: new BoardObjectPolicy(),
+    boardKindRegistry: new BoardKindRegistry(),
     buildFormula: async (s) => new FormulaObject([new Path('M 0 0 L 20 20')], { ...s, latex: s.latex }),
     pushHistoryCommand: (command) => history.push(command),
     isMutationStable: () => true,

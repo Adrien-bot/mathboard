@@ -22,13 +22,13 @@ import assert from 'node:assert/strict'
 import { Rect, Path, ActiveSelection } from 'fabric'
 import { installFabricDomStub } from './helpers/fabric-dom-stub.js'
 import { makeControllerCanvas } from './helpers/controller-canvas.js'
-import { BoardObjectPolicy } from '../src/board/BoardObjectPolicy.js'
+import { BoardKindRegistry } from '../src/board/BoardKindRegistry.js'
 import { FormulaObject } from '../src/formulas/FormulaObject.js'
 import { ensureMathBoardObjectId } from '../src/board/ids.js'
 import { serializeBoardState } from '../src/board/observe/serializeBoardState.js'
 
 installFabricDomStub()
-const policy = new BoardObjectPolicy()
+const policy = new BoardKindRegistry()
 
 test('observer exposes JSON-safe viewport, selected IDs and rotated scene bounds', () => {
   const object = new Rect({ left: 100, top: 80, width: 50, height: 40, angle: 30 })
@@ -38,7 +38,7 @@ test('observer exposes JSON-safe viewport, selected IDs and rotated scene bounds
   canvas.viewportTransform = [2, 0, 0, 2, 60, 80]
   canvas.getZoom = () => 2
   canvas.setActiveObject(object)
-  const state = serializeBoardState({ canvas, boardObjectPolicy: policy, boardId: 'mb_board' })
+  const state = serializeBoardState({ canvas, boardKindRegistry: policy, boardId: 'mb_board' })
   assert.equal(state.version, 1)
   assert.equal(state.boardId, 'mb_board')
   assert.deepEqual(state.viewport, { zoom: 2, width: 1200, height: 800, transform: [2, 0, 0, 2, 60, 80] })
@@ -57,7 +57,7 @@ test('Formula observation excludes renderer children and polarity while keeping 
   ensureMathBoardObjectId(formula, 'mbobj_formula')
   formula.mathboardRenderedInkIsLight = true
   formula.setCoords()
-  const state = serializeBoardState({ canvas: makeControllerCanvas([formula]), boardObjectPolicy: policy })
+  const state = serializeBoardState({ canvas: makeControllerCanvas([formula]), boardKindRegistry: policy })
   assert.equal(state.objects[0].type, 'formula')
   assert.equal(state.objects[0].latex, 'x=1')
   assert.equal(state.objects[0].objects, undefined)
@@ -78,7 +78,7 @@ test('ActiveSelection observation returns member IDs and canvas-plane bounds wit
   const before = members.map((o) => ({ left: o.left, top: o.top }))
   const canvas = makeControllerCanvas(members)
   canvas.setActiveObject(selection)
-  const state = serializeBoardState({ canvas, boardObjectPolicy: policy })
+  const state = serializeBoardState({ canvas, boardKindRegistry: policy })
   assert.deepEqual(state.selection.ids, ['mbobj_0', 'mbobj_1'])
   assert.equal(state.objects[0].left, 160)
   assert.equal(state.objects[0].top, 190)
@@ -92,8 +92,8 @@ test('summary observation keeps identity and bounds without verbose style fields
   const object = new Rect({ left: 10, top: 20, width: 30, height: 40, fill: '#BADA55' })
   ensureMathBoardObjectId(object, 'mbobj_summary')
   const canvas = makeControllerCanvas([object])
-  const full = serializeBoardState({ canvas, boardObjectPolicy: policy })
-  const summary = serializeBoardState({ canvas, boardObjectPolicy: policy, detail: 'summary' })
+  const full = serializeBoardState({ canvas, boardKindRegistry: policy })
+  const summary = serializeBoardState({ canvas, boardKindRegistry: policy, detail: 'summary' })
   assert.equal(summary.objects[0].id, 'mbobj_summary')
   assert.deepEqual(summary.objects[0].bounds, full.objects[0].bounds)
   assert.equal(summary.objects[0].type, 'rect')

@@ -22,16 +22,16 @@ import assert from 'node:assert/strict'
 import { Path, ActiveSelection } from 'fabric'
 import { installFabricDomStub } from './helpers/fabric-dom-stub.js'
 import { makeControllerCanvas } from './helpers/controller-canvas.js'
-import { BoardObjectPolicy } from '../src/board/BoardObjectPolicy.js'
+import { BoardKindRegistry } from '../src/board/BoardKindRegistry.js'
 import { FormulaObject } from '../src/formulas/FormulaObject.js'
 import { applySnapshot } from '../src/history/commandLog.js'
 import { workspaceSafeArea } from '../src/board/layout/workspaceSafeArea.js'
-import { BoardController } from '../src/board/BoardController.js'
+import { BoardCommandApi } from '../src/board/BoardCommandApi.js'
 installFabricDomStub()
 function setup(extra = {}) {
   const canvas = makeControllerCanvas(), history = []
   canvas.fire = () => {}
-  const controller = new BoardController({ getCanvas: () => canvas, boardObjectPolicy: new BoardObjectPolicy(),
+  const controller = new BoardCommandApi({ getCanvas: () => canvas, boardKindRegistry: new BoardKindRegistry(),
     buildFormula: async (spec) => new FormulaObject([new Path('M0 0 L80 0 L80 30 L0 30 Z')], spec),
     pushHistoryCommand: (command) => history.push(command), isMutationStable: () => true,
     getLayoutSafeArea: () => ({ left: 90, top: 80, width: 900, height: 600 }), ...extra })

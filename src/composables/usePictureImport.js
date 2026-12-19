@@ -9,10 +9,10 @@ import { PictureImportError, assertPictureFile, pickPictureFile, prepareImageFil
 
 /**
  * Paste, drop and file-picker entry points for pictures and PDF pages. Every
- * path ends in DrawBoard.insertImage(), so each picture is one Undo step.
+ * path ends in BoardCanvas.insertImage(), so each picture is one Undo step.
  * Failures become a message for the person (boardError), never a silent no-op.
  */
-export function usePictureImport({ drawBoardRef, boardError, selectedTool, canImport = () => true }) {
+export function usePictureImport({ boardCanvasRef, boardError, selectedTool, canImport = () => true }) {
   const pictureBusy = ref('')
   const pdfPicker = ref(null)
   let openPdf = null
@@ -32,7 +32,7 @@ export function usePictureImport({ drawBoardRef, boardError, selectedTool, canIm
   }
 
   const insert = async (picture) => {
-    const result = await drawBoardRef.value?.insertImage(picture)
+    const result = await boardCanvasRef.value?.insertImage(picture)
     if (!result?.ok) throw new PictureImportError(result?.message || 'The picture could not be added.')
     // The new picture is selected: show its handles and lock button.
     if (selectedTool.value !== 'select') selectedTool.value = 'select'

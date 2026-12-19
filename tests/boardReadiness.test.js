@@ -21,8 +21,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 test('a board transition invalidates old work before the first await and blocks new work', async () => {
-  const { BoardLifecycle } = await import('../src/board/BoardLifecycle.js')
-  const lifecycle = new BoardLifecycle()
+  const { BoardReadiness } = await import('../src/board/BoardReadiness.js')
+  const lifecycle = new BoardReadiness()
   const old = lifecycle.capture()
   let finish
   const pending = lifecycle.transition(async (token) => {
@@ -41,8 +41,8 @@ test('a board transition invalidates old work before the first await and blocks 
 })
 
 test('a failed transition releases the lock without reviving old work', async () => {
-  const { BoardLifecycle } = await import('../src/board/BoardLifecycle.js')
-  const lifecycle = new BoardLifecycle()
+  const { BoardReadiness } = await import('../src/board/BoardReadiness.js')
+  const lifecycle = new BoardReadiness()
   const old = lifecycle.capture()
   await assert.rejects(() => lifecycle.transition(async () => { throw new Error('restore failed') }), /restore failed/)
   assert.equal(lifecycle.isReady(), true)
@@ -50,8 +50,8 @@ test('a failed transition releases the lock without reviving old work', async ()
 })
 
 test('teardown permanently invalidates pending work and cannot reopen after a transition', async () => {
-  const { BoardLifecycle } = await import('../src/board/BoardLifecycle.js')
-  const lifecycle = new BoardLifecycle()
+  const { BoardReadiness } = await import('../src/board/BoardReadiness.js')
+  const lifecycle = new BoardReadiness()
   let finish
   const pending = lifecycle.transition(async () => new Promise(resolve => { finish = resolve }))
   lifecycle.dispose()
@@ -63,9 +63,9 @@ test('teardown permanently invalidates pending work and cannot reopen after a tr
 })
 
 test('a lifecycle state callback closes interaction before async transition work', async () => {
-  const { BoardLifecycle } = await import('../src/board/BoardLifecycle.js')
+  const { BoardReadiness } = await import('../src/board/BoardReadiness.js')
   const states = []
-  const lifecycle = new BoardLifecycle({ onReadyChanged: ready => states.push(ready) })
+  const lifecycle = new BoardReadiness({ onReadyChanged: ready => states.push(ready) })
   let finish
   const pending = lifecycle.transition(async () => new Promise(resolve => { finish = resolve }))
   assert.deepEqual(states, [false])
@@ -77,15 +77,15 @@ test('a lifecycle state callback closes interaction before async transition work
 })
 
 test('a failing presentation callback cannot leave the lifecycle locked', async () => {
-  const { BoardLifecycle } = await import('../src/board/BoardLifecycle.js')
-  const lifecycle = new BoardLifecycle({ onReadyChanged: () => { throw new Error('canvas detached') } })
+  const { BoardReadiness } = await import('../src/board/BoardReadiness.js')
+  const lifecycle = new BoardReadiness({ onReadyChanged: () => { throw new Error('canvas detached') } })
   await lifecycle.transition(async () => {})
   assert.equal(lifecycle.isReady(), true)
 })
 
 test('lifecycle subscribers receive transitions and can detach', async () => {
-  const { BoardLifecycle } = await import('../src/board/BoardLifecycle.js')
-  const lifecycle = new BoardLifecycle()
+  const { BoardReadiness } = await import('../src/board/BoardReadiness.js')
+  const lifecycle = new BoardReadiness()
   const states = []
   const unsubscribe = lifecycle.subscribe((ready, epoch) => states.push({ ready, epoch }))
   await lifecycle.transition(async () => {})

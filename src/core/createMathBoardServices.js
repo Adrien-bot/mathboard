@@ -17,7 +17,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-import { BoardObjectPolicy } from '../board/BoardObjectPolicy.js'
+import { BoardKindRegistry } from '../board/BoardKindRegistry.js'
 import { MathJaxRuntime } from '../formulas/MathJaxRuntime.js'
 import { MathJaxSvgFormulaRenderer } from '../formulas/MathJaxSvgFormulaRenderer.js'
 import { createPlotRenderCoordinator } from '../plots/PlotRenderCoordinator.js'
@@ -61,7 +61,7 @@ export function createTexifyService() {
  * via provide/inject — do not import a production singleton from here.
  */
 export function createMathBoardServices() {
-  const boardObjectPolicy = new BoardObjectPolicy()
+  const boardKindRegistry = new BoardKindRegistry()
   const mathJaxRuntime = new MathJaxRuntime()
   const formulaRenderer = new MathJaxSvgFormulaRenderer(mathJaxRuntime)
   const plotRenderCoordinator = createPlotRenderCoordinator()
@@ -69,7 +69,7 @@ export function createMathBoardServices() {
   const texifyCorrections = createTexifyCorrectionStore()
 
   return {
-    boardObjectPolicy,
+    boardKindRegistry,
     formulaRenderer,
     plotRenderCoordinator,
     texifyService,

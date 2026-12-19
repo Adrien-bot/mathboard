@@ -17,7 +17,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-import { BOARD_CONTROLLER_ERROR_CODES as C, BoardControllerError } from '../BoardControllerError.js'
+import { BOARD_COMMAND_API_ERROR_CODES as C, BoardCommandApiError } from '../BoardCommandApiError.js'
 import { PLOT_KEYS, validatePlotSpec } from '../../plots/plotSpec.js'
 import { TRANSFORM_KEYS } from '../objects/constants.js'
 
@@ -27,7 +27,7 @@ export const PUBLIC_PLOT_CREATE_FIELDS = Object.freeze([
 const keys = new Set(PUBLIC_PLOT_CREATE_FIELDS)
 
 function invalid() {
-  throw new BoardControllerError(C.INVALID_SPEC, 'Invalid public plot specification.')
+  throw new BoardCommandApiError(C.INVALID_SPEC, 'Invalid public plot specification.')
 }
 
 /** Only public API writes use this narrow boundary; stored nodes remain compatible. */

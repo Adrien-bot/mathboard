@@ -162,7 +162,7 @@ test('recolor coalescing preserves the first before and atomically rolls back no
     { type: 'recolor', entries: [{ object: a, before: { stroke: '#333333' }, after: { stroke: '#444444' } }] },
     { coalesce: true },
   ), /notify failed/)
-  // DrawBoard is responsible for restoring the direct UI mutation's paint.
+  // BoardCanvas is responsible for restoring the direct UI mutation's paint.
   a.set({ stroke: '#333333' })
   assert.deepEqual(history.summary(), { length: 1, step: 0, tipType: 'recolor' })
   ctx.recover()

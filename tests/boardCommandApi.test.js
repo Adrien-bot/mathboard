@@ -22,19 +22,19 @@ import assert from 'node:assert/strict'
 import { Path, ActiveSelection } from 'fabric'
 import { installFabricDomStub } from './helpers/fabric-dom-stub.js'
 import { makeControllerCanvas } from './helpers/controller-canvas.js'
-import { BoardObjectPolicy } from '../src/board/BoardObjectPolicy.js'
+import { BoardKindRegistry } from '../src/board/BoardKindRegistry.js'
 import { FormulaObject } from '../src/formulas/FormulaObject.js'
 import { applySnapshot } from '../src/history/commandLog.js'
-import { BoardController, BOARD_CONTROLLER_ERROR_CODES as C } from '../src/board/BoardController.js'
+import { BoardCommandApi, BOARD_COMMAND_API_ERROR_CODES as C } from '../src/board/BoardCommandApi.js'
 
 installFabricDomStub()
 
 function setup(overrides = {}) {
   const canvas = makeControllerCanvas()
   const history = []
-  const controller = new BoardController({
+  const controller = new BoardCommandApi({
     getCanvas: () => canvas,
-    boardObjectPolicy: new BoardObjectPolicy(),
+    boardKindRegistry: new BoardKindRegistry(),
     buildFormula: async (spec) => new FormulaObject([new Path('M 0 0 L 20 20')], { ...spec, latex: spec.latex }),
     pushHistoryCommand: (command) => history.push(command),
     isMutationStable: () => true,
@@ -68,9 +68,9 @@ test('request commit guard prevents a late formula from mutating the live canvas
 })
 
 test('controller requires an interaction stability boundary', () => {
-  assert.throws(() => new BoardController({
+  assert.throws(() => new BoardCommandApi({
     getCanvas: () => makeControllerCanvas(),
-    boardObjectPolicy: new BoardObjectPolicy(),
+    boardKindRegistry: new BoardKindRegistry(),
     buildFormula: async () => null,
     pushHistoryCommand: () => {},
   }), /isMutationStable/)
@@ -249,8 +249,8 @@ test('committed effects fire once after accepted history, including when present
     console.error = original
   }
   assert.deepEqual(logged, [
-    'Board refresh failed.', 'Board mutation committed, but post-commit refresh failed.',
-    'Board refresh failed.', 'Board mutation committed, but post-commit refresh failed.',
+    'Board refresh failed.', 'Board presentation failed after commit.',
+    'Board refresh failed.', 'Board presentation failed after commit.',
   ])
 })
 

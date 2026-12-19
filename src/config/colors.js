@@ -18,10 +18,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 import { extendedShapeInkPatch, hasPaint, isExtendedShape } from '../board/objects/shapeInk.js'
-import { BoardObjectPolicy } from '../board/BoardObjectPolicy.js'
+import { BoardKindRegistry } from '../board/BoardKindRegistry.js'
 import { INK_MODE_AUTO, INK_MODE_FIXED } from './themes.js'
 
-const boardObjectPolicy = new BoardObjectPolicy()
+const boardKindRegistry = new BoardKindRegistry()
 
 // Objects whose board ink lives on "stroke" (pencil strokes, shapes).
 // Fabric 7 class type is PascalCase; the deprecated instance getter is lowercase.
@@ -36,19 +36,19 @@ const FILL_INK_TYPES = ['i-text', 'IText', 'text', 'Text', 'textbox', 'Textbox']
  */
 export function syncObjectAutoInk(object, config, {
   formulaRenderer,
-  objectPolicy = boardObjectPolicy,
+  kindRegistry = boardKindRegistry,
 } = {}) {
   if (!object) return
-  if (objectPolicy.isPlot(object)) {
+  if (kindRegistry.isPlot(object)) {
     object.applyTheme(config)
     return
   }
-  if (objectPolicy.isMatrix(object)) {
+  if (kindRegistry.isMatrix(object)) {
     if (object.mathboardInkMode !== INK_MODE_FIXED) object.applyInk(config.defaultInk)
     return
   }
   if (object.mathboardInkMode !== INK_MODE_AUTO) return
-  if (objectPolicy.isFormula(object)) {
+  if (kindRegistry.isFormula(object)) {
     formulaRenderer?.syncInk(object, config)
     return
   }
@@ -81,14 +81,14 @@ export function flattenInkTargets(objects) {
   const walk = (object) => {
     if (!object || typeof object !== 'object') return
 
-    if (boardObjectPolicy.isFormula(object)) {
+    if (boardKindRegistry.isFormula(object)) {
       out.push(object)
       return
     }
 
     if (
-      boardObjectPolicy.isBoardGroup(object)
-      || boardObjectPolicy.isActiveSelection(object)
+      boardKindRegistry.isBoardGroup(object)
+      || boardKindRegistry.isActiveSelection(object)
     ) {
       const members = typeof object.getObjects === 'function' ? object.getObjects() : []
       members.forEach(walk)
@@ -129,7 +129,7 @@ export function normalizeHexColor(value) {
  */
 export function paletteColorFromObject(object) {
   if (!object || typeof object !== 'object') return undefined
-  if (boardObjectPolicy.isFormula(object)) return undefined
+  if (boardKindRegistry.isFormula(object)) return undefined
 
   let raw
   if (isExtendedShape(object)) raw = hasPaint(object.stroke) ? object.stroke : object.fill
@@ -169,7 +169,7 @@ export function paletteColorFromSelection(objects) {
 function inkPatchForType(object, color, inkMode) {
   const normalized = normalizeHexColor(color)
   if (!object || typeof object !== 'object' || !normalized) return null
-  if (boardObjectPolicy.isFormula(object)) return null
+  if (boardKindRegistry.isFormula(object)) return null
   const extended = extendedShapeInkPatch(object, normalized)
   if (extended) return { ...extended, mathboardInkMode: inkMode }
   if (isInkType(object, STROKE_INK_TYPES)) {

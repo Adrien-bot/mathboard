@@ -41,9 +41,9 @@ const FREEZE_AWARE_PATH_CACHE = {
  * Serialize the live Fabric canvas into a validated BoardDocument snapshot.
  * ActiveSelection itself is not persisted; member geometry uses canvas-plane coords.
  *
- * @param {{ canvas: object, boardObjectPolicy: object, title?: string }} args
+ * @param {{ canvas: object, boardKindRegistry: object, title?: string }} args
  */
-export function serializeBoardDocument({ canvas, boardObjectPolicy, title }) {
+export function serializeBoardDocument({ canvas, boardKindRegistry, title }) {
   if (!canvas || typeof canvas.getObjects !== 'function') {
     throw new BoardDocumentError(
       BOARD_DOCUMENT_ERROR_CODES.INVALID,
@@ -59,7 +59,7 @@ export function serializeBoardDocument({ canvas, boardObjectPolicy, title }) {
     try {
       objects.push(
         toBoardDocumentNode(readSemanticBoardObject(object, {
-          boardObjectPolicy,
+          boardKindRegistry,
           includeId: true,
           ensureId: true,
         })),

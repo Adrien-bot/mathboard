@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Rect, Circle, Line, Path, IText, Group } from 'fabric'
 import { installFabricDomStub } from './helpers/fabric-dom-stub.js'
-import { BoardObjectPolicy } from '../src/board/BoardObjectPolicy.js'
+import { BoardKindRegistry } from '../src/board/BoardKindRegistry.js'
 import { ensureMathBoardObjectId } from '../src/board/ids.js'
 import { serializeBoardDocument } from '../src/board/persistence/serializeBoardDocument.js'
 import { materializeBoardDocument } from '../src/board/persistence/materializeBoardDocument.js'
@@ -14,7 +14,7 @@ import {
 
 installFabricDomStub()
 
-const policy = new BoardObjectPolicy()
+const policy = new BoardKindRegistry()
 
 /** Minimal canvas stand-in — avoids Fabric Canvas DOM requirements in node:test. */
 function makeCanvas(objects = []) {
@@ -50,7 +50,7 @@ test('round-trip preserves semantics, ids, and z-order', async () => {
   const canvasA = makeCanvas([back, front, path, text, line])
   const docA = serializeBoardDocument({
     canvas: canvasA,
-    boardObjectPolicy: policy,
+    boardKindRegistry: policy,
     title: 'Roundtrip',
   })
 
@@ -67,7 +67,7 @@ test('round-trip preserves semantics, ids, and z-order', async () => {
   const canvasB = makeCanvas(objects)
   const docB = serializeBoardDocument({
     canvas: canvasB,
-    boardObjectPolicy: policy,
+    boardKindRegistry: policy,
     title: 'Roundtrip',
   })
 
@@ -84,7 +84,7 @@ test('nested group preserves child ids', async () => {
   const group = new Group([child], { left: 20, top: 30, subTargetCheck: false, interactive: false })
   ensureMathBoardObjectId(group, 'mbobj_group')
   const canvas = makeCanvas([group])
-  const doc = serializeBoardDocument({ canvas, boardObjectPolicy: policy, title: 'g' })
+  const doc = serializeBoardDocument({ canvas, boardKindRegistry: policy, title: 'g' })
   assert.equal(doc.objects[0].id, 'mbobj_group')
   assert.equal(doc.objects[0].objects[0].id, 'mbobj_child')
 })
@@ -97,9 +97,9 @@ test('transformed group round-trips child identity, order, and local transforms'
   const group = new Group([rect, text], { left: 40, top: 50, angle: 25, scaleX: 1.3, scaleY: 0.9 })
   ensureMathBoardObjectId(group, 'mbobj_group')
 
-  const first = serializeBoardDocument({ canvas: makeCanvas([group]), boardObjectPolicy: policy, title: 'g' })
+  const first = serializeBoardDocument({ canvas: makeCanvas([group]), boardKindRegistry: policy, title: 'g' })
   const { objects } = await materializeBoardDocument(first, { buildFormula: async () => null })
-  const second = serializeBoardDocument({ canvas: makeCanvas(objects), boardObjectPolicy: policy, title: 'g' })
+  const second = serializeBoardDocument({ canvas: makeCanvas(objects), boardKindRegistry: policy, title: 'g' })
 
   assert.deepEqual(second.objects[0], first.objects[0])
 })
@@ -111,7 +111,7 @@ test('BoardDocument excludes renderer-only formula polarity', () => {
 
   const document = serializeBoardDocument({
     canvas: makeCanvas([rect]),
-    boardObjectPolicy: policy,
+    boardKindRegistry: policy,
     title: 'No renderer state',
   })
 

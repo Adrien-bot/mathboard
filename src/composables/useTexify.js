@@ -30,9 +30,9 @@ const engineMetadata = (engineId) => (
 
 /**
  * Owns one Texify review at a time: region → suggestion → Accept / Retry / Edit / Cancel.
- * Board mutations stay in DrawBoard (one history command per Accept).
+ * Board mutations stay in BoardCanvas (one history command per Accept).
  */
-export function useTexify({ drawBoardRef, selectedTool, trackEvent, texifyService, texifyCorrections = null }) {
+export function useTexify({ boardCanvasRef, selectedTool, trackEvent, texifyService, texifyCorrections = null }) {
   const texifyReview = ref(null)
   let request = null
   let abort = null
@@ -45,7 +45,7 @@ export function useTexify({ drawBoardRef, selectedTool, trackEvent, texifyServic
     texifyReview.value = { ...texifyReview.value, progress: downloadFraction(request.progress) }
   })
 
-  const anchor = () => drawBoardRef.value?.texifyClientRect?.() ?? null
+  const anchor = () => boardCanvasRef.value?.texifyClientRect?.() ?? null
 
   const savesCorrections = () => Boolean(texifyCorrections && texifyService?.settings?.get().saveCorrections)
   // Corrections are a local convenience: a storage failure must never disturb the board.
@@ -61,7 +61,7 @@ export function useTexify({ drawBoardRef, selectedTool, trackEvent, texifyServic
     clearTimeout(noticeTimer)
     request = null
     texifyReview.value = null
-    drawBoardRef.value?.clearTexifyRegion?.()
+    boardCanvasRef.value?.clearTexifyRegion?.()
   }
 
   const runNext = async () => {
@@ -71,7 +71,7 @@ export function useTexify({ drawBoardRef, selectedTool, trackEvent, texifyServic
     const controller = new AbortController()
     abort = controller
     texifyReview.value = { ...texifyReview.value, status: TEXIFY_STATUS.WORKING, failed: false, anchor: anchor() }
-    drawBoardRef.value?.setTexifyBusy?.(true)
+    boardCanvasRef.value?.setTexifyBusy?.(true)
     try {
       const candidate = await current.session.next({
         signal: controller.signal,
@@ -117,7 +117,7 @@ export function useTexify({ drawBoardRef, selectedTool, trackEvent, texifyServic
       }
     } finally {
       if (abort === controller) abort = null
-      if (request === current) drawBoardRef.value?.setTexifyBusy?.(false)
+      if (request === current) boardCanvasRef.value?.setTexifyBusy?.(false)
     }
   }
 
@@ -148,7 +148,7 @@ export function useTexify({ drawBoardRef, selectedTool, trackEvent, texifyServic
     let formulaId = null
     let failure = null
     try {
-      formulaId = await drawBoardRef.value?.acceptTexify({ ids: current.ids, latex, bounds: current.bounds })
+      formulaId = await boardCanvasRef.value?.acceptTexify({ ids: current.ids, latex, bounds: current.bounds })
     } catch (error) {
       failure = error
     }

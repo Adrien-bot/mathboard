@@ -22,14 +22,14 @@ import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
 import { Path, Rect, Group, IText } from 'fabric'
 import { installFabricDomStub } from './helpers/fabric-dom-stub.js'
-import { BoardObjectPolicy } from '../src/board/BoardObjectPolicy.js'
+import { BoardKindRegistry } from '../src/board/BoardKindRegistry.js'
 import { samplePathCommands, pathToSceneStrokes, collectInkStrokes, strokesBounds, captureInk, padBox, sameBox } from '../src/texify/inkStrokes.js'
 import { planRaster } from '../src/texify/rasterizeStrokes.js'
 import { prepareTexoInput, cropToInk, TEXO_INPUT_SIZE } from '../src/texify/texoPreprocess.js'
 import { buildMyScriptRequest, signMyScriptBody, MyScriptEngine } from '../src/texify/engines/MyScriptEngine.js'
 
 installFabricDomStub()
-const policy = new BoardObjectPolicy()
+const policy = new BoardKindRegistry()
 const close = (a, b) => Math.abs(a - b) < 1e-6
 
 test('path commands are sampled into sub-paths, including curves and closes', () => {

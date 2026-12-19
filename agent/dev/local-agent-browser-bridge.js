@@ -52,7 +52,7 @@ export function installLocalAgentBrowserBridge(getBoard, capture) {
 
     try {
       const board = getBoard?.()
-      if (!board) throw new Error('DrawBoard is not available.')
+      if (!board) throw new Error('BoardCanvas is not available.')
       const guard = () => {
         if (replaced || cancelled.has(command.id) || owner.signal.aborted
           || Date.now() >= command.expiresAtMs || getBoard?.() !== board) {
@@ -63,10 +63,10 @@ export function installLocalAgentBrowserBridge(getBoard, capture) {
       const finish = localAgentMethodMutatesBoard(command.method) ? capture.beginMutation() : () => {}
       let result
       try {
-        const controller = board.getBoardController({
+        const controller = board.getBoardCommandApi({
           signal: owner.signal, expiresAtMs: command.expiresAtMs, guard,
         })
-        result = await executeLocalAgentCommand(controller, command, capture, board.getBoardWorkspace())
+        result = await executeLocalAgentCommand(controller, command, capture, board.getBoardLibrary())
       } finally { finish() }
       guard()
       payload = { id: command.id, ok: true, result }

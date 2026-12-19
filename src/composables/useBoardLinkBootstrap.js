@@ -30,7 +30,7 @@ import {
  * whether to restore local persistence. Stamp and board links remain distinct.
  */
 export function useBoardLinkBootstrap({
-  drawBoardRef,
+  boardCanvasRef,
   boardError,
   selectedTool,
   desktopRuntime,
@@ -43,12 +43,12 @@ export function useBoardLinkBootstrap({
     if (!payload) return false
     try {
       const ready = await waitForBoardReady()
-      if (!ready || !drawBoardRef.value) {
+      if (!ready || !boardCanvasRef.value) {
         trackEvent(ANALYTICS_EVENTS.STAMP_SHARE_FAILED, { stage: ANALYTICS_STAMP_SHARE_FAILURE_STAGES.OPEN })
         boardError.value = 'Board is not ready to load the stamp link.'
         return false
       }
-      const result = await drawBoardRef.value.bootstrapFromStamp(payload)
+      const result = await boardCanvasRef.value.bootstrapFromStamp(payload)
       if (!result?.ok) {
         trackEvent(ANALYTICS_EVENTS.STAMP_SHARE_FAILED, { stage: ANALYTICS_STAMP_SHARE_FAILURE_STAGES.OPEN })
         boardError.value = result?.message || 'Could not load stamp from the link.'
@@ -73,11 +73,11 @@ export function useBoardLinkBootstrap({
       const share = readBoardShareFromLocation()
       if (!share) return false
       const ready = await waitForBoardReady()
-      if (!ready || !drawBoardRef.value) throw new Error('Board is not ready.')
+      if (!ready || !boardCanvasRef.value) throw new Error('Board is not ready.')
       const downloaded = await downloadBoardShare(share, { desktop: desktopRuntime, includeSource: true })
       const { document } = downloaded
       source = downloaded.source
-      try { await drawBoardRef.value.bootstrapSharedBoard(document) }
+      try { await boardCanvasRef.value.bootstrapSharedBoard(document) }
       catch {
         const failure = new Error('Could not create a local board from this link.')
         failure.stage = 'import'

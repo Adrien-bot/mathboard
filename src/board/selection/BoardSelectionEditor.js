@@ -25,24 +25,30 @@ import { applyAutoInk, applyExplicitInk, flattenInkTargets } from "../../config/
 import { isExtendedShape, hasPaint } from "../objects/shapeInk.js";
 import { BASE_LINE_WIDTH, BASE_STROKE_WIDTH, restyleProps } from "../../config/lineStyles.js";
 import { snapshotObject, applySnapshot } from "../../history/commandLog.js";
+import { BoardCommitter } from "../BoardCommitter.js";
 
-/**
- * Owns direct UI selection mutations and their history commands.
- * App-facing presentation stays in DrawBoard. A narrow callback reports
- * categorical effects only after history accepts a command.
- */
 const STROKE_INK_TYPES = ["Path", "Rect", "Circle", "Line"];
 const LINE_STYLE_TYPES = ["Path", "Rect", "Circle", "Line", "Ellipse", "Polygon"];
 const FILL_INK_TYPES = ["IText", "Text", "Textbox"];
 
-export class SelectionMutations {
-  constructor({ getCanvas, history, boardObjectPolicy, getDefaultInk, onCommittedOperation = () => {}, lifecycle = null }) {
+/**
+ * Edits the user makes to the current selection from the selection panel or
+ * the keyboard: group, ungroup, delete, duplicate, recolour, line style, and
+ * committing an eraser gesture. Each edit is one undo step, committed through
+ * BoardCommitter like every other board change.
+ */
+export class BoardSelectionEditor {
+  constructor({ getCanvas, history, boardKindRegistry, getDefaultInk, onCommittedOperation = () => {}, lifecycle = null }) {
     this._getCanvas = getCanvas;
     this._history = history;
-    this._policy = boardObjectPolicy;
+    this._policy = boardKindRegistry;
     this._getDefaultInk = getDefaultInk;
-    this._onCommittedOperation = onCommittedOperation;
     this._lifecycle = lifecycle;
+    this._committer = new BoardCommitter({
+      recordCommand: (command, options) => history.record(command, options),
+      runWithoutHistory: (change) => history.runSuspended(change),
+      onCommitted: onCommittedOperation,
+    });
   }
 
   _canMutate() {
@@ -83,26 +89,6 @@ export class SelectionMutations {
     });
   }
 
-  _record(command, effect) {
-    if (!this._history.record(command)) {
-      throw new Error("Selection mutation could not be recorded.");
-    }
-    if (effect) {
-      try { this._onCommittedOperation(effect); } catch (error) {
-        console.error('Board effect callback failed after commit.', error);
-      }
-    }
-  }
-
-  _presentAfterCommit(canvas, updateSelection = () => {}) {
-    try {
-      updateSelection();
-      canvas.requestRenderAll();
-    } catch (error) {
-      console.error('Board selection refresh failed after commit.', error);
-    }
-  }
-
   group() {
     if (!this._canMutate()) return false;
     const canvas = this._getCanvas();
@@ -111,7 +97,7 @@ export class SelectionMutations {
     const objects = active.getObjects().slice();
     if (objects.length < 2) return false;
     // UI grouping intentionally permits an existing Board Group. The
-    // programmable BoardController grouping policy is different.
+    // programmable BoardCommandApi grouping policy is different.
     const members = objects.map((object) => ({
       object,
       index: canvas.getObjects().indexOf(object),
@@ -123,8 +109,9 @@ export class SelectionMutations {
       object, index, snapshot: snapshotObject(object),
     }));
     let group = null;
-    try {
-      this._history.runSuspended(() => {
+    this._committer.commit({
+      canvas,
+      change: () => {
         canvas.discardActiveObject();
         members.forEach(({ object }) => canvas.remove(object));
         group = new Group(members.map(({ object }) => object), {
@@ -133,12 +120,13 @@ export class SelectionMutations {
         ensureMathBoardObjectId(group);
         canvas.add(group);
         canvas.setActiveObject(group);
-      });
-      const index = canvas.getObjects().indexOf(group);
-      if (index < 0) throw new Error("Grouped object was not inserted.");
-      this._record({ type: "group", group, index, members }, { kind: 'group' });
-    } catch (error) {
-      this._history.runSuspended(() => {
+      },
+      command: () => {
+        const index = canvas.getObjects().indexOf(group);
+        if (index < 0) throw new Error("Grouped object was not inserted.");
+        return { type: "group", group, index, members };
+      },
+      rollback: () => {
         canvas.discardActiveObject();
         if (group) {
           if (group.size() > 0) group.removeAll();
@@ -146,11 +134,9 @@ export class SelectionMutations {
         }
         this._restoreRoots(canvas, roots);
         this._restoreSelection(canvas, selection);
-      });
-      canvas.requestRenderAll();
-      throw error;
-    }
-    this._presentAfterCommit(canvas);
+      },
+      effect: { kind: 'group' },
+    });
     return true;
   }
 
@@ -166,19 +152,20 @@ export class SelectionMutations {
     const groupSnapshot = snapshotObject(group);
     const childLocal = original.map((object) => ({ object, snapshot: snapshotObject(object) }));
     let items = [];
-    try {
-      this._history.runSuspended(() => {
+    this._committer.commit({
+      canvas,
+      change: () => {
         canvas.discardActiveObject();
         items = group.removeAll();
         canvas.remove(group);
         items.forEach((object) => canvas.add(object));
-      });
-      const members = items.map((object) => ({
-        object, index: canvas.getObjects().indexOf(object),
-      })).filter(({ index: at }) => at >= 0);
-      this._record({ type: "ungroup", group, index, members }, { kind: 'ungroup' });
-    } catch (error) {
-      this._history.runSuspended(() => {
+      },
+      command: () => ({
+        type: "ungroup", group, index,
+        members: items.map((object) => ({ object, index: canvas.getObjects().indexOf(object) }))
+          .filter(({ index: at }) => at >= 0),
+      }),
+      rollback: () => {
         canvas.discardActiveObject();
         original.forEach((object) => canvas.remove(object));
         if (group.size() > 0) group.removeAll();
@@ -187,22 +174,19 @@ export class SelectionMutations {
         childLocal.forEach(({ object, snapshot }) => applySnapshot(object, snapshot));
         if (!canvas.getObjects().includes(group)) canvas.insertAt(index, group);
         canvas.setActiveObject(group);
-      });
-      canvas.requestRenderAll();
-      throw error;
-    }
-    this._presentAfterCommit(canvas, () => {
-      if (items.length > 1) {
-        canvas.setActiveObject(new ActiveSelection(items, { canvas }));
-      } else if (items.length === 1) {
-        canvas.setActiveObject(items[0]);
-      } else {
-        canvas.discardActiveObject();
-      }
+      },
+      effect: { kind: 'ungroup' },
+      present: () => this._selectAll(canvas, items),
     });
     return true;
   }
 
+  /** Selects exactly these objects (none, one, or several). */
+  _selectAll(canvas, objects) {
+    if (objects.length > 1) canvas.setActiveObject(new ActiveSelection(objects, { canvas }));
+    else if (objects.length === 1) canvas.setActiveObject(objects[0]);
+    else canvas.discardActiveObject();
+  }
 
   delete() {
     if (!this._canMutate()) return [];
@@ -229,25 +213,22 @@ export class SelectionMutations {
     const objectKinds = entries.map(({ object }) => {
       try { return this._policy.kindOf(object) || 'unknown'; } catch { return 'unknown'; }
     });
-    try {
-      this._history.runSuspended(() => {
+    this._committer.commit({
+      canvas,
+      change: () => {
         canvas.discardActiveObject();
         entries.forEach(({ object }) => canvas.remove(object));
-      });
-      this._record({ type: "delete", entries }, {
-        kind: 'delete', objectKinds,
-      });
-    } catch (error) {
-      this._history.runSuspended(() => {
+      },
+      command: { type: "delete", entries },
+      rollback: () => {
         this._restoreRoots(canvas, roots);
         this._restoreSelection(canvas, selection);
-      });
-      canvas.requestRenderAll();
-      throw error;
-    }
-    this._presentAfterCommit(canvas);
+      },
+      effect: { kind: 'delete', objectKinds },
+    });
     return entries.map(({ object }) => object);
   }
+
   /**
    * Commits an eraser gesture as one undoable step. Cut strokes were already
    * swapped for their pieces on the canvas; whole objects are removed here.
@@ -259,31 +240,31 @@ export class SelectionMutations {
     const objectKinds = removed.map(({ object }) => {
       try { return this._policy.kindOf(object) || 'unknown'; } catch { return 'unknown'; }
     });
-    const rollback = () => this._history.runSuspended(() => {
+    const rollback = () => {
       pieces.forEach((piece) => canvas.remove(piece));
       this._restoreRoots(canvas, removed.map(({ object, index }) => ({ object, index })));
-    });
+    };
     if (!this._canMutate()) {
-      rollback();
+      this._history.runSuspended(rollback);
       canvas.requestRenderAll();
       return false;
     }
-    try {
-      this._history.runSuspended(() => {
+    this._committer.commit({
+      canvas,
+      change: () => {
         canvas.discardActiveObject();
         removed.forEach(({ object }) => canvas.remove(object));
-      });
-      const objects = canvas.getObjects();
-      const added = pieces.map((object) => ({ object, index: objects.indexOf(object) }))
-        .filter(({ index }) => index >= 0)
-        .sort((a, b) => a.index - b.index);
-      this._record({ type: "erase", removed, added }, { kind: 'delete', objectKinds });
-    } catch (error) {
-      rollback();
-      canvas.requestRenderAll();
-      throw error;
-    }
-    this._presentAfterCommit(canvas);
+      },
+      command: () => {
+        const objects = canvas.getObjects();
+        const added = pieces.map((object) => ({ object, index: objects.indexOf(object) }))
+          .filter(({ index }) => index >= 0)
+          .sort((a, b) => a.index - b.index);
+        return { type: "erase", removed, added };
+      },
+      rollback,
+      effect: { kind: 'delete', objectKinds },
+    });
     return true;
   }
 
@@ -325,32 +306,23 @@ export class SelectionMutations {
     if (!sources.every((object) => canvas.getObjects().includes(object))) return false;
 
     const selection = this._selection(canvas);
-    try {
-      this._history.runSuspended(() => {
+    this._committer.commit({
+      canvas,
+      change: () => {
         clones.forEach((clone) => canvas.add(clone));
-        if (clones.length === 1) {
-          canvas.setActiveObject(clones[0]);
-        } else {
-          canvas.setActiveObject(new ActiveSelection(clones, { canvas }));
-        }
-      });
-      const entries = clones.map((object) => ({
-        object, index: canvas.getObjects().indexOf(object),
-      }));
-      if (entries.some(({ index }) => index < 0)) {
-        throw new Error("Duplicate was not inserted.");
-      }
-      this._record({ type: "duplicate", entries });
-    } catch (error) {
-      this._history.runSuspended(() => {
+        this._selectAll(canvas, clones);
+      },
+      command: () => {
+        const entries = clones.map((object) => ({ object, index: canvas.getObjects().indexOf(object) }));
+        if (entries.some(({ index }) => index < 0)) throw new Error("Duplicate was not inserted.");
+        return { type: "duplicate", entries };
+      },
+      rollback: () => {
         canvas.discardActiveObject();
         clones.forEach((clone) => canvas.remove(clone));
         this._restoreSelection(canvas, selection);
-      });
-      canvas.requestRenderAll();
-      throw error;
-    }
-    this._presentAfterCommit(canvas);
+      },
+    });
     return true;
   }
 
@@ -386,30 +358,29 @@ export class SelectionMutations {
     const useAuto = color === null;
     const ink = useAuto ? this._getDefaultInk() : color;
     const entries = [];
-    try {
-      snapshots.forEach(({ object, before }) => {
-        const applied = useAuto ? applyAutoInk(object, ink) : applyExplicitInk(object, ink);
-        if (applied) entries.push({ object, before, after: this._inkSnapshot(object) });
-      });
-      if (!entries.length) return false;
-      if (active.isType("ActiveSelection") || active.isType("Group")) {
-        active.set("dirty", true);
-      }
-      if (!this._history.record({ type: "recolor", entries }, { coalesce: Boolean(coalesce) })) {
-        throw new Error("Selection recolor could not be recorded.");
-      }
-    } catch (error) {
-      // BoardHistory restores its log/coalesced tip. Revert every live target,
-      // including ones painted before another target raised an exception.
-      snapshots.forEach(({ object, before }) => {
-        object.set(before);
-        object.dirty = true;
-      });
-      canvas.requestRenderAll();
-      throw error;
-    }
-    this._presentAfterCommit(canvas);
-    return true;
+    return this._committer.commit({
+      canvas,
+      change: () => {
+        snapshots.forEach(({ object, before }) => {
+          const applied = useAuto ? applyAutoInk(object, ink) : applyExplicitInk(object, ink);
+          if (applied) entries.push({ object, before, after: this._inkSnapshot(object) });
+        });
+        if (entries.length && (active.isType("ActiveSelection") || active.isType("Group"))) active.set("dirty", true);
+      },
+      command: () => (entries.length ? { type: "recolor", entries } : null),
+      recordOptions: { coalesce: Boolean(coalesce) },
+      // History restores its own log; put back every target, including ones
+      // painted before another target raised an exception.
+      rollback: () => this._restoreProps(snapshots),
+    });
+  }
+
+  /** Puts back the props saved in `snapshots` ({ object, before }). */
+  _restoreProps(snapshots) {
+    snapshots.forEach(({ object, before }) => {
+      object.set(before);
+      object.dirty = true;
+    });
   }
 
   _lineStyleSnapshot(object) {
@@ -437,37 +408,27 @@ export class SelectionMutations {
     })).filter(({ before }) => before !== null);
     if (!snapshots.length) return false;
     const entries = [];
-    try {
-      snapshots.forEach(({ object, before }) => {
-        const base = object.isType("Line") ? BASE_LINE_WIDTH : BASE_STROKE_WIDTH;
-        const props = restyleProps(object, change, base);
-        const after = { ...before, ...props };
-        const same = after.strokeWidth === before.strokeWidth
-          && after.strokeLineCap === before.strokeLineCap
-          && JSON.stringify(after.strokeDashArray) === JSON.stringify(before.strokeDashArray);
-        if (same) return;
-        object.set(after);
-        object.setCoords?.();
-        object.dirty = true;
-        entries.push({ object, before, after });
-      });
-      if (!entries.length) return false;
-      if (active.isType("ActiveSelection") || active.isType("Group")) {
-        active.set("dirty", true);
-      }
-      if (!this._history.record({ type: "recolor", entries })) {
-        throw new Error("Selection line style could not be recorded.");
-      }
-    } catch (error) {
-      snapshots.forEach(({ object, before }) => {
-        object.set(before);
-        object.dirty = true;
-      });
-      canvas.requestRenderAll();
-      throw error;
-    }
-    this._presentAfterCommit(canvas);
-    return true;
+    return this._committer.commit({
+      canvas,
+      change: () => {
+        snapshots.forEach(({ object, before }) => {
+          const base = object.isType("Line") ? BASE_LINE_WIDTH : BASE_STROKE_WIDTH;
+          const after = { ...before, ...restyleProps(object, change, base) };
+          const same = after.strokeWidth === before.strokeWidth
+            && after.strokeLineCap === before.strokeLineCap
+            && JSON.stringify(after.strokeDashArray) === JSON.stringify(before.strokeDashArray);
+          if (same) return;
+          object.set(after);
+          object.setCoords?.();
+          object.dirty = true;
+          entries.push({ object, before, after });
+        });
+        if (entries.length && (active.isType("ActiveSelection") || active.isType("Group"))) active.set("dirty", true);
+      },
+      // Recorded like a recolor: both are "set these props" commands.
+      command: () => (entries.length ? { type: "recolor", entries } : null),
+      rollback: () => this._restoreProps(snapshots),
+    });
   }
 
 }

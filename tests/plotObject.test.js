@@ -23,7 +23,7 @@ import { spawnSync } from 'node:child_process'
 import { Group } from 'fabric'
 import { BOARD_THEMES } from '../src/config/themes.js'
 import { installFabricDomStub } from './helpers/fabric-dom-stub.js'
-import { BoardObjectPolicy } from '../src/board/BoardObjectPolicy.js'
+import { BoardKindRegistry } from '../src/board/BoardKindRegistry.js'
 import { buildPlotObject } from '../src/plots/buildPlotObject.js'
 import { computePlot } from '../src/plots/computePlot.js'
 import { DEFAULT_PLOT, validatePlotSpec } from '../src/plots/plotSpec.js'
@@ -41,7 +41,7 @@ export const plot = {
 
 test('plot is atomic, source-preserving and semantically distinct from a Group', async () => {
   const object = await buildPlotObject({ ...plot, left: 90, top: 120, angle: 15 })
-  const policy = new BoardObjectPolicy()
+  const policy = new BoardKindRegistry()
   assert.equal(policy.kindOf(object), 'plot')
   assert.equal(policy.isBoardGroup(object), false)
   assert.equal(policy.capabilitiesOf(object).ungroup, false)

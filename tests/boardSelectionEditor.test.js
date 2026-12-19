@@ -25,9 +25,9 @@ import { FormulaObject } from '../src/formulas/FormulaObject.js';
 import { installFabricDomStub } from './helpers/fabric-dom-stub.js';
 import { makeControllerCanvas } from './helpers/controller-canvas.js';
 import { BoardHistory } from '../src/history/BoardHistory.js';
-import { BoardObjectPolicy } from '../src/board/BoardObjectPolicy.js';
-import { SelectionMutations } from '../src/board/interactions/SelectionMutations.js';
-import { BoardLifecycle } from '../src/board/BoardLifecycle.js';
+import { BoardKindRegistry } from '../src/board/BoardKindRegistry.js';
+import { BoardSelectionEditor } from '../src/board/selection/BoardSelectionEditor.js';
+import { BoardReadiness } from '../src/board/BoardReadiness.js';
 
 installFabricDomStub();
 
@@ -41,10 +41,10 @@ function setup(reject = false, onCommittedOperation = () => {}, lifecycle = null
     syncAutoInk: () => {},
     onDocumentChanged: () => { if (reject) throw new Error('notification rejected'); },
   });
-  const mutations = new SelectionMutations({
+  const mutations = new BoardSelectionEditor({
     getCanvas: () => canvas,
     history,
-    boardObjectPolicy: new BoardObjectPolicy(),
+    boardKindRegistry: new BoardKindRegistry(),
     getDefaultInk: () => '#111111',
     onCommittedOperation,
     lifecycle,
@@ -79,7 +79,7 @@ for (const action of ['group', 'ungroup', 'delete']) {
     assert.deepEqual(effects, action === 'delete'
       ? [{ kind: 'delete', objectKinds: ['shape', 'shape'] }]
       : [{ kind: action }]);
-    assert.deepEqual(logged, ['Board selection refresh failed after commit.']);
+    assert.deepEqual(logged, ['Board refresh failed.']);
   });
 }
 
@@ -226,7 +226,7 @@ test('clone rejection does not change roots or history', async () => {
 });
 
 test('duplicate cannot add a delayed clone after the board epoch changes', async () => {
-  const lifecycle = new BoardLifecycle();
+  const lifecycle = new BoardReadiness();
   const { canvas, history, mutations } = setup(false, () => {}, lifecycle);
   const source = rect(0);
   const originalClone = source.clone.bind(source);

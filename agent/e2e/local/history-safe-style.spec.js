@@ -31,7 +31,7 @@ async function inspect(page, action) {
   return page.evaluate(async (action) => {
     function find(vnode) {
       if (!vnode) return null
-      if (vnode.component?.type?.name === 'DrawBoard') return vnode.component.proxy
+      if (vnode.component?.type?.name === 'BoardCanvas') return vnode.component.proxy
       const nested = vnode.component && find(vnode.component.subTree)
       if (nested) return nested
       for (const child of Array.isArray(vnode.children) ? vnode.children : []) {

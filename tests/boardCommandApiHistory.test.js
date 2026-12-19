@@ -21,8 +21,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { installFabricDomStub } from './helpers/fabric-dom-stub.js'
 import { makeControllerCanvas } from './helpers/controller-canvas.js'
-import { BoardObjectPolicy } from '../src/board/BoardObjectPolicy.js'
-import { BoardController, BOARD_CONTROLLER_ERROR_CODES } from '../src/board/BoardController.js'
+import { BoardKindRegistry } from '../src/board/BoardKindRegistry.js'
+import { BoardCommandApi, BOARD_COMMAND_API_ERROR_CODES } from '../src/board/BoardCommandApi.js'
 import { BoardHistory } from '../src/history/BoardHistory.js'
 
 installFabricDomStub()
@@ -36,9 +36,9 @@ test('real BoardHistory gives createMany a single undo step and rolls back rejec
     onDocumentChanged: () => { notifications++; if (fail) throw new Error('storage unavailable') },
     syncAutoInk: () => {},
   })
-  const controller = new BoardController({
+  const controller = new BoardCommandApi({
     getCanvas: () => canvas,
-    boardObjectPolicy: new BoardObjectPolicy(),
+    boardKindRegistry: new BoardKindRegistry(),
     buildFormula: async () => { throw new Error('formula unused') },
     pushHistoryCommand: (command) => history.record(command),
     runWithoutHistory: (callback) => history.runSuspended(callback),
@@ -57,7 +57,7 @@ test('real BoardHistory gives createMany a single undo step and rolls back rejec
   assert.deepEqual(canvas.getObjects(), retained)
   fail = true
   await assert.rejects(() => controller.createMany(specs),
-    (error) => error.code === BOARD_CONTROLLER_ERROR_CODES.COMMIT_FAILED)
+    (error) => error.code === BOARD_COMMAND_API_ERROR_CODES.COMMIT_FAILED)
   assert.deepEqual(canvas.getObjects(), retained)
   assert.deepEqual(history.summary(), { length: 1, step: 0, tipType: 'batch-add' })
   assert.equal(notifications, 2)
@@ -74,9 +74,9 @@ test('a suspended real history rejects a controller commit and leaves no board e
     syncAutoInk: () => {},
   })
   const effects = []
-  const controller = new BoardController({
+  const controller = new BoardCommandApi({
     getCanvas: () => canvas,
-    boardObjectPolicy: new BoardObjectPolicy(),
+    boardKindRegistry: new BoardKindRegistry(),
     buildFormula: async () => { throw new Error('formula unused') },
     pushHistoryCommand: (command) => history.record(command),
     runWithoutHistory: (callback) => history.runSuspended(callback),
@@ -85,7 +85,7 @@ test('a suspended real history rejects a controller commit and leaves no board e
   })
   history.setSuspended(true)
   await assert.rejects(() => controller.create({ type: 'rect', width: 20, height: 20 }),
-    (error) => error.code === BOARD_CONTROLLER_ERROR_CODES.COMMIT_FAILED)
+    (error) => error.code === BOARD_COMMAND_API_ERROR_CODES.COMMIT_FAILED)
   assert.equal(canvas.getObjects().length, 0)
   assert.deepEqual(history.summary(), { length: 0, step: -1, tipType: null })
   assert.deepEqual(effects, [])

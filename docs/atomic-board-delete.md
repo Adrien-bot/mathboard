@@ -1,6 +1,6 @@
 # Atomic board deletion
 
-`BoardController.deleteMany(ids)` removes top-level semantic objects in one transaction. `clear()` applies the same operation to all top-level objects. Both return detached removed nodes in canvas z-order (back to front), regardless of input order.
+`BoardCommandApi.deleteMany(ids)` removes top-level semantic objects in one transaction. `clear()` applies the same operation to all top-level objects. Both return detached removed nodes in canvas z-order (back to front), regardless of input order.
 
 ```js
 const nodes = await board.createMany([
@@ -18,7 +18,7 @@ An empty array or an empty board returns `[]` without a history commit, preservi
 
 IDs must be unique nonempty strings in an array. Malformed arrays, sparse arrays and duplicate IDs reject with `invalid_object_spec`. Unknown IDs reject with `object_not_found`; nested Board Group child IDs reject with `nested_object_mutation_not_supported`. All IDs are validated before selection or canvas mutation. A mixed valid/invalid request changes nothing.
 
-If removed roots belong to an ActiveSelection, the selection is discarded before removal so retained roots keep scene geometry. A runtime removal failure or rejected history commit restores roots in their original order and restores the previous selection and its transform. The DrawBoard adapter also restores the command log, cursor and coalescing marker if history notification throws after log mutation. Callers injecting their own `pushHistoryCommand` must provide the same atomic commit guarantee.
+If removed roots belong to an ActiveSelection, the selection is discarded before removal so retained roots keep scene geometry. A runtime removal failure or rejected history commit restores roots in their original order and restores the previous selection and its transform. The BoardCanvas adapter also restores the command log, cursor and coalescing marker if history notification throws after log mutation. Callers injecting their own `pushHistoryCommand` must provide the same atomic commit guarantee.
 
 The existing `delete(id)` result remains one node. It continues to use its existing behavior.
 

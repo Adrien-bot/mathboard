@@ -17,20 +17,14 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-export const BOARD_CONTROLLER_ERROR_CODES = Object.freeze({
-  NOT_READY: 'board_not_ready',
-  INVALID_SPEC: 'invalid_object_spec',
-  OBJECT_NOT_FOUND: 'object_not_found',
-  NESTED_OBJECT_UNSUPPORTED: 'nested_object_mutation_not_supported',
-  INVALID_PATCH: 'invalid_object_patch',
-  FORMULA_RENDER_FAILED: 'formula_render_failed',
-  COMMIT_FAILED: 'board_commit_failed',
-})
+import { isCustomStampId } from './customStamps.js'
+import { customStampLibrary } from './customStampStore.js'
+import { getKitById } from './registry.js'
 
-export class BoardControllerError extends Error {
-  constructor(code, message, options = {}) {
-    super(message, options)
-    this.name = 'BoardControllerError'
-    this.code = code
-  }
+/** Portable stamp string for a built-in kit id or a custom stamp id. Throws if a custom stamp was deleted. */
+export function resolveStampEncoding(id) {
+  if (!isCustomStampId(id)) return getKitById(id)
+  const entry = customStampLibrary.get(id)
+  if (!entry) throw new Error('This stamp was deleted.')
+  return entry.encoded
 }

@@ -51,7 +51,7 @@ export function buildStudentStroke({ id, points, color = null }) {
 }
 
 /**
- * Validate a stroke received from a student and turn it into a BoardController
+ * Validate a stroke received from a student and turn it into a BoardCommandApi
  * create spec. Returns null for anything that is not a plain pen stroke.
  */
 export function studentStrokeToSpec(value) {

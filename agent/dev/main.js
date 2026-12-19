@@ -24,9 +24,9 @@ import { mountMathBoard } from '../../src/app-bootstrap.js'
 import { installLocalAgentBrowserBridge } from './local-agent-browser-bridge.js'
 
 const root = mountMathBoard()
-const capture=createVisualCaptureAdapter(()=>root.drawBoardRef)
-const stopWatching=watch(()=>root.drawBoardRef,()=>capture.attach(),{immediate:true,flush:'sync'})
-const uninstall=installLocalAgentBrowserBridge(()=>root.drawBoardRef,capture)
+const capture=createVisualCaptureAdapter(()=>root.boardCanvasRef)
+const stopWatching=watch(()=>root.boardCanvasRef,()=>capture.attach(),{immediate:true,flush:'sync'})
+const uninstall=installLocalAgentBrowserBridge(()=>root.boardCanvasRef,capture)
 
 if (import.meta.hot) {
   import.meta.hot.dispose(()=>{uninstall();stopWatching();capture.dispose()})

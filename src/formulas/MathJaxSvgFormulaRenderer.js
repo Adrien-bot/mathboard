@@ -25,7 +25,7 @@ import { INK_MODE_AUTO } from '../config/themes.js'
 /**
  * Board formula renderer: MathJax SVG → Fabric vector FormulaObject.
  * Contract matches the previous KaTeX bitmap renderer (`render` / `syncInk`).
- * `html` and `inkIsLight` are ignored (compat with current DrawBoard caller).
+ * `html` and `inkIsLight` are ignored (compat with current BoardCanvas caller).
  */
 export class MathJaxSvgFormulaRenderer {
   constructor(mathJaxRuntime) {
@@ -38,7 +38,7 @@ export class MathJaxSvgFormulaRenderer {
   }
 
   async render({ latex, position, ink }) {
-    // `html` / `inkIsLight` from DrawBoard are intentionally ignored.
+    // `html` / `inkIsLight` from BoardCanvas are intentionally ignored.
     let svg
     try {
       svg = await this.mathJaxRuntime.renderSvg(latex)

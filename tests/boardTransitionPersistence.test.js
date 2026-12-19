@@ -22,11 +22,11 @@ import assert from 'node:assert/strict'
 import { indexedDB as fakeIndexedDB } from 'fake-indexeddb'
 import { installFabricDomStub } from './helpers/fabric-dom-stub.js'
 import { makeControllerCanvas } from './helpers/controller-canvas.js'
-import { BoardObjectPolicy } from '../src/board/BoardObjectPolicy.js'
-import { BoardLifecycle } from '../src/board/BoardLifecycle.js'
-import { BoardController } from '../src/board/BoardController.js'
-import { BoardDocumentCommandService } from '../src/board/BoardDocumentCommandService.js'
-import { BoardWorkspaceService } from '../src/board/BoardWorkspaceService.js'
+import { BoardKindRegistry } from '../src/board/BoardKindRegistry.js'
+import { BoardReadiness } from '../src/board/BoardReadiness.js'
+import { BoardCommandApi } from '../src/board/BoardCommandApi.js'
+import { BoardStoredCommandApi } from '../src/board/BoardStoredCommandApi.js'
+import { BoardLibraryService } from '../src/board/BoardLibraryService.js'
 import { BoardPersistenceService } from '../src/board/persistence/BoardPersistenceService.js'
 import { BoardHistory } from '../src/history/BoardHistory.js'
 import { IndexedDbBoardRepository } from '../src/storage/local/IndexedDbBoardRepository.js'
@@ -43,8 +43,8 @@ function makeCanvas() {
 
 function fixture({ idleDebounceMs = 60_000, maxWaitMs = 60_000 } = {}) {
   const canvas = makeCanvas()
-  const lifecycle = new BoardLifecycle()
-  const policy = new BoardObjectPolicy()
+  const lifecycle = new BoardReadiness()
+  const policy = new BoardKindRegistry()
   const repository = new IndexedDbBoardRepository({ openDb: () => openMathBoardDb(fakeIndexedDB) })
   const session = new Map()
   let persistence
@@ -55,7 +55,7 @@ function fixture({ idleDebounceMs = 60_000, maxWaitMs = 60_000 } = {}) {
   })
   persistence = new BoardPersistenceService({
     repository,
-    boardObjectPolicy: policy,
+    boardKindRegistry: policy,
     getCanvas: () => canvas,
     buildFormula: async () => null,
     resetHistory: () => history.reset(),
@@ -71,9 +71,9 @@ function fixture({ idleDebounceMs = 60_000, maxWaitMs = 60_000 } = {}) {
     idleDebounceMs,
     maxWaitMs,
   })
-  const makeController = (commitGuard = () => {}, buildFormula = async () => null) => new BoardController({
+  const makeController = (commitGuard = () => {}, buildFormula = async () => null) => new BoardCommandApi({
     getCanvas: () => canvas,
-    boardObjectPolicy: policy,
+    boardKindRegistry: policy,
     buildFormula,
     pushHistoryCommand: command => history.record(command),
     runWithoutHistory: callback => history.runSuspended(callback),
@@ -82,10 +82,10 @@ function fixture({ idleDebounceMs = 60_000, maxWaitMs = 60_000 } = {}) {
     lifecycle,
     commitGuard,
   })
-  const workspace = new BoardWorkspaceService(persistence)
-  const commands = new BoardDocumentCommandService({
+  const workspace = new BoardLibraryService(persistence)
+  const commands = new BoardStoredCommandApi({
     repository,
-    boardObjectPolicy: policy,
+    boardKindRegistry: policy,
     lifecycle,
     getActiveBoardId: () => persistence.boardId,
     getActiveRevision: () => persistence.revision,
