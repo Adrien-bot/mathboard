@@ -27,9 +27,10 @@ export const ERASER_CURSOR = (() => {
 export class EraserToolController {
   /**
    * @param {{ canvas: object, policy: object, onErase: Function,
-   *   setObjectsSelectable: (selectable: boolean) => void, isReady: () => boolean }} options
+   *   setObjectsSelectable: (selectable: boolean) => void, isReady: () => boolean,
+   *   spatialIndex?: object }} options
    */
-  constructor({ canvas, policy, onErase, setObjectsSelectable, isReady = () => true }) {
+  constructor({ canvas, policy, onErase, setObjectsSelectable, isReady = () => true, spatialIndex = null }) {
     this.canvas = canvas;
     this.setObjectsSelectable = setObjectsSelectable;
     this.isReady = isReady;
@@ -38,6 +39,7 @@ export class EraserToolController {
       isErasable: (object) => ERASABLE_KINDS.has(policy.kindOf(object)),
       isCuttable: (object) => policy.isPath(object) && isCuttableStroke(object),
       onErase,
+      spatialIndex,
     });
     this.penSession = null;
     this.savedCursors = null;

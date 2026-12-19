@@ -47,7 +47,7 @@ test('tracker reports added, changed, removed objects and order changes', () => 
   const t = new ObjectTracker()
   const a = stroke('a', 0, 0), b = stroke('b', 600, 0), c = stroke('c', 0, 600)
   assert.equal(t.sync([a, b]).changed.length, 2)
-  assert.deepEqual(t.sync([a, b]), { all: false, changed: [] })
+  assert.deepEqual(t.sync([a, b]), { all: false, changed: [], touched: [] })
   b.left = 700
   assert.equal(t.sync([a, b]).changed.length, 2, 'old and new bounds')
   assert.equal(t.sync([a, b, c]).changed.length, 1, 'appended stroke')
@@ -65,6 +65,7 @@ function fakeCanvas(objects) {
     getActiveObjects() { return this.active }, requestRenderAll() {},
     _renderObjects(ctx, list) { this.live = list },
   }
+  objects.forEach((o) => { o.canvas = canvas })
   const createCanvas = () => { const el = { width: 0, height: 0, getContext: () => ctx2d() }; made.push(el); return el }
   return { canvas, container, made, createCanvas }
 }
@@ -128,4 +129,90 @@ test('while zooming, tiles of the settled zoom are stretched instead of repainte
   canvas._renderObjects(container, objects)
   assert.ok(r.stats.tilesRendered > painted, 'sharp tiles once the zoom settled')
   r.uninstall()
+})
+
+test('frames that only move the view skip the object comparison until something is set', () => {
+  const objects = [stroke('a', 10, 10), stroke('b', 600, 10)]
+  const { canvas, container, createCanvas } = fakeCanvas(objects)
+  let sets = 0, t = 0
+  let feed = null
+  const r = new TiledBoardRenderer(canvas, {
+    minObjects: 1, createCanvas, now: () => t, mutations: () => sets,
+    subscribe: (fn) => { feed = fn; return () => { feed = null } },
+  }).install()
+  canvas._renderObjects(container, objects)
+  assert.equal(r.stats.fullSyncs, 1)
+  const pan = (e) => { container.m = { ...container.m, e }; canvas._renderObjects(container, objects) }
+  pan(-10); pan(-20)
+  assert.equal(r.stats.skippedSyncs, 2, 'panning alone does not walk the objects')
+  assert.equal(r.stats.fullSyncs + r.stats.partialSyncs, 1)
+  // A set() during a pan: only that object is compared, and its tile repainted.
+  objects[0].stroke = '#f00'
+  sets++; feed(objects[0], 'stroke')
+  const before = objects[0].renders
+  pan(-30)
+  assert.equal(r.stats.partialSyncs, 1)
+  assert.equal(objects[0].renders, before + 1)
+  // A property assigned directly is caught by the next full comparison.
+  objects[1].stroke = '#0f0'
+  const b1 = objects[1].renders
+  canvas._renderObjects(container, objects)
+  assert.equal(objects[1].renders, b1, 'not seen by a partial comparison')
+  t = 1000
+  canvas._renderObjects(container, objects)
+  assert.equal(r.stats.fullSyncs, 2)
+  assert.equal(objects[1].renders, b1 + 1)
+  // Restacking forces a full comparison.
+  canvas._onStackOrderChanged()
+  pan(-40)
+  assert.equal(r.stats.fullSyncs, 3)
+  // Selecting during a pan is never skipped.
+  canvas.active = [objects[1]]
+  pan(-50)
+  assert.equal(r.stats.fullSyncs, 4)
+  assert.deepEqual(canvas.live, [objects[1]])
+  r.uninstall()
+  assert.equal(Object.prototype.hasOwnProperty.call(canvas, '_onStackOrderChanged'), false)
+})
+
+test('with a worker, changed tiles keep their picture, draw changes live and swap in the fresh one', () => {
+  const objects = [stroke('a', 10, 10), stroke('b', 600, 10)]
+  const { canvas, container, createCanvas } = fakeCanvas(objects)
+  let sets = 0, feed = null
+  const posted = []
+  const worker = { postMessage(m) { posted.push(m) }, terminate() {} }
+  globalThis.ImageBitmap = class { close() { this.closed = true } }
+  const r = new TiledBoardRenderer(canvas, {
+    minObjects: 1, createCanvas, now: () => 0, mutations: () => sets, worker,
+    subscribe: (fn) => { feed = fn; return () => {} },
+    record: (o) => (o.id === 'img' ? null : ['list', o.id]),
+  }).install()
+  canvas._renderObjects(container, objects)
+  const painted = objects[0].renders
+  // Change a: the tile is not repainted here; a is drawn live; the worker is asked.
+  objects[0].stroke = '#f00'; sets++; feed(objects[0], 'stroke')
+  canvas._renderObjects(container, objects)
+  assert.equal(objects[0].renders, painted)
+  assert.deepEqual(canvas.live, [objects[0]])
+  const upsert = posted.find((m) => m.type === 'upsert')
+  assert.ok(upsert.items.some(([, list]) => list[1] === 'a'))
+  const request = posted.find((m) => m.type === 'render' && m.version >= 0)
+  assert.ok(request.ids.length >= 1)
+  // The fresh picture arrives: swapped in, overlay gone.
+  const bitmap = new globalThis.ImageBitmap()
+  worker.onmessage({ data: { type: 'tile', key: request.key, version: request.version, bitmap } })
+  assert.equal(r.tiles.get(request.key).canvas, bitmap)
+  canvas._renderObjects(container, objects)
+  assert.deepEqual(canvas.live, [])
+  // Stale answers are dropped.
+  const old = new globalThis.ImageBitmap()
+  worker.onmessage({ data: { type: 'tile', key: request.key, version: request.version - 1, bitmap: old } })
+  assert.equal(old.closed, true)
+  // An object the worker can't draw: the tile is repainted here.
+  const img = stroke('img', 20, 20, 40, 20, { canvas })
+  objects.push(img); sets++; feed(img, 'canvas')
+  canvas._renderObjects(container, objects)
+  assert.equal(img.renders, 1)
+  r.uninstall()
+  delete globalThis.ImageBitmap
 })

@@ -45,8 +45,11 @@ export class EraserGesture {
   constructor({
     canvas, isErasable, onErase, isCuttable = () => false,
     radius = ERASER_RADIUS_PX, strokeRadius = STROKE_ERASER_RADIUS_PX,
+    spatialIndex = null,
   }) {
     this.canvas = canvas;
+    // Optional BoardSpatialIndex: on big boards, test only objects near the eraser.
+    this.spatialIndex = spatialIndex;
     this.isErasable = isErasable;
     this.isCuttable = isCuttable;
     this.onErase = onErase;
@@ -107,6 +110,8 @@ export class EraserGesture {
     this.pieces = new Set();
     this.initialOrder = this.canvas.getObjects().slice();
     this.canvas.discardActiveObject();
+    // Start from exact positions: the index then follows the cut pieces itself.
+    if (this.spatialIndex?.active) this.spatialIndex.rebuild();
     this.last = point;
     this._eraseAt(point);
     this._rebuildCuts();
@@ -141,7 +146,7 @@ export class EraserGesture {
     try {
       const strokeRadius = this._sceneRadius(this.strokeRadius);
       for (const cut of this.cuts.values()) cut.erase(point, strokeRadius);
-      for (const object of canvas.getObjects()) {
+      for (const object of this._candidates(point, strokeRadius)) {
         if (this.marked.has(object) || this.pieces.has(object) || this.cuts.has(object)) continue;
         if (!object.visible || !this.isErasable(object)) continue;
         if (this.isCuttable(object)) {
@@ -157,6 +162,15 @@ export class EraserGesture {
     } finally {
       canvas.targetFindTolerance = previousTolerance;
     }
+  }
+
+  /** Objects that can be under the eraser at `point` (every object on small boards). */
+  _candidates(point, strokeRadius) {
+    const index = this.spatialIndex;
+    if (!index) return this.canvas.getObjects();
+    const zoom = Math.max(this.canvas.getZoom(), 1e-6);
+    const pad = Math.max(strokeRadius, (this.radius + index.maxPadding + 2) / zoom);
+    return index.near(point, pad) || this.canvas.getObjects();
   }
 
   /** Cheap bounding-box test before a stroke is flattened. */
