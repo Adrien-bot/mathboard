@@ -108,6 +108,7 @@ import { buildImageObject, setImageLocked } from "../images/BoardImage.js";
 import { fitImageScale } from "../images/imageSpec.js";
 import MatrixCellEditor from "../matrices/MatrixCellEditor.vue";
 import { creationInkProps } from "../board/objects/creationInk.js";
+import { BASE_LINE_WIDTH, DEFAULT_LINE_STYLE, strokeStyleProps } from "../config/lineStyles.js";
 import { isCustomStampId } from "../stamps/customStamps.js";
 import { customStampLibrary } from "../stamps/customStampStore.js";
 import { MatrixEditingController, CLOSED_MATRIX_CELL_EDITOR } from "../matrices/MatrixEditingController.js";
@@ -203,6 +204,7 @@ export default {
     selectedKit: { type: String, default: null },
     boardTheme: { type: String, default: "light" },
     selectedColor: { type: String, default: null },
+    lineStyle: { type: Object, default: () => ({ ...DEFAULT_LINE_STYLE }) },
     sessionReady: { type: Boolean, default: true },
     sidebarPinned: { type: Boolean, default: false },
     selectionPanelSuspended: { type: Boolean, default: false },
@@ -557,6 +559,17 @@ export default {
       if (this.canvas?.freeDrawingBrush) {
         this.canvas.freeDrawingBrush.color = this.activeInk;
       }
+    },
+    applyBrushLineStyle() {
+      const brush = this.canvas?.freeDrawingBrush;
+      if (!brush) return;
+      const { strokeWidth, strokeDashArray } = strokeStyleProps(this.lineStyle);
+      brush.width = strokeWidth;
+      // The brush keeps round caps, so dotted strokes draw as dots.
+      brush.strokeDashArray = strokeDashArray;
+    },
+    restyleSelection(change) {
+      return this._selectionMutations.restyle(change);
     },
     createEvents() {
       CANVAS_EVENTS.forEach((event) => {
@@ -1820,8 +1833,12 @@ export default {
         affectStroke: true,
         color: DEFAULT_BRUSH_CONFIG.shadowColor,
       });
+      // Fabric draws a straight line while Shift is held; Shift+pen is the
+      // laser here instead (lines have their own L shortcut).
+      brush.straightLineKey = null;
       installStrokeSimplification(brush);
       this.canvas.freeDrawingBrush = brush;
+      this.applyBrushLineStyle();
     },
     setupEventListeners() {
       // Pencil strokes are Path objects built by the brush. "before:path:created"
@@ -1900,6 +1917,8 @@ export default {
         getShape: () => this.selectedShape,
         getInk: () => this.activeInk,
         getInkMode: () => this.inkMode,
+        getStrokeStyle: (shapeType) => strokeStyleProps(
+          this.lineStyle, shapeType === 'arrow' ? BASE_LINE_WIDTH : undefined),
         onCommitted: (shape, shapeType) => {
           if (this._recordAdd(shape)) {
             this._recordUiOperation({ kind: 'create', objectKinds: ['shape'], shape: shapeType });
@@ -1924,6 +1943,7 @@ export default {
       this._laser = new LaserToolController({
         canvas: this.canvas,
         isReady: () => this.sessionReady,
+        isQuickLaser: (event) => this.selectedTool === 'pencil' && Boolean(event.shiftKey),
         onPoint: (point) => this.$emit('laser-point', point),
       });
       this._panGesture = new PanGesture({
@@ -2074,6 +2094,10 @@ export default {
       this.canvas.setDimensions({ width: newValue });
       this.canvas.renderAll();
       this.canvas.calcOffset();
+    },
+    lineStyle: {
+      deep: true,
+      handler() { this.applyBrushLineStyle(); },
     },
     selectedColor() {
       // Brush only. The current selection is recolored from the palette event,

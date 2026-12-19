@@ -19,16 +19,20 @@ const LASER_CURSOR = (() => {
  * The trail is drawn on its own overlay canvas and never touches the board
  * document, so it is not saved, not undoable and not sent in live patches;
  * `onPoint` lets live viewing forward it to students separately.
+ *
+ * `isQuickLaser` lets the pen borrow the laser for one stroke: holding Shift
+ * while drawing with the pen points instead of inking, without switching tool.
  */
 export class LaserToolController {
   /**
    * @param {{ canvas: object, onPoint?: (point: { x: number, y: number, start: boolean }) => void,
-   *   isReady?: () => boolean }} options
+   *   isReady?: () => boolean, isQuickLaser?: (event: PointerEvent) => boolean }} options
    */
-  constructor({ canvas, onPoint = () => {}, isReady = () => true }) {
+  constructor({ canvas, onPoint = () => {}, isReady = () => true, isQuickLaser = () => false }) {
     this.canvas = canvas;
     this.onPoint = onPoint;
     this.isReady = isReady;
+    this.isQuickLaser = isQuickLaser;
     this.active = false;
     this.pointerId = null;
     this.savedCursors = null;
@@ -103,8 +107,9 @@ export class LaserToolController {
    * it cannot start a selection or move an object.
    */
   _pointerDown(event) {
-    if (!this.active || this.pointerId !== null || !this.isReady()) return;
+    if (this.pointerId !== null || !this.isReady()) return;
     if (event.button !== 0 || isPenEraserEvent(event)) return;
+    if (!this.active && !this.isQuickLaser(event)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     this.pointerId = event.pointerId;

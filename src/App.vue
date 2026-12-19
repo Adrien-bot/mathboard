@@ -77,6 +77,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :sidebar-pinned="librarySidebarMode === 'pinned'"
         :board-theme="boardTheme"
         :selected-color="selectedColor"
+        :line-style="lineStyle"
         :selection-panel-suspended="showPlotModal || showFormulaModal || showShareStampModal || Boolean(stampModal) || showBoardSharePanel"
         ref="drawBoardRef"
         @request-formula="onRequestFormula"
@@ -105,9 +106,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :display-color="displayColor"
         :main-color="boardThemeConfig.defaultInk"
         :main-ink-is-light="mainInkIsLight"
+        :line-style="lineStyle"
         @tool-selected="onToolSelected"
         @shape-selected="onShapeSelected"
         @color-selected="onColorSelected"
+        @line-style-selected="onLineStyleSelected"
         @kit-selected="onKitSelected"
         @manage-stamps="openStampSettings"
         @insert-picture="openPicturePicker"
@@ -213,6 +216,7 @@ import DrawBoard from './components/DrawBoard.vue'
 import MathBoardWordmark from './components/MathBoardWordmark.vue'
 import LibrarySidebar from './components/LibrarySidebar.vue'
 import ToolsPanel from './components/ToolsPanel.vue'
+import { DEFAULT_LINE_STYLE, normalizeLineStyle } from './config/lineStyles.js'
 // Deferred until opened: FormulaModal brings the KaTeX preview renderer.
 const FormulaModal = defineAsyncComponent(() => import('./components/FormulaModal.vue'))
 const PlotModal = defineAsyncComponent(() => import('./components/PlotModal.vue'))
@@ -338,6 +342,14 @@ export default {
       if (!normalized) return
       selectedColor.value = normalized
       drawBoardRef.value?.recolorSelection(normalized, options)
+    }
+
+    // Line style menu under the colour selector: new strokes and shapes use it,
+    // and the current selection is restyled (one undo step), like colours.
+    const lineStyle = ref({ ...DEFAULT_LINE_STYLE })
+    const onLineStyleSelected = (change) => {
+      lineStyle.value = normalizeLineStyle({ ...lineStyle.value, ...change })
+      drawBoardRef.value?.restyleSelection(change)
     }
 
     // Mirror selection ink into the palette only. Never recolor here.
@@ -1232,6 +1244,8 @@ export default {
       uiTheme,
       boardTheme,
       selectedColor,
+      lineStyle,
+      onLineStyleSelected,
       displayColor,
       boardThemeConfig,
       mainInkIsLight,
