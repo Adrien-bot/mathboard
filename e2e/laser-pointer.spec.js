@@ -25,7 +25,7 @@ function redPixels(page, selector) {
   }, selector)
 }
 
-test('Shift+P switches the pen to the laser, which leaves no object or undo step and fades out', async ({ page }) => {
+test('Shift+P switches the pen to the laser, which leaves no object or undo step', async ({ page }) => {
   await gotoBoard(page)
   const pen = page.getByRole('button', { name: 'Pen', exact: true })
   await page.keyboard.press('p')
@@ -44,8 +44,8 @@ test('Shift+P switches the pen to the laser, which leaves no object or undo step
   expect(after.objects.length).toBe(before.objects.length)
   expect(after.history).toEqual(before.history)
 
-  // Gone after five seconds.
-  await expect.poll(() => redPixels(page, 'canvas.laser-overlay'), { timeout: 8000 }).toBe(0)
+  // The five-second fade and the overlay clearing are covered by
+  // tests/laserPointer.test.js, so this test does not wait for them.
 
   // P goes back to drawing real ink.
   await page.keyboard.press('p')
