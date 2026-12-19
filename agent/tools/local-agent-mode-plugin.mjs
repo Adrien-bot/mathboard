@@ -24,6 +24,10 @@ import { getLocalAgentHelp, hasLocalAgentMethod } from '../dev/command-contract.
 const PREFIX = '/__mathboard_agent/'
 const COMMAND_TIMEOUT_MS = 30000
 const BODY_TIMEOUT_MS = 10000
+// A page reload closes the browser's event stream for a moment. Commands that
+// arrive within this window after a disconnect wait for the page to come back
+// instead of failing with board_unavailable.
+const RECONNECT_GRACE_MS = 5000
 
 function sendJson(response, status, payload) {
   if (response.writableEnded || response.destroyed) return
@@ -130,9 +134,38 @@ function captureResultError(result) {
   return null
 }
 
-export function localAgentModePlugin({ commandTimeoutMs = COMMAND_TIMEOUT_MS, bodyTimeoutMs = BODY_TIMEOUT_MS } = {}) {
+export function localAgentModePlugin({
+  commandTimeoutMs = COMMAND_TIMEOUT_MS,
+  bodyTimeoutMs = BODY_TIMEOUT_MS,
+  reconnectGraceMs = RECONNECT_GRACE_MS,
+} = {}) {
   let browserResponse = null
+  let disconnectedAt = null
+  const browserWaiters = new Set()
   const pending = new Map()
+
+  /**
+   * Resolves true once a browser is connected. Waits only right after a
+   * disconnect (a reload), never when no browser was there to begin with.
+   */
+  function waitForBrowser(response) {
+    if (browserResponse) return Promise.resolve(true)
+    const remaining = disconnectedAt === null ? 0 : disconnectedAt + reconnectGraceMs - Date.now()
+    if (remaining <= 0) return Promise.resolve(false)
+    return new Promise((resolve) => {
+      const done = (connected) => {
+        clearTimeout(timer)
+        browserWaiters.delete(done)
+        response.off?.('close', onClose)
+        resolve(connected)
+      }
+      const onClose = () => done(false)
+      const timer = setTimeout(() => done(false), remaining)
+      browserWaiters.add(done)
+      // The caller hung up: stop waiting.
+      response.once?.('close', onClose)
+    })
+  }
 
   function cancelBrowser(id) {
     if (browserResponse && !browserResponse.writableEnded && !browserResponse.destroyed) {
@@ -203,6 +236,8 @@ export function localAgentModePlugin({ commandTimeoutMs = COMMAND_TIMEOUT_MS, bo
             failPending()
           }
           browserResponse = response
+          disconnectedAt = null
+          for (const wake of [...browserWaiters]) wake(true)
           response.writeHead(200, {
             'Content-Type': 'text/event-stream',
             'Cache-Control': 'no-cache',
@@ -212,6 +247,7 @@ export function localAgentModePlugin({ commandTimeoutMs = COMMAND_TIMEOUT_MS, bo
           response.on('close', () => {
             if (browserResponse !== response) return
             browserResponse = null
+            disconnectedAt = Date.now()
             failPending()
           })
           return
@@ -232,9 +268,10 @@ export function localAgentModePlugin({ commandTimeoutMs = COMMAND_TIMEOUT_MS, bo
           if (!hasLocalAgentMethod(command.method)) {
             return sendJson(response, 400, transportError('invalid_command', 'Unsupported local agent method.'))
           }
-          if (!browserResponse) {
+          if (!await waitForBrowser(response)) {
             return sendJson(response, 503, transportError('board_unavailable', 'No local MathBoard browser is connected.'))
           }
+          if (response.writableEnded || response.destroyed) return
           const captures = [...pending.values()].filter(entry => entry.method === 'screenshot').length
           if (pending.size >= CAPTURE_LIMITS.maxPendingCommands
             || (command.method === 'screenshot' && captures >= CAPTURE_LIMITS.maxConcurrentCaptures)) {
