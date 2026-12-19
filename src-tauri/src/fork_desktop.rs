@@ -26,6 +26,12 @@ const FLUSH_EVENT: &str = "mathboard-flush-request";
 const OPEN_FILES_EVENT: &str = "mathboard-open-files";
 /// How long closing waits for the board to save and sync.
 const FLUSH_TIMEOUT: Duration = Duration::from_secs(8);
+/// A locked keyring with no unlock prompt can block forever; the board waits
+/// for the secrets before it mounts, so give up and fall back instead.
+const KEYRING_TIMEOUT: Duration = Duration::from_secs(5);
+/// A stalled connection must not leave the Updates menu stuck for the session.
+const UPDATE_CHECK_TIMEOUT: Duration = Duration::from_secs(30);
+const UPDATE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const BACKUP_DIR: &str = "board-backups";
 const MAX_FILE_BYTES: u64 = 200 * 1024 * 1024;
 const KEYRING_USER: &str = "app-secrets";
@@ -37,6 +43,8 @@ pub struct ForkState {
     pending_flush: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     /// Set once the board was saved, so the next close or exit goes through.
     exit_allowed: AtomicBool,
+    /// A close or quit is already saving; later requests wait for it.
+    closing: AtomicBool,
     opened_files: Mutex<Vec<PathBuf>>,
     pub(crate) updater_enabled: AtomicBool,
     pub(crate) pending_update: Mutex<Option<tauri_plugin_updater::Update>>,
@@ -132,6 +140,16 @@ pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &tauri::Win
     if window.label() != "main" {
         return;
     }
+    // The MCP settings window only hides when closed, so it can outlive the
+    // board window and keep the process alive with nothing on screen. A
+    // second launch would then hand off to that process and show nothing.
+    // The board window is the app: once it is gone, quit.
+    if let tauri::WindowEvent::Destroyed = event {
+        let app = window.app_handle();
+        allow_exit(app);
+        app.exit(0);
+        return;
+    }
     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
         let app = window.app_handle().clone();
         if app
@@ -142,6 +160,14 @@ pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &tauri::Win
             return;
         }
         api.prevent_close();
+        if app
+            .state::<ForkState>()
+            .closing
+            .swap(true, Ordering::AcqRel)
+        {
+            // Already saving: a second click must not cut the first save short.
+            return;
+        }
         let window = window.clone();
         tauri::async_runtime::spawn(async move {
             flush_board(&app).await;
@@ -163,6 +189,14 @@ pub fn on_run_event<R: Runtime>(app: &AppHandle<R>, event: &tauri::RunEvent) {
                 return;
             }
             api.prevent_exit();
+            if app
+                .state::<ForkState>()
+                .closing
+                .swap(true, Ordering::AcqRel)
+            {
+                // Already saving: the running close or quit finishes the job.
+                return;
+            }
             let app = app.clone();
             let code = code.unwrap_or(0);
             tauri::async_runtime::spawn(async move {
@@ -181,6 +215,25 @@ pub fn on_run_event<R: Runtime>(app: &AppHandle<R>, event: &tauri::RunEvent) {
             queue_files(app, files.collect());
         }
         _ => {}
+    }
+}
+
+/// A reload or new page in the board window has no flush listener until it
+/// calls `desktop_flush_ready` again, so closing must not wait for it.
+pub fn on_page_load<R: Runtime>(
+    webview: &tauri::Webview<R>,
+    payload: &tauri::webview::PageLoadPayload<'_>,
+) {
+    if webview.label() != "main"
+        || !matches!(payload.event(), tauri::webview::PageLoadEvent::Started)
+    {
+        return;
+    }
+    let state = webview.app_handle().state::<ForkState>();
+    state.flush_ready.store(false, Ordering::Release);
+    if let Ok(mut pending) = state.pending_flush.lock() {
+        // Wakes a close that is waiting on the old page.
+        pending.take();
     }
 }
 
@@ -413,13 +466,23 @@ fn keyring_entry<R: Runtime>(app: &AppHandle<R>) -> Result<keyring::Entry, Strin
 #[tauri::command]
 pub async fn desktop_secrets_load<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, String> {
     let entry = keyring_entry(&app)?;
-    tauri::async_runtime::spawn_blocking(move || match entry.get_password() {
-        Ok(value) => Ok(Some(value)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(error) => Err(error.to_string()),
-    })
+    with_keyring_timeout(tauri::async_runtime::spawn_blocking(move || {
+        match entry.get_password() {
+            Ok(value) => Ok(Some(value)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(error) => Err(error.to_string()),
+        }
+    }))
     .await
-    .map_err(|error| error.to_string())?
+}
+
+async fn with_keyring_timeout<T>(
+    task: tauri::async_runtime::JoinHandle<Result<T, String>>,
+) -> Result<T, String> {
+    match tokio::time::timeout(KEYRING_TIMEOUT, task).await {
+        Ok(joined) => joined.map_err(|error| error.to_string())?,
+        Err(_) => Err("the system keyring did not answer".to_owned()),
+    }
 }
 
 /// Stores the app's secrets, or removes them with `None`.
@@ -429,7 +492,7 @@ pub async fn desktop_secrets_store<R: Runtime>(
     value: Option<String>,
 ) -> Result<(), String> {
     let entry = keyring_entry(&app)?;
-    tauri::async_runtime::spawn_blocking(move || match value {
+    with_keyring_timeout(tauri::async_runtime::spawn_blocking(move || match value {
         Some(value) => entry
             .set_password(&value)
             .map_err(|error| error.to_string()),
@@ -437,9 +500,8 @@ pub async fn desktop_secrets_store<R: Runtime>(
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(error) => Err(error.to_string()),
         },
-    })
+    }))
     .await
-    .map_err(|error| error.to_string())?
 }
 
 // ---------------------------------------------------------------- updates
@@ -455,7 +517,10 @@ pub async fn check_update<R: Runtime>(
         return None;
     }
     let result = match app.updater() {
-        Ok(updater) => updater.check().await.map_err(|error| error.to_string()),
+        Ok(updater) => match tokio::time::timeout(UPDATE_CHECK_TIMEOUT, updater.check()).await {
+            Ok(result) => result.map_err(|error| error.to_string()),
+            Err(_) => Err("update check timed out".to_owned()),
+        },
         Err(error) => Err(error.to_string()),
     };
     Some(result.map(|update| {
@@ -489,24 +554,37 @@ pub async fn install_update<R: Runtime>(
         .and_then(|pending| pending.clone())
         .ok_or("no update")?;
     let mut received: u64 = 0;
-    let bytes = update
-        .download(
-            |chunk, total| {
-                received += chunk as u64;
-                progress(
-                    total
-                        .filter(|total| *total > 0)
-                        .map(|total| ((received * 100) / total).min(100) as u8),
-                );
-            },
-            || {},
-        )
+    let download = update.download(
+        |chunk, total| {
+            received += chunk as u64;
+            progress(
+                total
+                    .filter(|total| *total > 0)
+                    .map(|total| ((received * 100) / total).min(100) as u8),
+            );
+        },
+        || {},
+    );
+    let bytes = tokio::time::timeout(UPDATE_DOWNLOAD_TIMEOUT, download)
         .await
+        .map_err(|_| "update download timed out".to_owned())?
         .map_err(|error| error.to_string())?;
     // Windows installers close the app themselves, so save before installing.
     flush_board(app).await;
     allow_exit(app);
-    update.install(bytes).map_err(|error| error.to_string())?;
+    if let Err(error) = update.install(bytes) {
+        // Still running: closing and quitting must save again.
+        app.state::<ForkState>()
+            .exit_allowed
+            .store(false, Ordering::Release);
+        return Err(error.to_string());
+    }
+    // Installing can wait on a password prompt while the board stays editable.
+    app.state::<ForkState>()
+        .exit_allowed
+        .store(false, Ordering::Release);
+    flush_board(app).await;
+    allow_exit(app);
     app.restart();
 }
 
