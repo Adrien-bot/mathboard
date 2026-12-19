@@ -17,6 +17,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
+import { pathAliasOf } from '../objects/strokeFreeze.js'
 import { readSemanticBoardObject, toBoardDocumentNode } from '../objects/serialize.js'
 import {
   BOARD_DOCUMENT_FORMAT,
@@ -28,6 +29,13 @@ import {
 
 // Size and validity of each stroke's point array, keyed by the array (see boardDocumentByteLength).
 const PATH_CACHE = new WeakMap()
+// A frozen stroke hands out a fresh points array on every save: key its
+// cache entry on the stroke's packed record instead, so it is reused.
+const pathCacheKey = (path) => pathAliasOf(path) || path
+const FREEZE_AWARE_PATH_CACHE = {
+  get: (path) => PATH_CACHE.get(pathCacheKey(path)),
+  set: (path, value) => PATH_CACHE.set(pathCacheKey(path), value),
+}
 
 /**
  * Serialize the live Fabric canvas into a validated BoardDocument snapshot.
@@ -70,5 +78,5 @@ export function serializeBoardDocument({ canvas, boardObjectPolicy, title }) {
     title: typeof title === 'string' ? title : 'Untitled board',
     objects,
   }
-  return validateBoardDocument(doc, { pathCache: PATH_CACHE })
+  return validateBoardDocument(doc, { pathCache: FREEZE_AWARE_PATH_CACHE })
 }

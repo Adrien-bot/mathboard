@@ -23,6 +23,7 @@ import { matrixSemanticProps } from '../../matrices/matrixSpec.js'
 import { imageSemanticProps } from '../../images/imageSpec.js'
 import { BoardObjectPolicy } from '../BoardObjectPolicy.js'
 import { ensureMathBoardObjectId, getMathBoardObjectId } from '../ids.js'
+import { strokePathData } from './strokeFreeze.js'
 import { STYLE_KEYS, TEXT_KEYS, TRANSFORM_KEYS } from './constants.js'
 
 const defaultPolicy = new BoardObjectPolicy()
@@ -223,7 +224,7 @@ export function readSemanticBoardObject(object, options = {}) {
   if (isType(object, 'Path', 'path')) {
     return withId({
       type: 'path',
-      path: object.path,
+      path: strokePathData(object),
       ...commonProps(object),
     })
   }

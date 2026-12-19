@@ -61,6 +61,7 @@ import { Canvas, PencilBrush, Shadow, InteractiveFabricObject, ActiveSelection, 
 import { wheelZoomLevel } from "../board/viewport/wheelZoom.js";
 import { installStrokeSimplification } from "../board/objects/strokeSimplify.js";
 import { TiledBoardRenderer, tilesDisabledByUser } from "../board/viewport/tiledRenderer.js";
+import { StrokeFreezer, freezeDisabledByUser } from "../board/objects/strokeFreeze.js";
 
 // Tools whose pointer handling never reads Fabric's hit target.
 const TOOLS_WITHOUT_TARGET_FIND = new Set(['pencil', 'laser', 'pan', 'eraser', 'graph', 'stamps']);
@@ -1893,6 +1894,13 @@ export default {
       // Big boards: draw objects that are not being edited from cached tiles.
       // localStorage 'mathboard.tiles' = 'off' turns it off for troubleshooting.
       if (!tilesDisabledByUser()) this._tiles = new TiledBoardRenderer(this.canvas).install();
+      // Big boards: pen strokes untouched for a while move to compact storage.
+      // localStorage 'mathboard.freeze' = 'off' turns it off for troubleshooting.
+      if (!freezeDisabledByUser()) {
+        this._strokeFreezer = new StrokeFreezer(this.canvas, {
+          isStroke: (object) => this._boardObjectPolicy.isPath(object),
+        }).install();
+      }
       
       this._ensureBoardController();
       this._shapeGesture = new ShapeGesture({
@@ -2032,6 +2040,7 @@ export default {
     this._touchNavigation?.dispose();
     this._panGesture?.dispose();
     this._tiles?.uninstall();
+    this._strokeFreezer?.dispose();
     this.$refs.boardRoot.removeEventListener('wheel', this.onWheelZoom);
     this._boardResizeObserver?.disconnect();
     this._boardSync?.stop();
