@@ -30,9 +30,8 @@ Nothing is uploaded. The recognizer settings in the review panel show how many c
 - **Retry** reuses the image encoder output of the previous attempt on the same ink, so only the decoder runs again (about 0.1 s instead of 0.6 s).
 - Cancelling, a new region or the 10 s deadline interrupts the worker's decoding; decoding is capped at `40 + 12 × strokes` tokens (at most 300) and stops on runaway repetition (`src/texify/texoDecoding.js`).
 - The worker is stopped after 10 minutes without use, freeing its memory; the next use reloads the model from the browser cache.
-- **WebGPU.** The image encoder (75% of the CPU time) can run on WebGPU, the decoder stays on wasm. The setting `texoDevice` (`auto` by default, `wasm`, `webgpu`) is stored with the other Texify settings. `auto` loads wasm, and when a hardware WebGPU adapter exists it times the encoder on both and keeps WebGPU only if it is at least 20% faster; software adapters (SwiftShader, llvmpipe) are skipped, and a GPU run slower than `max(5 s, 20 × wasm)` ends the probe. The result is remembered, so the probe runs once; **Check again** in the recognizer settings runs it anew. Any WebGPU error falls back to wasm for the session.
-- The published encoder sets `ceil_mode=1` on its only MaxPool (2×2, stride 1), which ONNX Runtime's WebGPU backend rejects. With stride 1 the result is identical with `ceil_mode=0`, so `src/texify/texoModelPatch.js` flips that byte in the browser (through `env.customCache`); the browser cache keeps the original file, so no modified model is hosted.
-- Firefox on Linux has no WebGPU in release builds and always uses wasm.
+- **CPU only.** The recognizer runs on ONNX Runtime's WebAssembly build (`onnxruntime-web/dist/ort.wasm.min.mjs`, a 14 MB `.wasm`). transformers.js 4 imports the WebGPU build, whose `.wasm` is about 26 MB, over Cloudflare Workers' 25 MiB static-asset limit, so `vite.config.js` aliases `onnxruntime-web/webgpu` to the CPU build. Earlier versions could run the encoder on WebGPU; a stored `texoDevice` value is now ignored.
+- `src/texify/texoModelPatch.js` still clears the encoder MaxPool's `ceil_mode` flag in the browser (identical result at stride 1). It was needed for WebGPU and is kept so a WebGPU build can return without hosting a modified model.
 
 ## Model hosting
 

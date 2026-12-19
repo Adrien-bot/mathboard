@@ -101,9 +101,10 @@ export default defineConfig(({ mode }) => ({
   ],
   resolve: {
     alias: {
-      // Texify serves the ONNX Runtime WebAssembly build from MathBoard itself (no CDN).
-      // The package's export map hides dist/, so the worker reaches it through this alias.
-      '@texify-ort': fileURLToPath(new URL('./node_modules/@huggingface/transformers/dist', import.meta.url)),
+      // Texify runs ONNX Runtime's CPU (WebAssembly) build. transformers.js 4 imports the WebGPU
+      // build, whose 26 MB WebAssembly file is over Cloudflare's 25 MiB static-asset limit;
+      // the CPU build's file is 14 MB. MathBoard serves it itself (no CDN).
+      'onnxruntime-web/webgpu': fileURLToPath(new URL('./node_modules/onnxruntime-web/dist/ort.wasm.min.mjs', import.meta.url)),
     },
   },
   clearScreen: false,

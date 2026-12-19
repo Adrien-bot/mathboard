@@ -17,19 +17,21 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-import { FORMULA_TYPE } from '../formulas/constants.js'
-import {
-  DRAWABLE_CAPABILITIES,
-  FORMULA_CAPABILITIES,
-  GROUP_CAPABILITIES,
-  IMAGE_CAPABILITIES,
-  TEXT_CAPABILITIES,
-  UNKNOWN_CAPABILITIES,
-} from './capabilities.js'
+import { UNKNOWN_CAPABILITIES } from './capabilities.js'
+import { kindDefinition, kindOfObject } from './kinds/index.js'
+import { isActiveSelection } from './kinds/fabricType.js'
+import { formulaKind } from '../formulas/formulaKind.js'
+import { plotKind } from '../plots/plotKind.js'
+import { matrixKind } from '../matrices/matrixKind.js'
+import { imageKind } from '../images/imageKind.js'
+import { shapeKind } from './objects/shapeKind.js'
+import { textKind } from './objects/textKind.js'
+import { pathKind } from './objects/pathKind.js'
 
 /**
- * MathBoard semantic kinds. Distinct from Fabric runtime types: a future
- * Formula may be a Fabric Group while remaining kind `formula`.
+ * MathBoard semantic kinds. Distinct from Fabric runtime types: a Formula is
+ * a Fabric Group while remaining kind `formula`. Each kind (except
+ * activeSelection and unknown) is defined in the inventory board/kinds/index.js.
  */
 export const BOARD_OBJECT_KINDS = Object.freeze({
   FORMULA: 'formula',
@@ -44,152 +46,54 @@ export const BOARD_OBJECT_KINDS = Object.freeze({
   UNKNOWN: 'unknown',
 })
 
-function isFabricType(object, ...types) {
-  if (!object) return false
-
-  if (typeof object.isType === 'function') {
-    return object.isType(...types)
-  }
-
-  const actual = String(object.type || '').toLowerCase()
-  return types.some((type) => type.toLowerCase() === actual)
-}
-
 /**
  * Translates a Fabric runtime object into MathBoard product semantics.
- * Stateless today; kept as a class so callers share one semantic owner.
+ * The answers come from the kind definitions; this class keeps the
+ * historical `isX()` entry points used across the app.
  */
 export class BoardObjectPolicy {
   isActiveSelection(object) {
-    return isFabricType(object, 'ActiveSelection', 'activeselection')
+    return isActiveSelection(object)
   }
 
   isFormula(object) {
-    if (!object || this.isActiveSelection(object)) {
-      return false
-    }
-
-    if (object.formulaType === FORMULA_TYPE) {
-      return true
-    }
-
-    return (
-      object.objectKind === BOARD_OBJECT_KINDS.FORMULA
-      && typeof object.latex === 'string'
-    )
+    return Boolean(object) && !isActiveSelection(object) && formulaKind.matches(object)
   }
 
-  isPlot(object) { return Boolean(object && object.objectKind === 'plot' && object.plotSpec) }
+  isPlot(object) { return Boolean(object) && plotKind.matches(object) }
 
-  isMatrix(object) { return Boolean(object && object.objectKind === 'matrix' && object.matrixSpec) }
+  isMatrix(object) { return Boolean(object) && matrixKind.matches(object) }
 
-  isImage(object) {
-    return Boolean(object && object.objectKind === 'image' && typeof object.mathboardImageSrc === 'string')
-  }
+  isImage(object) { return Boolean(object) && imageKind.matches(object) }
 
   isArrow(object) {
     return Boolean(object && object.mathboardShapeType === 'arrow')
   }
 
   isBoardGroup(object) {
-    return Boolean(
-      object
-      && !this.isActiveSelection(object)
-      && !this.isFormula(object)
-      && !this.isPlot(object)
-      && !this.isMatrix(object)
-      && !this.isArrow(object)
-      && isFabricType(object, 'Group', 'group'),
-    )
+    return this.kindOf(object) === BOARD_OBJECT_KINDS.GROUP
   }
 
   isText(object) {
-    return isFabricType(object, 'IText', 'Text', 'Textbox')
+    return Boolean(object) && textKind.matches(object)
   }
 
   isPath(object) {
-    return isFabricType(object, 'Path')
+    return Boolean(object) && pathKind.matches(object)
   }
 
   isShape(object) {
-    return this.isArrow(object) || isFabricType(
-      object,
-      'Rect',
-      'Circle',
-      'Ellipse',
-      'Line',
-      'Triangle',
-      'Polyline',
-      'Polygon',
-    )
+    return Boolean(object) && shapeKind.matches(object)
   }
 
-  /**
-   * Order is binding: Formula must precede Group so a future Formula Group
-   * is never misclassified as a board Group.
-   */
+  /** Kind id of the object; order of the inventory decides ties (Formula before Group). */
   kindOf(object) {
     if (!object) return null
-
-    if (this.isActiveSelection(object)) {
-      return BOARD_OBJECT_KINDS.ACTIVE_SELECTION
-    }
-
-    if (this.isFormula(object)) {
-      return BOARD_OBJECT_KINDS.FORMULA
-    }
-
-    if (this.isPlot(object)) return BOARD_OBJECT_KINDS.PLOT
-
-    if (this.isMatrix(object)) return BOARD_OBJECT_KINDS.MATRIX
-
-    if (this.isImage(object)) return BOARD_OBJECT_KINDS.IMAGE
-
-    if (this.isArrow(object)) {
-      return BOARD_OBJECT_KINDS.SHAPE
-    }
-
-    if (this.isBoardGroup(object)) {
-      return BOARD_OBJECT_KINDS.GROUP
-    }
-
-    if (this.isText(object)) {
-      return BOARD_OBJECT_KINDS.TEXT
-    }
-
-    if (this.isPath(object)) {
-      return BOARD_OBJECT_KINDS.PATH
-    }
-
-    if (this.isShape(object)) {
-      return BOARD_OBJECT_KINDS.SHAPE
-    }
-
-    return BOARD_OBJECT_KINDS.UNKNOWN
+    if (isActiveSelection(object)) return BOARD_OBJECT_KINDS.ACTIVE_SELECTION
+    return kindOfObject(object)?.kind ?? BOARD_OBJECT_KINDS.UNKNOWN
   }
 
   capabilitiesOf(object) {
-    switch (this.kindOf(object)) {
-      case BOARD_OBJECT_KINDS.PLOT:
-      case BOARD_OBJECT_KINDS.MATRIX:
-      case BOARD_OBJECT_KINDS.FORMULA:
-        return FORMULA_CAPABILITIES
-
-      case BOARD_OBJECT_KINDS.GROUP:
-        return GROUP_CAPABILITIES
-
-      case BOARD_OBJECT_KINDS.IMAGE:
-        return IMAGE_CAPABILITIES
-
-      case BOARD_OBJECT_KINDS.TEXT:
-        return TEXT_CAPABILITIES
-
-      case BOARD_OBJECT_KINDS.PATH:
-      case BOARD_OBJECT_KINDS.SHAPE:
-        return DRAWABLE_CAPABILITIES
-
-      default:
-        return UNKNOWN_CAPABILITIES
-    }
+    return kindDefinition(this.kindOf(object))?.capabilities ?? UNKNOWN_CAPABILITIES
   }
 }

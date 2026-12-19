@@ -17,7 +17,8 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-import { Group, classRegistry } from 'fabric'
+import { classRegistry } from 'fabric'
+import { SpecObject } from '../board/objects/SpecObject.js'
 import { FORMULA_TYPE } from './constants.js'
 import { INK_MODE_AUTO } from '../config/themes.js'
 
@@ -28,27 +29,14 @@ export const FORMULA_SELECTION_PADDING = 12
  * Atomic board Formula: Fabric Group of MathJax SVG vector children.
  * Product semantics use `formulaType` (legacy discriminator), not Fabric type.
  */
-export class FormulaObject extends Group {
+export class FormulaObject extends SpecObject {
+  static specKeys = ['latex', 'formulaType']
+  static savedKeys = ['latex', 'formulaType', 'mathboardInkMode']
+
   constructor(objects = [], options = {}) {
-    const {
-      latex,
-      mathboardInkMode,
-      formulaType,
-      ...fabricOptions
-    } = options
-
-    super(objects, {
-      ...fabricOptions,
-      padding: fabricOptions.padding ?? FORMULA_SELECTION_PADDING,
-      subTargetCheck: false,
-      interactive: false,
-    })
-
-    this.latex = latex ?? ''
-    this.formulaType = formulaType ?? FORMULA_TYPE
-    this.mathboardInkMode = mathboardInkMode ?? INK_MODE_AUTO
-
-    lockDescendants(this)
+    super(objects, { ...options, padding: options.padding ?? FORMULA_SELECTION_PADDING })
+    this.latex = options.latex ?? ''
+    this.formulaType = options.formulaType ?? FORMULA_TYPE
   }
 
   /**
@@ -78,15 +66,6 @@ export class FormulaObject extends Group {
       this.dirty = true
     }
     return changed
-  }
-
-  toObject(propertiesToInclude = []) {
-    return super.toObject([
-      ...propertiesToInclude,
-      'latex',
-      'formulaType',
-      'mathboardInkMode',
-    ])
   }
 }
 
@@ -126,15 +105,4 @@ function recolorPainted(object, color) {
   }
 
   return changed
-}
-
-function lockDescendants(root) {
-  const stack = typeof root.getObjects === 'function' ? [...root.getObjects()] : []
-  while (stack.length) {
-    const child = stack.pop()
-    child.set?.({ selectable: false, evented: false })
-    if (typeof child.getObjects === 'function') {
-      stack.push(...child.getObjects())
-    }
-  }
 }

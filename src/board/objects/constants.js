@@ -17,6 +17,10 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
+/**
+ * Public agent/MCP `create` contract. Kept as a fixed list on purpose: a unit
+ * test checks it equals the kinds marked agentCreatable (board/kinds/index.js).
+ */
 export const BOARD_OBJECT_TYPES = Object.freeze([
   'rect',
   'circle',
@@ -31,10 +35,6 @@ export const BOARD_OBJECT_TYPES = Object.freeze([
   'plot',
   'matrix',
 ])
-
-// Persisted semantic object types: the public (agent-creatable) inventory plus
-// pictures, which only people bring onto the board (paste, drop, file picker).
-export const BOARD_SEMANTIC_TYPES = Object.freeze([...BOARD_OBJECT_TYPES, 'image'])
 
 export const TRANSFORM_KEYS = Object.freeze([
   'left',

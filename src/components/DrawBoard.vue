@@ -66,7 +66,6 @@ import { BoardSpatialIndex, spatialIndexDisabledByUser } from "../board/viewport
 import { StrokeFreezer, freezeDisabledByUser } from "../board/objects/strokeFreeze.js";
 
 // Tools whose pointer handling never reads Fabric's hit target.
-const TOOLS_WITHOUT_TARGET_FIND = new Set(['pencil', 'laser', 'pan', 'eraser', 'graph', 'stamps']);
 import * as fabric from "fabric";
 import fabricStaticCanvas from "./fabricStaticCanvas";
 import { paletteColorFromSelection, syncObjectAutoInk } from "../config/colors";
@@ -129,6 +128,8 @@ import { LaserToolController } from '../board/interactions/LaserToolController.j
 import { insertStudentStroke } from '../live/insertStudentStroke.js';
 import { TextInsertionSession } from "../board/interactions/TextInsertionSession.js";
 import { PanGesture } from "../board/interactions/PanGesture.js";
+import { CURSOR_TYPES } from "../board/tools/BoardTool.js";
+import { createBoardTools } from "../board/tools/createBoardTools.js";
 import { TouchNavigation } from "../board/interactions/TouchNavigation.js";
 import { createBoardOperationAnalytics } from "../board/analytics/BoardOperationAnalytics.js";
 import {
@@ -182,14 +183,6 @@ const DEFAULT_BRUSH_CONFIG = {
   shadowColor: "#000000"
 };
 
-const CURSOR_TYPES = {
-  grab: 'grab',
-  grabbing: 'grabbing',
-  default: 'default',
-  move: 'move',
-  crosshair: 'crosshair',
-  text: 'text'
-};
 
 export default {
   name: "DrawBoard",
@@ -299,6 +292,8 @@ export default {
     this._documentCommands = null;
     this._boardWorkspace = null;
     this._boardControllers = new Map();
+    this._tools = null;
+    this._activeTool = null;
     this._boardAnalytics = createBoardOperationAnalytics({
       trackEvent, trackBoardEngaged, recordProductAction,
     });
@@ -622,28 +617,11 @@ export default {
         this.canvas.setCursor(cursor);
       }
     },
-    applyToolCursor(tool) {
+    applyToolCursor(toolId) {
       if (!this.canvas) return;
-      if (tool === 'pan') {
-        if (!this._panGesture?.isActive()) this.setCursor(CURSOR_TYPES.grab);
-        return;
-      }
-      // The laser sets its own red-dot cursor when it is activated.
-      if (tool === 'laser') return;
-      if (tool === 'pencil' || tool === 'shapes') {
-        this.canvas.freeDrawingCursor = CURSOR_TYPES.crosshair;
-        this.setCursor(CURSOR_TYPES.crosshair);
-        return;
-      }
-      if (tool === 'font') {
-        this.setCursor(CURSOR_TYPES.text);
-        return;
-      }
-      if (tool === 'formula' || tool === 'graph' || tool === 'texify' || tool === 'matrix' || tool === 'stamps' || tool === 'eraser') {
-        this.setCursor(CURSOR_TYPES.crosshair);
-        return;
-      }
-      this.setCursor(CURSOR_TYPES.default, CURSOR_TYPES.move);
+      const tool = this._tools?.get(toolId);
+      if (tool) tool.applyCursor();
+      else this.setCursor(CURSOR_TYPES.default, CURSOR_TYPES.move);
     },
     /**
      * Selection outline and handles follow the board theme. Object ink is not
@@ -1224,54 +1202,11 @@ export default {
       }
       return changed;
     },
-    enablePanning() {
-      this.canvas.isDrawingMode = false;
-      this.canvas.selection = false;
-      this.setObjectsSelectable(false);
-      this.setCursor(CURSOR_TYPES.grab);
-      this.canvas.allowTouchScrolling = false;
-      this._panGesture.activate();
-    },
-    disablePanning() {
-      this._panGesture.deactivate();
-      this.canvas.selection = true;
-      this.setObjectsSelectable(true);
-      this.canvas.allowTouchScrolling = false;
-    },
-    enableTextInsertion() {
-      this.canvas.isDrawingMode = false;
-      this.canvas.selection = true;
-      this.setObjectsSelectable(true);
-      this._textInsertion.activate();
-    },
-    disableTextInsertion() {
-      this._textInsertion.deactivate();
-    },
-    enableFormulaInsertion() {
-      this.canvas.isDrawingMode = false;
-      this.canvas.selection = true;
-      this.setObjectsSelectable(true);
-      this.canvas.on('mouse:down', this.requestFormulaInput);
-    },
-    disableFormulaInsertion() {
-      this.canvas.off('mouse:down', this.requestFormulaInput);
-    },
     requestFormulaInput(opt) {
       if (this.selectedTool !== 'formula' || opt.target) return;
       
       const pointer = opt.scenePoint || this.canvas.getScenePoint(opt.e);
       this.$emit('request-formula', { x: pointer.x, y: pointer.y });
-    },
-    enablePlotInsertion() {
-      this.canvas.isDrawingMode = false;
-      this.canvas.selection = false;
-      this.canvas.discardActiveObject();
-      this.setObjectsSelectable(false);
-      this.canvas.on('mouse:down', this.requestPlotInput);
-      this.canvas.requestRenderAll();
-    },
-    disablePlotInsertion() {
-      this.canvas.off('mouse:down', this.requestPlotInput);
     },
     requestPlotInput(opt) {
       if (this.selectedTool !== 'graph' || (opt.e?.button !== undefined && opt.e.button !== 0)) return;
@@ -1294,29 +1229,6 @@ export default {
       } finally {
         this._pendingFormulaRenders -= 1;
       }
-    },
-    enableMatrixInsertion() {
-      this.canvas.isDrawingMode = false;
-      this.canvas.selection = false;
-      this.canvas.discardActiveObject();
-      this.setObjectsSelectable(false);
-      this.canvas.on('mouse:down', this.onMatrixToolPointerDown);
-      this.canvas.requestRenderAll();
-    },
-    disableMatrixInsertion() {
-      this.canvas?.off('mouse:down', this.onMatrixToolPointerDown);
-    },
-    // Stamps tool: the kit chosen in the rail submenu is placed where you click.
-    enableStampPlacement() {
-      this.canvas.isDrawingMode = false;
-      this.canvas.selection = false;
-      this.canvas.discardActiveObject();
-      this.setObjectsSelectable(false);
-      this.canvas.on('mouse:down', this.onStampToolPointerDown);
-      this.canvas.requestRenderAll();
-    },
-    disableStampPlacement() {
-      this.canvas?.off('mouse:down', this.onStampToolPointerDown);
     },
     /** Portable stamp string for a built-in kit or a custom stamp id. */
     stampEncoding(id) {
@@ -1433,20 +1345,6 @@ export default {
       }
       return true;
     },
-    enableTexify() {
-      this.canvas.isDrawingMode = false;
-      const selected = this.canvas.getActiveObjects();
-      this.canvas.selection = false;
-      this.canvas.discardActiveObject();
-      this.setObjectsSelectable(false);
-      this.canvas.requestRenderAll();
-      this._texifyRegion.activate(selected);
-    },
-    disableTexify() {
-      this._texifyRegion?.deactivate();
-      this.canvas.selection = true;
-      this.setObjectsSelectable(true);
-    },
     /** Client-space rectangle of the region under review, for anchoring the review panel. */
     texifyClientRect() {
       if (!this.texifyOverlay) return null;
@@ -1483,18 +1381,6 @@ export default {
       }
       this.clearTexifyRegion();
       return result?.id ?? null;
-    },
-    enableShapeDrawing() {
-      this.canvas.isDrawingMode = false;
-      this.canvas.selection = false;
-      this.setObjectsSelectable(false);
-      this._shapeGesture.activate();
-    },
-    disableShapeDrawing() {
-      // Complete the current gesture before dropping mouse subscriptions.
-      this._shapeGesture.deactivate();
-      this.canvas.selection = true;
-      this.setObjectsSelectable(true);
     },
     // Keep public adapter entry points for existing integrations.
     startDrawingShape(opt) { this._shapeGesture?.start(opt); },
@@ -1549,9 +1435,6 @@ export default {
       active.exitEditing();
       return true;
     },
-    cancelInProgressShape() {
-      return this._shapeGesture?.cancel() || false;
-    },
     clearSelection() {
       if (!this.canvas?.getActiveObject()) return false;
       this.canvas.discardActiveObject();
@@ -1579,93 +1462,32 @@ export default {
       this.refreshSelectionPanel();
       return true;
     },
-    /** Applies a tool to the canvas; the pen's eraser end applies 'eraser' temporarily. */
+    /** Switches the canvas to a tool from the rail (see board/tools/createBoardTools.js). */
     applyTool(newTool) {
       if (!this.canvas) return;
 
       // Switching tools during endpoint editing must roll back the whole drag
       // before the native controls are restored, even while the mouse is down.
       this._cancelGeometryTransform();
-      this.disablePanning();
-      this.disableTextInsertion();
-      this.disableShapeDrawing();
-      this.disableFormulaInsertion();
-      this.disablePlotInsertion();
-      this.disableTexify();
-      this.disableMatrixInsertion();
-      this.disableStampPlacement();
-      this.disableErasing();
-      this._laser?.deactivate();
+      this._activeTool?.deactivate();
       if (!['select', 'matrix', 'formula'].includes(newTool)) this.commitMatrixCell(null);
-      
-      switch(newTool) {
-        case 'select':
-          this.canvas.isDrawingMode = false;
-          this.canvas.selection = true;
-          this.setObjectsSelectable(true);
-          // Keep text objects editable
-          this.canvas.forEachObject((obj) => {
-            if (obj.isType(...FILL_INK_TYPES)) {
-              obj.editable = true;
-            }
-          });
-          break;
-        case 'pan':
-          this.enablePanning();
-          break;
-        case 'pencil':
-          this.canvas.isDrawingMode = true;
-          this.canvas.selection = false;
-          break;
-        case 'font':
-          this.canvas.isDrawingMode = false;
-          this.enableTextInsertion();
-          break;
-        case 'formula':
-          this.canvas.isDrawingMode = false;
-          this.enableFormulaInsertion();
-          break;
-        case 'graph':
-          this.enablePlotInsertion();
-          break;
-        case 'texify':
-          this.enableTexify();
-          break;
-        case 'matrix':
-          this.enableMatrixInsertion();
-          break;
-        case 'shapes':
-          this.enableShapeDrawing();
-          break;
-        case 'stamps':
-          this.enableStampPlacement();
-          break;
-        case 'eraser':
-          this.enableErasing();
-          break;
-        case 'laser':
-          this._laser.activate();
-          break;
-      }
+
+      const tool = this._tools.get(newTool) ?? null;
+      this._activeTool = tool;
+      tool?.activate();
       // Fabric hit-tests every object under the pointer on each mouse move
       // (per-pixel for strokes) unless target finding is off. Tools that never
       // use a hit object skip it, so pen moves stay cheap on big boards.
-      this.canvas.skipTargetFind = TOOLS_WITHOUT_TARGET_FIND.has(newTool);
+      this.canvas.skipTargetFind = tool ? !tool.findsTargets : false;
       this.applyToolCursor(newTool);
       this._syncGeometryEditing();
       this.refreshSelectionPanel();
     },
-    enableErasing() {
-      this._eraser.activate();
-    },
-    disableErasing() {
-      this._eraser?.deactivate();
-    },
     cancelTransientAction() {
-      if (this.cancelInProgressShape()) return true;
+      if (this._activeTool?.cancel()) return true;
+      // The pen's eraser end erases under any tool.
       if (this._eraser?.cancel()) return true;
       if (this._cancelGeometryTransform()) return true;
-      if (this._texifyRegion?.cancelGesture()) return true;
       return this.clearSelection();
     },
     _recordAdd(object, { transitionToken = null } = {}) {
@@ -2011,6 +1833,27 @@ export default {
         },
         onComplete: () => this.$emit('text-editing-completed'),
       });
+      this._tools = createBoardTools({
+        board: {
+          canvas: this.canvas,
+          setObjectsSelectable: (selectable) => this.setObjectsSelectable(selectable),
+          setCursor: (cursor, hover) => this.setCursor(cursor, hover),
+        },
+        controllers: {
+          pan: this._panGesture,
+          text: this._textInsertion,
+          shapes: this._shapeGesture,
+          texify: this._texifyRegion,
+          eraser: this._eraser,
+          laser: this._laser,
+        },
+        clicks: {
+          formula: this.requestFormulaInput,
+          graph: this.requestPlotInput,
+          matrix: this.onMatrixToolPointerDown,
+          stamps: this.onStampToolPointerDown,
+        },
+      });
       this.initializeBrush();
       this.setBackgroundPattern();
       this.applySelectionChrome();
@@ -2068,8 +1911,8 @@ export default {
   },
   beforeUnmount() {
     this._boardLifecycle.dispose();
-    this.disablePlotInsertion();
-    this.disableMatrixInsertion();
+    this._activeTool?.deactivate();
+    this._activeTool = null;
     this._clearGeometryEditing();
     this._shapeGesture?.dispose();
     this._texifyRegion?.dispose();
