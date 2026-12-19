@@ -1,106 +1,159 @@
-# Object kinds: refined concept
+# Object kinds: concept
 
-Status: proposal for review. Nothing is built yet. Based on fork main 2a4dd40 (2026-12-19).
+Status: proposal for review. Nothing is built yet. Based on fork main (2026-12-19).
 
-## 1. The problem, measured
+## 1. In one paragraph
 
-Each board object type is described in up to nine places, each keyed on the type with its own switch or if-chain:
+Today, every type of board object (formula, matrix, picture...) is described piece by piece in about ten files. The proposal is to give each type **one definition**, called a *kind*, that says everything the app needs to know about it. The rest of the code then asks the registry of kinds instead of having its own `switch` on the type.
 
-| What | Where | Keyed on |
-|---|---|---|
-| Is this Fabric object a formula/plot/matrix/...? | `board/BoardObjectPolicy.js` (`isX`, `kindOf`) | runtime object |
-| Capabilities (edit, group, recolour...) | `board/capabilities.js` + `capabilitiesOf` | kind |
-| Selection panel buttons | `config/selectionActions.js` | kind |
-| Fabric object → saved node | `board/objects/serialize.js` | runtime object |
-| Saved node → Fabric object | `board/objects/materialize.js` | node type |
-| Validate a saved board | `board/persistence/schema.js` | node type |
-| Validate a stamp | `stamps/schema.js` (a near copy of the above) | node type |
-| Validate an agent/MCP `create` | `board/objects/validateCreateSpec.js` | node type |
-| Format version needed | `persistence/schema.js` `VERSION_FOR_TYPE`, `stamps/serialize.js` | node type |
-| Live diff special cases | `live/liveDiff.js` (images send `keepSrc`) | node type |
+## 2. Two words to keep apart
 
-Adding the matrix touched 24 files, and adding pictures touched 13.
+| Term | What it is | Examples | Who uses it |
+|---|---|---|---|
+| **Node type** | The format of one object in a saved board, a stamp, the live view or an MCP `create` call | `rect`, `circle`, `line`, `arrow`, `path`, `text`, `formula`, `plot`, `matrix`, `image`, `group` | files, stamps, sync, live view, MCP |
+| **Kind** | A family of objects that behave the same in the UI | `shape`, `path`, `text`, `formula`, `plot`, `matrix`, `image`, `group` | selection panel, colours, eraser, tools |
 
-## 2. Two separate ideas, which the code mixes today
+One kind can own several node types. For example, the `shape` kind owns `rect`, `circle`, `ellipse`, `polygon`, `line` and `arrow`.
 
-- **Node type** is the saved and transferred format: `rect`, `circle`, `ellipse`, `polygon`, `line`, `arrow`, `path`, `text`, `formula`, `plot`, `matrix`, `image` and `group`. That makes 13 types. Files, stamps, live view, sync and the MCP all speak it.
-- **Kind** is a behaviour family for the UI: `formula`, `plot`, `matrix`, `image`, `text`, `path`, `shape`, `group` (plus `activeSelection` and `unknown`). One kind can own several node types. For example, `shape` owns rect, circle, ellipse, polygon, line and arrow.
+## 3. The problem
 
-The concept keeps both and makes the link explicit: **a kind definition lists the node types it owns, and for each one gives how to validate, read and build it.** The UI asks about kinds and the formats ask about node types, but both come from the same definition.
+Each row below is a separate `switch` or `if` chain on the type:
 
-## 3. What a kind definition contains
+| Question | Answered today in |
+|---|---|
+| Which kind is this Fabric object? | `board/BoardObjectPolicy.js` |
+| What may the user do with it (edit, group, recolour)? | `board/capabilities.js` |
+| Which buttons does the selection panel show? | `config/selectionActions.js` |
+| How is it saved? | `board/objects/serialize.js` |
+| How is it rebuilt from a save? | `board/objects/materialize.js` |
+| Is a saved board valid? | `board/persistence/schema.js` |
+| Is a stamp valid? | `stamps/schema.js` (almost a copy of the line above) |
+| Is an MCP `create` valid? | `board/objects/validateCreateSpec.js` |
+| Which file format version does it need? | `persistence/schema.js` and `stamps/serialize.js` |
+| Does the live view treat it specially? | `live/liveDiff.js` |
+
+As a result, adding the matrix touched 24 files, and adding pictures touched 13.
+
+## 4. The proposal: one definition per kind
+
+### 4.1 What a kind definition answers
+
+A kind definition answers the questions from section 3 in one place, in two groups.
+
+**In the app (for a Fabric object on the board):**
+1. `matches(object)`: is this object of my kind?
+2. `capabilities`: what may the user do with it?
+3. `selectionActions(object)`: which buttons the panel shows.
+
+**In the formats (for each node type the kind owns):**
+
+4. `validate(node, check)`: is this node valid?
+5. `read(object)`: Fabric object to node, for saving.
+6. `materialize(node)`: node to Fabric object, for loading.
+7. `since`: the first file and stamp format versions that know this type.
+8. `agentCreatable`: whether the MCP may create it.
+
+### 4.2 Example
 
 ```js
-// src/matrices/matrixKind.js (lives next to the feature, registered centrally)
+// src/matrices/matrixKind.js
 export const matrixKind = defineKind({
   kind: 'matrix',
-  // Runtime side
   matches: (object) => object?.objectKind === 'matrix' && Boolean(object.matrixSpec),
   capabilities: FORMULA_CAPABILITIES,
-  selectionActions: (object) => [...],          // what selectionActions.js returns today
-  // Format side, one entry per node type it owns
+  selectionActions: (object) => [/* border, add row, ... */],
   nodeTypes: {
     matrix: {
-      since: { document: 3, stamp: 3 },          // replaces VERSION_FOR_TYPE and the stamp hasType chain
+      since: { document: 3, stamp: 3 },
       validate: (node, check) => validateMatrixSpec(node, check),
       read: (object) => ({ type: 'matrix', ...matrixSemanticProps(object.matrixSpec) }),
-      materialize: async (node, ctx) => buildMatrixObject(node),   // lazy import inside
-      agentCreatable: true,                      // part of the public MCP create contract
+      materialize: (node) => buildMatrixObject(node),   // heavy code still imported lazily
+      agentCreatable: true,
     },
   },
 })
 ```
 
-`check` is a small helper object carrying the error type and the **profile** (`document`, `stamp` or `create`), so one validator serves all three callers (see section 4).
+### 4.3 What stays outside a kind
 
-What deliberately stays **outside** a kind:
-- interaction controllers (matrix cell editing, Texify, the eraser) and tools. Tools may ask the registry about kinds, but kinds never know about tools.
-- geometry handles (line/arrow endpoint editing). These stay as adapters.
-- common transform/style keys, ids and groups' recursion. These stay in the generic code that loops over the registry.
-- the public MCP contract list. It stays a frozen, explicit list, checked against `agentCreatable` by a unit test, so that a new kind never changes the public API by accident.
+- **Tools and interaction controllers** (matrix cell editing, Texify, the eraser). A tool may ask the registry about a kind, but a kind never knows about tools.
+- **Geometry handles** for line and arrow endpoints. These stay as adapters.
+- **Generic node parts:** position, style, id, and the recursion into groups. The generic code that loops over the registry handles these once for every kind.
+- **The public MCP list of types.** It stays a fixed list. A unit test checks that it matches `agentCreatable`, so adding a kind can't change the public API by accident.
 
-## 4. One validator, three profiles: divergences to decide first
+### 4.4 Registry rules
 
-The three validators disagree today. Merging them means choosing, so these need your decision before any code:
+- **Order matters.** A formula is also a Fabric `Group`, so `matches` is tried in a fixed order: formula, plot, matrix, image, arrow, group, text, path, shape. This is today's order in `kindOf`, and a test pins it.
+- **Lazy loading stays.** Plots, matrices and pdf.js still load on demand.
+- **Unknown types** keep today's error codes.
 
-| Rule | Board file | Stamp | Agent create |
+## 5. Validation: one validator, three profiles
+
+### 5.1 Why
+
+The same node is checked by three different validators: saved board, stamp and MCP `create`. They have drifted apart. The proposal keeps **one validator per node type** and passes it a *profile* (`document`, `stamp` or `create`) for the rules that really must differ.
+
+### 5.2 Where they disagree today
+
+| Rule | Saved board | Stamp | MCP create |
 |---|---|---|---|
-| `path` points | full check (`invalidPathField`) | only "is an array" | full check |
-| `text` length cap | 100,000 | none | none in this validator |
-| `formula` LaTeX cap | 50,000 | none | none in this validator |
-| `text` width | any finite | must be > 0 | must be > 0 |
-| `rect`/`circle`/`ellipse` size | any finite | any finite | must be > 0 |
-| `image` | allowed (v4) | rejected | rejected |
+| `path` points | fully checked | only "is a list" | fully checked |
+| `text` max length | 100,000 | none | none in this validator |
+| `formula` max length | 50,000 | none | none in this validator |
+| `text` width | any number | must be > 0 | must be > 0 |
+| `rect`/`circle`/`ellipse` size | any number | any number | must be > 0 |
+| `image` | allowed | refused | refused |
 
-My recommendation:
-- Stamps get the board-file rules for paths, text and LaTeX. Stamps come from shared URLs, so they are the least trusted input and should not have the weakest check.
-- "Must be > 0" stays a `create` profile rule. Old files may contain zero sizes, and they must keep loading.
-- Images stay out of stamps and out of `create`, as decided for the pictures feature.
+### 5.3 Recommendation
 
-## 5. Registry rules
+1. **Stamps get the saved-board rules** for paths, text and formulas. Stamps arrive through shared links, so they are the least trusted input, yet today they get the weakest check.
+2. **"Must be > 0" stays a `create` rule.** Old files can contain zero sizes and must keep loading.
+3. **Pictures stay out of stamps and out of `create`**, as decided for the pictures feature.
 
-- **Order matters for `matches`.** A formula is also a Fabric Group, so the registry is an ordered list: formula, plot, matrix, image, arrow(shape), group, text, path, shape. This is the same order `kindOf` uses today, and a test pins it.
-- **Lazy loading stays.** `materialize` imports plots, matrices and pdf.js on demand, exactly as now. Registering a kind must not pull its heavy code into the first bundle.
-- **Unknown types** keep today's errors (`UNKNOWN_TYPE` for files, `INVALID_SPEC` for create).
+## 6. Objects built from a spec: a shared base class
 
-## 6. Where the SpecObject base class fits
+### 6.1 What "spec" means
 
-Formula, plot and matrix kinds build Fabric objects that extend `Group` and are rebuilt from their spec (`latex`, `plotSpec`, `matrixSpec`). A `SpecObject extends Group` base removes their duplicated constructor, `applyInk`, `toObject` and `fromObject` code. It is an implementation detail under those three kinds and changes nothing for stamps, live view or the MCP. Pictures extend `FabricImage`, so they get the lock behaviour as a mixin instead.
+Formula, plot and matrix objects are drawn from a short description: `latex` for a formula, `plotSpec` for a plot, `matrixSpec` for a matrix. That description is what gets saved, shared and sent by the MCP. The Fabric object is only its drawing, and it can always be rebuilt from it.
 
-## 7. Migration plan (each step ships alone, all tests green, no behaviour change unless stated)
+### 6.2 The duplication
 
-1. **Shared validation helpers** with an error factory. `persistence/schema.js` and `stamps/schema.js` stop duplicating `assertX`. No rule changes.
-2. **Apply the section 4 decisions** (the only step that changes behaviour), with tests for each rule.
-3. **Registry plus versions.** Add `defineKind`, register all kinds, and derive `VERSION_FOR_TYPE` and the stamp version from `since`.
-4. **Validation through the registry.** The three switches become one loop over the registry with profiles.
-5. **materialize and serialize through the registry.**
-6. **Policy through the registry.** `kindOf`, `capabilitiesOf` and `selectionActions` read the kind definitions, and `isFormula()` and the others remain as thin wrappers so the 50+ call sites don't change.
-7. **SpecObject base** for formula, plot and matrix.
+`FormulaObject`, `PlotObject` and `MatrixObject` all extend Fabric's `Group`, and all three repeat the same five steps:
+1. Take the spec out of the constructor options and store it.
+2. Make the children non-interactive.
+3. Store the ink mode (automatic or fixed colour).
+4. Recolour their children in `applyInk`.
+5. Add the spec to `toObject`, and rebuild from it in `fromObject`.
 
-Proof that it works: after step 6, a test kind (for example, a "sticky note") can be added by writing one kind file plus its Fabric class, and nothing else needs to change.
+### 6.3 The base class
 
-## 8. Open decisions for Adrien
+`SpecObject extends Group` does those five steps once. Each subclass only declares:
+- the name of its spec field (`latex`, `plotSpec`, `matrixSpec`)
+- the extra fields it saves
+- how to rebuild itself from the spec
 
-1. The validation rules in section 4: accept my recommendation, or keep the differences?
-2. Feature-folder layout (`src/matrices/matrixKind.js`, registered in `src/board/kinds/index.js`) or everything in `src/board/kinds/`? I recommend feature folders, because plots, matrices, images and formulas already live there.
-3. Upstream: this touches files the maintainer edits weekly. Should we open an upstream issue first and wait for a reaction, or do it fork-only and accept harder syncs?
+This is internal to those three kinds. Nothing changes for files, stamps, the live view or the MCP.
+
+### 6.4 Pictures
+
+`BoardImage` extends `FabricImage`, not `Group`, so it can't use this base. Its lock behaviour becomes a *mixin*, a set of methods that can be added to any class. That way other objects can be lockable later too.
+
+## 7. Migration plan
+
+Each step is its own PR, keeps all tests green, and changes no behaviour except step 2.
+
+1. **Shared validation helpers.** The board and stamp schemas share their `assert…` functions. No rule changes.
+2. **Apply the section 5.3 rules**, with a test for each.
+3. **Registry and versions.** Add `defineKind`, register every kind, and derive format versions from `since`.
+4. **Validation through the registry.** One loop, three profiles.
+5. **Saving and loading through the registry.**
+6. **App-side questions through the registry.** `kindOf`, capabilities and selection actions come from the kinds. `isFormula()` and the others stay as thin wrappers, so their roughly 50 call sites don't change.
+7. **`SpecObject` base class** for formula, plot and matrix.
+
+To prove it works: after step 6, adding a test kind (for example, a sticky note) takes one kind file and its Fabric class, and nothing else.
+
+## 8. Decisions needed from Adrien
+
+1. **Validation:** accept the three rules in 5.3?
+2. **Layout:** kind files next to their features (`src/matrices/matrixKind.js`, registered in `src/board/kinds/index.js`), or all in `src/board/kinds/`? I recommend next to the features.
+3. **Upstream:** open an upstream issue first and wait, or build it fork-only and accept harder syncs?
