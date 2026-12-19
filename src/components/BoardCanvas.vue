@@ -57,8 +57,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
  * pointer and keyboard events to the tools, and hands the real work to
  * services (see docs/architecture.md):
  *   BoardCommitter (every change = one undo step), BoardSelectionEditor,
- *   BoardInsertionEditor, BoardInkService, BoardViewportController,
- *   BoardSelectionPanelController, BoardSessionService, BoardCommandApi.
+ *   BoardInsertionEditor, BoardModifyController, BoardInkService,
+ *   BoardViewportController, BoardSelectionPanelController,
+ *   BoardSessionService, BoardCommandApiRegistry.
  * Other modules may only use the members listed in `expose:` below.
  */
 import { workspaceSafeArea } from "../board/layout/workspaceSafeArea.js";
