@@ -71,7 +71,7 @@ export async function connectDesktopBoardBridge(getBoard, {
   trackEvent = () => {},
 } = {}) {
   const board = getBoard()
-  const lifecycle = board?._boardLifecycle
+  const lifecycle = board?.readiness
   if (!board?.sessionReady || !lifecycle?.isReady()) throw new Error('Board is not ready for desktop bridge.')
   const capture = captureFactory(getBoard)
   capture.attach()

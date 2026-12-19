@@ -98,7 +98,7 @@ test('missed initial editing exit recovers liveness without a reset API', async 
   // Simulate an interrupted editor that missed Fabric's editing:exited callback.
   // Access stays in the development browser test, with no production hooks.
   await page.evaluate(() => {
-    const board = document.querySelector('#app').__vue_app__._instance.proxy.drawBoardRef
+    const board = document.querySelector('#app').__vue_app__._instance.proxy.drawBoardRef.$.proxy
     const text = board._textInsertion.pending
     if (!text?.isEditing) throw new Error('Expected initial text editing')
     text.off('editing:exited')

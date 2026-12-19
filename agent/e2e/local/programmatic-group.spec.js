@@ -38,7 +38,7 @@ async function ready(page, request) {
 }
 async function runtime(page, action) {
   return page.evaluate(async (action) => {
-    const board = document.querySelector('#app').__vue_app__._instance.proxy.drawBoardRef
+    const board = document.querySelector('#app').__vue_app__._instance.proxy.drawBoardRef.$.proxy
     const canvas = board.canvas
     if (action === 'remember') board._groupTestRoots = canvas.getObjects()
     if (action === 'remember-group') board._groupTestComposite = canvas.getObjects().at(-1)

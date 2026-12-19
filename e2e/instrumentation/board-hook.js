@@ -282,7 +282,7 @@ export function installBoardE2eHook(getBoard, bootstrapGate) {
     },
     holdFormulaRenders: () => {
       if (formulaRenderGate) return false
-      const renderer = getBoard()?._formulaRenderer
+      const renderer = getBoard()?.formulaRenderer
       if (!renderer) return false
       const original = renderer.render
       const pending = []

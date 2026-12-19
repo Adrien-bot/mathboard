@@ -505,7 +505,7 @@ export default {
     const waitForBoardReady = () => new Promise((resolve) => {
       const start = performance.now()
       const tick = () => {
-        if (drawBoardRef.value?.canvas) {
+        if (drawBoardRef.value?.isCanvasReady()) {
           resolve(true)
           return
         }

@@ -30,7 +30,7 @@ export function isCaptureStable(board,pending=0) {
   const c=board?.canvas
   const interaction=board?.readInteractionState?.()
   return Boolean(c && board.sessionReady && !pending && interaction
-    && (!board._boardLifecycle || board._boardLifecycle.isReady())
+    && (!board.readiness || board.readiness.isReady())
     && !interaction.pan && !interaction.shape && !interaction.pencil
     && !interaction.formulaRender
     && !interaction.transform && !interaction.textEdit && !interaction.textInsertionEditing
@@ -132,7 +132,7 @@ export function createVisualCaptureAdapter(getBoard,environment=globalThis) {
   let pendingRenders=0,pendingMutations=0,active=0,disposed=false,renderer,originalRender,wrappedRender
   const aborters=new Set()
   function attach() {
-    const current=getBoard()?._formulaRenderer
+    const current=getBoard()?.formulaRenderer
     if(!current||renderer===current) return
     detachRenderer()
     renderer=current;originalRender=current.render
@@ -149,13 +149,13 @@ export function createVisualCaptureAdapter(getBoard,environment=globalThis) {
   }
   function assertReady(board,canvas,lease) {
     if(getBoard()!==board||board?.canvas!==canvas||!isCaptureStable(board,pendingRenders+pendingMutations)
-      || (lease && !board._boardLifecycle?.assertCurrent(lease))) notReady()
+      || (lease && !board.readiness?.assertCurrent(lease))) notReady()
   }
   async function render(request,signal) {
     attach()
     const board=getBoard(),canvas=board?.canvas
     assertReady(board,canvas)
-    const lease=board?._boardLifecycle?.capture()
+    const lease=board?.readiness?.capture()
     await waitForCapturePaint(environment,signal,request.includeLogo)
     assertReady(board,canvas,lease)
     const scene=readCaptureScene(canvas),boardId=board.getBoardId()

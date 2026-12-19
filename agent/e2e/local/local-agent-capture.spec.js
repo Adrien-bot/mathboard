@@ -284,7 +284,7 @@ test('transformed Board Group with nested formula captures dark theme and reject
   // Hold the underlying MathJax runtime, then call the real wrapped renderer directly.
   // No bridge mutation is pending: this isolates the render-tracking readiness guard.
   await page.evaluate(() => {
-    const renderer = window.__captureTestBoard._formulaRenderer
+    const renderer = window.__captureTestBoard.formulaRenderer
     const runtime = renderer.mathJaxRuntime
     const original = runtime.renderSvg
     let release

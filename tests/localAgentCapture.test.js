@@ -126,7 +126,7 @@ test('capture observes app-owned Formula readiness without replacing renderer me
   const render = async () => null
   const renderer = { render }
   const board = {
-    _formulaRenderer: renderer,
+    formulaRenderer: renderer,
     canvas: { getActiveObject: () => null },
     sessionReady: true,
     readInteractionState: () => ({ formulaRender: true }),
@@ -155,7 +155,7 @@ test('capture readiness closes for an in-progress board transition', async () =>
   const { BoardLifecycle } = await import('../src/board/BoardLifecycle.js')
   const lifecycle = new BoardLifecycle()
   const board = { canvas: { getActiveObject: () => null }, sessionReady: true,
-    readInteractionState: () => ({}), _boardLifecycle: lifecycle }
+    readInteractionState: () => ({}), readiness: lifecycle }
   let finish
   const pending = lifecycle.transition(async () => new Promise(resolve => { finish = resolve }))
   assert.equal(isCaptureStable(board), false)

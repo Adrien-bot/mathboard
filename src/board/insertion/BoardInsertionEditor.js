@@ -142,7 +142,7 @@ export class BoardInsertionEditor {
   async _buildStampGroup(encoded, operation) {
     let objects
     try {
-      objects = await materializeStampDocument(decodeStampString(encoded), { buildFormula: this._buildFormula })
+      objects = await this._materializeStamp(encoded)
     } catch (error) {
       console.error(`${operation} failed`, error)
       const message = error instanceof StampError ? error.message : 'Could not recreate stamp objects.'
@@ -152,6 +152,11 @@ export class BoardInsertionEditor {
     regenerateMathBoardObjectIds(group)
     this._ink.applyAutoInkToTree(group)
     return { ok: true, group }
+  }
+
+  /** The stamp's objects, not yet on the board. */
+  _materializeStamp(encoded) {
+    return materializeStampDocument(decodeStampString(encoded), { buildFormula: this._buildFormula })
   }
 
   _wrapAsStampGroup(objects) {

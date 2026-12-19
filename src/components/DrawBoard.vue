@@ -155,6 +155,33 @@ const CANVAS_EVENTS = [
 
 export default {
   name: "DrawBoard",
+  // The board's public API: the only members App, composables, the live
+  // session, the agent bridge and the desktop bridge may use through the ref.
+  // Vue hides everything else. Tests and E2E instrumentation reach internals
+  // through `ref.$.proxy` instead.
+  expose: [
+    // History
+    "undo", "redo",
+    // Selection
+    "selectAll", "deleteSelection", "duplicateSelection", "groupSelection", "ungroupSelection",
+    "recolorSelection", "restyleSelection", "exportSelectionToStamp",
+    "isTextEditing", "exitTextEditing", "cancelTransientAction",
+    // Insertion
+    "addFormulaToCanvas", "replaceFormula", "savePlot", "insertImage", "insertCustomStamp", "bootstrapFromStamp",
+    // Texify review
+    "acceptTexify", "setTexifyBusy", "clearTexifyRegion", "texifyClientRect",
+    // View
+    "zoomIn", "zoomOut", "resetZoom", "getZoom", "updateCanvasSize", "isCanvasReady",
+    // Saved board (session)
+    "bootstrapPersistence", "bootstrapSharedBoard", "captureBoardDocument", "flushPersistence",
+    "recoverConflictedBoardAsCopy", "getBoardId", "getBoardWorkspace", "getBoardSync",
+    "getPersistenceStatus", "flushForDesktopExit",
+    // Agent, capture and desktop bridges (canvas is read-only for them)
+    "getBoardController", "getBoardDocumentCommands", "readInteractionState",
+    "readiness", "formulaRenderer", "canvas", "sessionReady",
+    // Live viewing (fork)
+    "addLiveStudentStroke",
+  ],
   components: { SelectionActionsPanel, MatrixCellEditor },
   mixins: [fabricStaticCanvas],
   inject: {
@@ -227,7 +254,7 @@ export default {
       onWheelZoom: (zoom) => this.$emit('zoom-changed', zoom),
     });
     // Services stay off data() so they are not reactive proxies.
-    this._formulaRenderer = this.mathBoardServices.formulaRenderer;
+    this.formulaRenderer = this.mathBoardServices.formulaRenderer;
     this._pendingFormulaRenders = 0;
     this._boardObjectPolicy = this.mathBoardServices.boardObjectPolicy;
     this._ink = new BoardInkService({
@@ -236,7 +263,7 @@ export default {
       getTheme: () => this.boardThemeConfig,
       getBrushInk: () => this.activeInk,
       getLineStyle: () => this.lineStyle,
-      formulaRenderer: this._formulaRenderer,
+      formulaRenderer: this.formulaRenderer,
       objectPolicy: this._boardObjectPolicy,
       suspendHistory: (flag) => this._boardHistory.setSuspended(flag),
     });
@@ -244,7 +271,7 @@ export default {
       getCanvas: () => this.canvas,
       boardObjectPolicy: this._boardObjectPolicy,
       getBoardController: () => this._ensureBoardController('ui'),
-      isBoardReady: () => this._boardLifecycle.isReady(),
+      isBoardReady: () => this.readiness.isReady(),
       getSelectedTool: () => this.selectedTool,
       getCreationInk: (type) => this.creationInk(type),
       getBoardBackground: () => this.boardThemeConfig.background,
@@ -256,7 +283,7 @@ export default {
       onInsertCompleted: () => this.$emit('matrix-insert-completed'),
     });
     this._plotRenderCoordinator = this.mathBoardServices.plotRenderCoordinator;
-    this._boardLifecycle = new BoardLifecycle({
+    this.readiness = new BoardLifecycle({
       onReadyChanged: (ready) => {
         if (this.canvas?.upperCanvasEl) {
           this.canvas.upperCanvasEl.style.pointerEvents = ready ? '' : 'none';
@@ -266,7 +293,7 @@ export default {
     this._session = new BoardSessionService({
       getCanvas: () => this.canvas,
       objectPolicy: this._boardObjectPolicy,
-      readiness: this._boardLifecycle,
+      readiness: this.readiness,
       buildFormula: (spec) => this._buildFormulaFromSemanticSpec(spec),
       onBoardReplaced: () => {
         this._resetHistory();
@@ -280,7 +307,7 @@ export default {
     });
     this._insertion = new BoardInsertionEditor({
       getCanvas: () => this.canvas,
-      readiness: this._boardLifecycle,
+      readiness: this.readiness,
       objectPolicy: this._boardObjectPolicy,
       ink: this._ink,
       viewCenter: () => this._viewport.centerScenePoint(),
@@ -301,7 +328,7 @@ export default {
       boardObjectPolicy: this._boardObjectPolicy,
       getDefaultInk: () => this.boardThemeConfig.defaultInk,
       onCommittedOperation: (effect) => this._recordUiOperation(effect),
-      lifecycle: this._boardLifecycle,
+      lifecycle: this.readiness,
     });
     this._documentCommands = null;
     this._boardControllers = new Map();
@@ -370,7 +397,7 @@ export default {
       this._documentCommands = new BoardDocumentCommandService({
         repository: this._session.repository,
         boardObjectPolicy: this._boardObjectPolicy,
-        lifecycle: this._boardLifecycle,
+        lifecycle: this.readiness,
         getActiveBoardId: () => this.getBoardId(),
         getActiveRevision: () => this._session.revision,
         getActiveChangeVersion: () => this._session.changeVersion,
@@ -381,7 +408,7 @@ export default {
         plotRenderCoordinator: this._plotRenderCoordinator,
         buildFormula: (spec) => buildFormulaFromSemanticSpec(spec, {
           defaultInk: this.boardThemeConfig.defaultInk,
-          render: (args) => this._formulaRenderer.render(args),
+          render: (args) => this.formulaRenderer.render(args),
         }),
         prepareCreatedObject: (object) => this._ink.applyAutoInkToTree(object),
         prepareUpdatedObject: (object) => this._ink.repaintObject(object),
@@ -412,7 +439,7 @@ export default {
         getBoardId: () => this.getBoardId(),
         getLayoutSafeArea: () => workspaceSafeArea(this.canvas, this.$el.closest("#app")),
         onCommittedOperation: (effect) => this._boardAnalytics.record(effect, { interactionChannel }),
-        lifecycle: this._boardLifecycle,
+        lifecycle: this.readiness,
         commitGuard,
       });
       if (!commitGuard) this._boardControllers.set(interactionChannel, controller);
@@ -559,7 +586,7 @@ export default {
       this.refreshSelectionPanel();
     },
     onSelectionAction(actionId) {
-      if (!this._boardLifecycle.isReady()) return;
+      if (!this.readiness.isReady()) return;
       const actions = {
         [ACTION_DELETE]: () => {
           this.deleteSelection();
@@ -625,7 +652,7 @@ export default {
       return committed;
     },
     _boardImageCanChangeLock(object, locked) {
-      return Boolean(object && this._boardLifecycle.isReady()
+      return Boolean(object && this.readiness.isReady()
         && this._boardObjectPolicy.isImage(object)
         && Boolean(object.mathboardLocked) !== Boolean(locked));
     },
@@ -729,7 +756,7 @@ export default {
     async _buildFormulaObject(formulaData, position) {
       this._pendingFormulaRenders += 1;
       try {
-        return await this._formulaRenderer.render({
+        return await this.formulaRenderer.render({
           latex: formulaData.latex,
           html: formulaData.html,
           position,
@@ -1002,7 +1029,7 @@ export default {
     _commitAdded(object, { effect, present, transitionToken = null } = {}) {
       if (!object || !this.canvas) return false;
       this._ensureObjectId(object);
-      if (!this._boardLifecycle.isReady() && !this._boardLifecycle.assertTransition(transitionToken)) {
+      if (!this.readiness.isReady() && !this.readiness.assertTransition(transitionToken)) {
         if (this.canvas.getActiveObjects().includes(object)) this.canvas.discardActiveObject();
         this.canvas.remove(object);
         this.canvas.requestRenderAll();
@@ -1018,7 +1045,7 @@ export default {
       return command;
     },
     undo() {
-      if (!this._boardLifecycle.isReady()) return;
+      if (!this.readiness.isReady()) return;
       const command = this._runHistory('undo');
       if (!command) return;
       this._recordUiOperation({ kind: 'undo', commandType: command.type });
@@ -1027,7 +1054,7 @@ export default {
       }
     },
     redo() {
-      if (!this._boardLifecycle.isReady()) return;
+      if (!this.readiness.isReady()) return;
       const command = this._runHistory('redo');
       if (!command) return;
       this._recordUiOperation({ kind: 'redo', commandType: command.type });
@@ -1119,6 +1146,10 @@ export default {
     },
     getZoom() {
       return this._viewport.getZoom();
+    },
+    /** True once the Fabric canvas exists (App waits for it before loading a board). */
+    isCanvasReady() {
+      return Boolean(this.canvas);
     },
     setupEventListeners() {
       // Pencil strokes are Path objects built by the brush. "before:path:created"
@@ -1263,7 +1294,7 @@ export default {
       this._panGesture.enableMiddleMouse();
       this._touchNavigation = new TouchNavigation({
         canvas: this.canvas,
-        canStart: () => this.sessionReady && this._boardLifecycle.isReady(),
+        canStart: () => this.sessionReady && this.readiness.isReady(),
         panWithOneFinger: () => this.selectedTool === 'pan',
         onStart: () => this._hideSelectionPanel(),
         onFinish: () => this.refreshSelectionPanel(),
@@ -1361,7 +1392,7 @@ export default {
     });
   },
   beforeUnmount() {
-    this._boardLifecycle.dispose();
+    this.readiness.dispose();
     this._activeTool?.deactivate();
     this._activeTool = null;
     this._endpointHandles.clear();
