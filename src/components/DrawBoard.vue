@@ -60,6 +60,7 @@ import { applyBoardTheme, installBoardRendering } from '../board/presentation/bo
 import { Canvas, PencilBrush, Shadow, InteractiveFabricObject, ActiveSelection, Group } from "fabric";
 import { wheelZoomLevel } from "../board/viewport/wheelZoom.js";
 import { installStrokeSimplification } from "../board/objects/strokeSimplify.js";
+import { TiledBoardRenderer, tilesDisabledByUser } from "../board/viewport/tiledRenderer.js";
 
 // Tools whose pointer handling never reads Fabric's hit target.
 const TOOLS_WITHOUT_TARGET_FIND = new Set(['pencil', 'laser', 'pan', 'eraser', 'graph', 'stamps']);
@@ -1889,6 +1890,9 @@ export default {
         selectionFullyContained: true,
         targetFindTolerance: 4,
       }));
+      // Big boards: draw objects that are not being edited from cached tiles.
+      // localStorage 'mathboard.tiles' = 'off' turns it off for troubleshooting.
+      if (!tilesDisabledByUser()) this._tiles = new TiledBoardRenderer(this.canvas).install();
       
       this._ensureBoardController();
       this._shapeGesture = new ShapeGesture({
@@ -2027,6 +2031,7 @@ export default {
     this._textInsertion?.dispose();
     this._touchNavigation?.dispose();
     this._panGesture?.dispose();
+    this._tiles?.uninstall();
     this.$refs.boardRoot.removeEventListener('wheel', this.onWheelZoom);
     this._boardResizeObserver?.disconnect();
     this._boardSync?.stop();
