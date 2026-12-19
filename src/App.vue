@@ -237,6 +237,7 @@ import {
   saveBoardTheme,
   cycleBoardTheme,
   uiThemeForBoardTheme,
+  applyPageBackground,
 } from './config/themes'
 import { normalizeHexColor } from './config/colors'
 import {
@@ -328,6 +329,7 @@ export default {
     const boardTheme = ref(initialBoardTheme)
     const selectedColor = ref(null)
     const boardThemeConfig = computed(() => BOARD_THEMES[normalizeBoardTheme(boardTheme.value)])
+    watch(boardTheme, (theme) => applyPageBackground(theme), { immediate: true })
     const displayColor = computed(() => (
       selectedColor.value ?? boardThemeConfig.value.defaultInk
     ))
