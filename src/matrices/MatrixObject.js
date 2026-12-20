@@ -48,8 +48,8 @@ export class MatrixObject extends SpecObject {
   applyInk(color) {
     if (!color) return false
     this.matrixBoardInk = color
-    this.recolorChildren(color, (object) => object.matrixSurface || object.matrixCellFormula)
-    this.getObjects().filter((object) => object.matrixCellFormula).forEach((formula) => formula.applyInk(color))
+    this.recolorChildren(color, (object) => object.matrixSurface || object.fieldFormula)
+    this.getObjects().filter((object) => object.fieldFormula).forEach((formula) => formula.applyInk(color))
     return true
   }
 
@@ -127,8 +127,8 @@ export function buildMatrixObject(node, options = {}) {
   })))
   const cells = texts.map((row, r) => row.map((text, c) => options.cellFormulas?.[r]?.[c] || (text.text ? text : null)))
   const widths = cells.map(row => row.map(cell => (cell ? cell.getScaledWidth() : 0)))
-  cells.flat().forEach(cell => cell?.matrixCellFormula && cell.applyInk(ink))
-  const heights = cells.map(row => row.map(cell => (cell?.matrixCellFormula ? cell.getScaledHeight() : 0)))
+  cells.flat().forEach(cell => cell?.fieldFormula && cell.applyInk(ink))
+  const heights = cells.map(row => row.map(cell => (cell?.fieldFormula ? cell.getScaledHeight() : 0)))
   const layout = computeMatrixLayout(spec, widths, heights)
 
   const surface = new Rect({

@@ -17,53 +17,28 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
+import { renderFieldFormula } from '../formulas/fieldFormulas.js'
 import { FORMULA_EM_PX } from './matrixSpec.js'
 
 /**
- * Formulas inside matrix cells.
- *
- * A cell whose text contains LaTeX markup (a backslash, ^, _ or braces) is
- * drawn as a formula; any other cell stays plain matrix text. The cell text is
- * the formula's LaTeX, so saving, sharing and converting the matrix to a
- * formula need nothing extra.
- *
- * Drawing a formula needs the board's formula renderer, which lives in the
- * browser. The app installs it once with setMatrixCellFormulaRenderer();
- * without it (tests, stored-board tools) formula cells fall back to text.
+ * Formulas inside matrix cells: a cell whose text contains LaTeX markup (a
+ * backslash, ^, _ or braces) is drawn as a formula; any other cell stays plain
+ * matrix text. The cell text is the formula's LaTeX.
  */
-
-let renderFormula = null
-
-/**
- * @param {((latex: string) => Promise<import('fabric').FabricObject>) | null} render
- *   draws one formula at its natural size, or rejects when the LaTeX is invalid
- */
-export function setMatrixCellFormulaRenderer(render) {
-  renderFormula = typeof render === 'function' ? render : null
-}
-
 export function isFormulaCell(text) {
   return /[\\^_{}]/.test(String(text ?? ''))
 }
 
 /**
- * Draws every formula cell of a spec.
+ * Draws every formula cell of a spec, scaled to the matrix font (same scale as
+ * the matrix-to-formula conversion).
  *
  * @returns {Promise<(import('fabric').FabricObject | null)[][]>} one entry per
- *   cell: the formula scaled to the matrix font, or null for a text cell and
- *   for a formula that could not be drawn (it then shows as text)
+ *   cell: the formula, or null for a text cell and for a formula that could not
+ *   be drawn (it then shows as text)
  */
-export async function renderMatrixCellFormulas(spec) {
+export function renderMatrixCellFormulas(spec) {
   const scale = spec.fontSize / FORMULA_EM_PX
-  return Promise.all(spec.cells.map(row => Promise.all(row.map(async (text) => {
-    if (!renderFormula || !isFormulaCell(text)) return null
-    try {
-      const formula = await renderFormula(text.trim())
-      formula.set({ scaleX: scale, scaleY: scale, originX: 'center', originY: 'center', padding: 0 })
-      formula.matrixCellFormula = true
-      return formula
-    } catch {
-      return null
-    }
-  }))))
+  return Promise.all(spec.cells.map(row => Promise.all(row.map(text =>
+    (isFormulaCell(text) ? renderFieldFormula(text, scale) : null)))))
 }
