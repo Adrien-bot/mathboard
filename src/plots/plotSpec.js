@@ -19,7 +19,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 import { PlotError } from './PlotError.js'
 import { createPlotTransform } from './PlotGeometry.js'
-export const PLOT_KEYS = ['syntax', 'latex', 'mathWindow', 'frame', 'axes', 'axisNumbers', 'grid', 'border', 'transparentBackground', 'color']
+export const PLOT_KEYS = ['syntax', 'latex', 'mathWindow', 'frame', 'axes', 'axisNumbers', 'grid', 'border', 'transparentBackground', 'color', 'legend']
 export const DEFAULT_PLOT = Object.freeze({
   type: 'plot',
   syntax: 'latex-v1',
@@ -32,6 +32,8 @@ export const DEFAULT_PLOT = Object.freeze({
   border: true,
   transparentBackground: false
 })
+/** Longest legend written below a graph (see plotLegend.js). */
+export const PLOT_LEGEND_MAX_LENGTH = 256
 export const PLOT_COLORS = ['auto', '#2563eb', '#dc2626', '#16a34a', '#9333ea']
 export function validatePlotSpec(spec) {
   if (spec?.axisNumbers !== undefined && typeof spec.axisNumbers !== 'boolean')
@@ -40,6 +42,8 @@ export function validatePlotSpec(spec) {
     throw new PlotError('invalid_plot', 'Graph border must be enabled or disabled.')
   if (spec?.transparentBackground !== undefined && typeof spec.transparentBackground !== 'boolean')
     throw new PlotError('invalid_plot', 'Transparent graph background must be enabled or disabled.')
+  if (spec?.legend !== undefined && (typeof spec.legend !== 'string' || spec.legend.length > PLOT_LEGEND_MAX_LENGTH))
+    throw new PlotError('invalid_plot', `Graph legend must be text of at most ${PLOT_LEGEND_MAX_LENGTH} characters.`)
   if (spec?.color !== undefined && !PLOT_COLORS.includes(spec.color))
     throw new PlotError('invalid_plot', 'Unsupported graph color.')
   if (
@@ -75,7 +79,8 @@ export function plotSemanticProps(spec) {
     color: spec.color || 'auto',
     border: spec.border === undefined ? true : spec.border,
     transparentBackground: spec.transparentBackground === true,
-    axisNumbers: spec.axisNumbers === undefined ? true : spec.axisNumbers
+    axisNumbers: spec.axisNumbers === undefined ? true : spec.axisNumbers,
+    legend: spec.legend ?? ''
   }
   return Object.fromEntries(PLOT_KEYS.map(k => [k, structuredClone(normalized[k])]))
 }

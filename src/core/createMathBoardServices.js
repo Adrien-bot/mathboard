@@ -20,6 +20,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 import { BoardKindRegistry } from '../board/BoardKindRegistry.js'
 import { MathJaxRuntime } from '../formulas/MathJaxRuntime.js'
 import { MathJaxSvgFormulaRenderer } from '../formulas/MathJaxSvgFormulaRenderer.js'
+import { setFieldFormulaRenderer } from '../formulas/fieldFormulas.js'
 import { createPlotRenderCoordinator } from '../plots/PlotRenderCoordinator.js'
 import { TexifyService } from '../texify/TexifyService.js'
 import { TexoEngine } from '../texify/engines/TexoEngine.js'
@@ -64,6 +65,8 @@ export function createMathBoardServices() {
   const boardKindRegistry = new BoardKindRegistry()
   const mathJaxRuntime = new MathJaxRuntime()
   const formulaRenderer = new MathJaxSvgFormulaRenderer(mathJaxRuntime)
+  // Formulas inside matrix cells and graph legends are drawn by the same renderer; the owning object sets their ink.
+  setFieldFormulaRenderer((latex) => formulaRenderer.render({ latex, position: { x: 0, y: 0 }, ink: '#333333' }))
   const plotRenderCoordinator = createPlotRenderCoordinator()
   const texifyService = createTexifyService()
   const texifyCorrections = createTexifyCorrectionStore()

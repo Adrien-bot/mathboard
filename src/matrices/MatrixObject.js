@@ -22,6 +22,7 @@ import { INK_MODE_FIXED } from '../config/themes.js'
 import { SpecObject } from '../board/objects/SpecObject.js'
 import { TRANSFORM_KEYS } from '../board/objects/constants.js'
 import { matrixSemanticProps, validateMatrixSpec } from './matrixSpec.js'
+import { renderMatrixCellFormulas } from './matrixCellFormulas.js'
 import { MATRIX_MAIN_FAMILY, MATRIX_MATH_FAMILY } from './matrixFontRegistry.js'
 import {
   computeMatrixLayout,
@@ -47,7 +48,8 @@ export class MatrixObject extends SpecObject {
   applyInk(color) {
     if (!color) return false
     this.matrixBoardInk = color
-    this.recolorChildren(color, (object) => object.matrixSurface)
+    this.recolorChildren(color, (object) => object.matrixSurface || object.fieldFormula)
+    this.getObjects().filter((object) => object.fieldFormula).forEach((formula) => formula.applyInk(color))
     return true
   }
 
@@ -77,8 +79,9 @@ export class MatrixObject extends SpecObject {
     ]
   }
 
-  static fromSpec({ matrixSpec, ...options }) {
-    return buildMatrixObject({ ...matrixSpec, ...options, type: 'matrix' })
+  static async fromSpec({ matrixSpec, ...options }) {
+    const cellFormulas = await renderMatrixCellFormulas(matrixSemanticProps(matrixSpec))
+    return buildMatrixObject({ ...matrixSpec, ...options, type: 'matrix' }, { cellFormulas })
   }
 }
 
@@ -101,8 +104,10 @@ export function mathItalicStyles(text) {
 
 /**
  * Build a MatrixObject from a semantic node (spec keys plus optional transform).
+ * Formula cells are drawn from `options.cellFormulas`, the result of
+ * renderMatrixCellFormulas(); a cell without a drawing is shown as text.
  * @param {object} node
- * @param {{ ink?: string }} [options]
+ * @param {{ ink?: string, cellFormulas?: (import('fabric').FabricObject | null)[][] }} [options]
  */
 export function buildMatrixObject(node, options = {}) {
   validateMatrixSpec(node)
@@ -120,8 +125,11 @@ export function buildMatrixObject(node, options = {}) {
     originX: 'center',
     originY: 'center',
   })))
-  const widths = texts.map(row => row.map(text => (text.text ? text.width : 0)))
-  const layout = computeMatrixLayout(spec, widths)
+  const cells = texts.map((row, r) => row.map((text, c) => options.cellFormulas?.[r]?.[c] || (text.text ? text : null)))
+  const widths = cells.map(row => row.map(cell => (cell ? cell.getScaledWidth() : 0)))
+  cells.flat().forEach(cell => cell?.fieldFormula && cell.applyInk(ink))
+  const heights = cells.map(row => row.map(cell => (cell?.fieldFormula ? cell.getScaledHeight() : 0)))
+  const layout = computeMatrixLayout(spec, widths, heights)
 
   const surface = new Rect({
     left: 0, top: 0, originX: 'left', originY: 'top',
@@ -142,11 +150,11 @@ export function buildMatrixObject(node, options = {}) {
     }))
   }
 
-  texts.forEach((row, r) => row.forEach((text, c) => {
+  cells.forEach((row, r) => row.forEach((cell, c) => {
     const rect = matrixCellRect(layout, r, c)
-    if (text.text) {
-      text.set({ left: layout.columns[c].center, top: rect.top + rect.height / 2 })
-      objects.push(text)
+    if (cell) {
+      cell.set({ left: layout.columns[c].center, top: rect.top + rect.height / 2 })
+      objects.push(cell)
       return
     }
     // Empty cells keep a faint slot so they stay discoverable and clickable.

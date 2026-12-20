@@ -77,10 +77,12 @@ from the UI keeps the user's selection, while the agent API groups by ids.
 | `BoardReadiness` | leases that stop stale async work from landing | `src/board/` |
 | `BoardKindRegistry` | object kind lookups (formula, plot, matrix...) | `src/board/` |
 | `MatrixCellController` | matrix tool and cell editing | `src/matrices/` |
+| `BoardFieldDropEditor` | a formula or text dropped on a matrix cell or graph goes into it | `src/board/interactions/` |
 
 Object kinds (what a formula, plot or matrix is, and how each is saved and
 checked) are described in [object-kinds-concept.md](object-kinds-concept.md)
-and listed in `src/board/kinds/index.js`.
+and listed in `src/board/kinds/index.js`. Objects with fields (matrix cells,
+graph legends) can hold formulas: see [composable-objects.md](composable-objects.md).
 
 ## 4. Adding something
 

@@ -97,6 +97,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </select></label
               >
             </div>
+            <label for="plot-legend" class="plot-legend-label">Legend below the graph</label>
+            <input
+              id="plot-legend"
+              v-model="form.legend"
+              type="text"
+              :maxlength="legendMaxLength"
+              spellcheck="false"
+              :disabled="busy"
+              aria-describedby="plot-legend-help"
+            />
+            <p id="plot-legend-help" class="plot-help">
+              Optional. Put math between dollar signs: Graph of $f(x) = x^2$.
+            </p>
           </div>
           <div class="plot-preview-section">
             <span class="plot-preview-label">Preview</span>
@@ -202,7 +215,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import katex from 'katex'
 import 'katex/dist/katex.min.css'
 import { BOARD_THEMES } from '../config/themes.js'
-import { DEFAULT_PLOT } from '../plots/plotSpec.js'
+import { DEFAULT_PLOT, PLOT_LEGEND_MAX_LENGTH } from '../plots/plotSpec.js'
 import { computePlotAsync } from '../plots/PlotComputation.js'
 
 export default {
@@ -216,10 +229,11 @@ export default {
   emits: ['close', 'submit-plot'],
   data() {
     return {
-      form: JSON.parse(JSON.stringify({ ...DEFAULT_PLOT, color: 'auto', ...this.initialSpec })),
+      form: JSON.parse(JSON.stringify({ ...DEFAULT_PLOT, color: 'auto', legend: '', ...this.initialSpec })),
       preview: null,
       error: '',
       calculating: true,
+      legendMaxLength: PLOT_LEGEND_MAX_LENGTH,
       bounds: [
         ['xMin', 'X minimum'],
         ['xMax', 'X maximum'],
@@ -362,6 +376,7 @@ legend {
 }
 textarea,
 input[type='number'],
+input[type='text'],
 select {
   box-sizing: border-box;
   width: 100%;
@@ -374,7 +389,12 @@ select {
   min-height: 44px;
   caret-color: var(--text-primary);
 }
-textarea {
+.plot-legend-label {
+  display: block;
+  margin-top: 20px;
+}
+textarea,
+#plot-legend {
   margin-top: 8px;
   resize: vertical;
   font-family: monospace;
