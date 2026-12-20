@@ -13,6 +13,9 @@ MyScript is usually more accurate on messy handwriting and long expressions.
 
 ## 4.1 Get MyScript keys
 
+The **?** next to the key fields in the recognizer settings shows these steps
+in short, with links.
+
 1. Create an account on [MyScript Developer](https://developer.myscript.com/)
    (the free developer plan is enough; its monthly request allowance is shown
    in your MyScript dashboard).
