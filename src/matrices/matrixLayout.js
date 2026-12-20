@@ -25,9 +25,11 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 /**
  * @param {{ rows: number, cols: number, border: string, fontSize: number }} spec
- * @param {number[][]} textWidths measured width of each cell's text
+ * @param {number[][]} textWidths measured width of each cell's content
+ * @param {number[][]} [contentHeights] measured height of each cell's content;
+ *   a cell taller than a line of text (a fraction, a sum) makes its row taller
  */
-export function computeMatrixLayout(spec, textWidths) {
+export function computeMatrixLayout(spec, textWidths, contentHeights = null) {
   const f = spec.fontSize
   const bracketed = ['parens', 'brackets', 'bars'].includes(spec.border)
   // Proportions follow the MathJax rendering of the converted formula: about
@@ -52,9 +54,20 @@ export function computeMatrixLayout(spec, textWidths) {
     columns.push({ x, width: left + content + right, center: x + left + content / 2 })
     x += left + content + right
   }
-  const rows = Array.from({ length: spec.rows }, (_, row) => ({ y: row * rowHeight, height: rowHeight }))
+  const rows = []
+  let y = 0
+  for (let row = 0; row < spec.rows; row += 1) {
+    let height = rowHeight
+    for (let col = 0; col < spec.cols; col += 1) {
+      const content = contentHeights?.[row]?.[col]
+      // Same 0.35em breathing room a line of text has inside its row.
+      if (Number.isFinite(content) && content + 0.35 * f > height) height = content + 0.35 * f
+    }
+    rows.push({ y, height })
+    y += height
+  }
   const width = x + gutter
-  const height = spec.rows * rowHeight
+  const height = y
 
   return { width, height, gutter, strokeWidth, columns, rows, border: matrixBorderPath(spec.border, { width, height, gutter, strokeWidth, columns, rows }) }
 }
