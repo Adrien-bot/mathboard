@@ -50,12 +50,16 @@ export const matrixKind = defineKind({
       createKeys: MATRIX_KEYS,
       validate: (node, check) => check.spec(validateMatrixSpec, node),
       async materialize(node) {
-        const [{ buildMatrixObject }, { whenMatrixFontsReady }] = await Promise.all([
+        const [{ buildMatrixObject }, { whenMatrixFontsReady }, { renderMatrixCellFormulas }] = await Promise.all([
           import('./MatrixObject.js'),
           import('./matrixFontRegistry.js'),
+          import('./matrixCellFormulas.js'),
         ])
-        await whenMatrixFontsReady()
-        return buildMatrixObject(node)
+        const [cellFormulas] = await Promise.all([
+          renderMatrixCellFormulas(matrixSemanticProps(node)),
+          whenMatrixFontsReady(),
+        ])
+        return buildMatrixObject(node, { cellFormulas })
       },
     },
   },

@@ -18,7 +18,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
 import { BOARD_OBJECT_TYPES, TRANSFORM_KEYS, TEXT_KEYS, STYLE_KEYS } from '../objects/constants.js'
-import { PLOT_COLORS, PLOT_KEYS } from '../../plots/plotSpec.js'
+import { PLOT_COLORS, PLOT_KEYS, PLOT_LEGEND_MAX_LENGTH } from '../../plots/plotSpec.js'
 import { MATRIX_BORDERS, MATRIX_LIMITS } from '../../matrices/matrixSpec.js'
 import { assertPublicPlotCreates, PUBLIC_PLOT_CREATE_FIELDS } from './plotPublicContract.js'
 import { getScreenshotDescriptor } from '../capture/discovery.js'
@@ -89,6 +89,8 @@ const plotInput = {
   border: { ...boolean, default: true },
   transparentBackground: { ...boolean, default: false },
   color: { enum: [...PLOT_COLORS], default: 'auto' },
+  legend: { type: 'string', maxLength: PLOT_LEGEND_MAX_LENGTH, default: '',
+    description: 'Text shown below the graph; text between $ signs is LaTeX math.' },
 }
 const plotPublicProperties = {
   type: { const: 'plot' }, id: common.id, ...transformProperties,

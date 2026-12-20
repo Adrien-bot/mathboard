@@ -36,7 +36,8 @@ export class PlotObject extends SpecObject {
   applyInk(color) {
     this.plotBoardInk = color
     // The surface keeps the board background; a coloured curve keeps its colour.
-    this.recolorChildren(color, (o) => o.plotBackground || (o.plotCurve && this.plotSpec.color !== 'auto'))
+    this.recolorChildren(color, (o) => o.plotBackground || o.fieldFormula || (o.plotCurve && this.plotSpec.color !== 'auto'))
+    this.getObjects().filter((o) => o.fieldFormula).forEach((formula) => formula.applyInk(color))
   }
   applyTheme(config) {
     this.applyInk(config.defaultInk)

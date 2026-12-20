@@ -23,6 +23,8 @@ import { PlotObject } from './PlotObject.js'
 import { computePlotAsync } from './PlotComputation.js'
 import { plotSemanticProps } from './plotSpec.js'
 import { TRANSFORM_KEYS } from '../board/objects/constants.js'
+import { buildPlotLegend } from './plotLegend.js'
+import { whenMatrixFontsReady } from '../matrices/matrixFontRegistry.js'
 export async function buildPlotObject(spec, options = {}) {
   const data = await computePlotAsync(spec, options)
   if (options.signal?.aborted || (options.expiresAtMs !== undefined && Date.now() >= options.expiresAtMs)) {
@@ -89,6 +91,11 @@ export async function buildPlotObject(spec, options = {}) {
       })
     )
   )
+  if (spec.legend) {
+    // The legend uses the matrix fonts so its words match the formulas in it.
+    await whenMatrixFontsReady()
+    objects.push(...await buildPlotLegend(spec.legend, { frameWidth: width, frameHeight: height, ink }))
+  }
   const transform = Object.fromEntries(
     [...TRANSFORM_KEYS, 'opacity'].filter((k) => spec[k] !== undefined).map((k) => [k, spec[k]])
   )

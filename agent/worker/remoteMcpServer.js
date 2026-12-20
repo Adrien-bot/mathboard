@@ -13,7 +13,7 @@ import {
 import { z } from 'zod'
 import { validateViewerEvent } from '../../src/analytics/mcp.js'
 import { BOARD_COMMAND_API_ERROR_CODES as C } from '../../src/board/BoardCommandApiError.js'
-import { PLOT_COLORS } from '../../src/plots/plotSpec.js'
+import { PLOT_COLORS, PLOT_LEGEND_MAX_LENGTH } from '../../src/plots/plotSpec.js'
 import {
   createWorkingBoard,
   mutateWorkingBoard,
@@ -87,6 +87,7 @@ const plotSpec = z.object({
   axes: z.boolean(), grid: z.boolean(),
   axisNumbers: z.boolean().optional(), border: z.boolean().optional(),
   transparentBackground: z.boolean().optional(), color: z.enum(PLOT_COLORS).optional(),
+  legend: z.string().max(PLOT_LEGEND_MAX_LENGTH).optional(),
 }).strict()
 
 const createSpec = z.discriminatedUnion('type', [rectSpec, textSpec, formulaSpec, plotSpec])
@@ -105,6 +106,7 @@ const boardPatch = z.object({
   axes: z.boolean().optional(), grid: z.boolean().optional(),
   axisNumbers: z.boolean().optional(), border: z.boolean().optional(),
   transparentBackground: z.boolean().optional(), color: z.enum(PLOT_COLORS).optional(),
+  legend: z.string().max(PLOT_LEGEND_MAX_LENGTH).optional(),
 }).strict()
 
 const createBoardInput = z.object({ title: z.string().max(200).optional() }).strict()

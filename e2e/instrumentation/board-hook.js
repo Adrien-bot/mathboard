@@ -98,7 +98,9 @@ function snapshotForE2e(obj, { includeChildren = true } = {}) {
     imageSrcLength: obj.objectKind === 'image' ? String(obj.mathboardImageSrc || '').length : null,
     imageMime: obj.objectKind === 'image' ? /^data:([^;]+);/.exec(obj.mathboardImageSrc || '')?.[1] || null : null,
     plotBorder: obj.objectKind === 'plot' ? obj.getObjects().some(child => child.isType('Rect') && Boolean(child.stroke)) : null,
-    plotAxisNumberCount: obj.objectKind === 'plot' ? obj.getObjects().filter(child => child.isType('Text')).length : null,
+    plotAxisNumberCount: obj.objectKind === 'plot' ? obj.getObjects().filter(child => child.isType('Text') && !child.plotLegend).length : null,
+    // Formulas drawn inside a matrix cell or a graph legend (src/formulas/fieldFormulas.js).
+    fieldFormulaCount: typeof obj.getObjects === 'function' ? obj.getObjects().filter(child => child.fieldFormula).length : 0,
     plotBackground: obj.objectKind === 'plot' ? { fill: obj.getObjects()[0].fill, opacity: obj.getObjects()[0].opacity } : null,
     left: Number(layout.left) || 0,
     top: Number(layout.top) || 0,
