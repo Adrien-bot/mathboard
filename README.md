@@ -151,6 +151,9 @@ Design notes for each feature are in [docs/](docs/); start with
 MathBoard was created by [Giacomo Bartoloni](https://github.com/giacomobartoloni);
 the original app is at [mathboard.app](https://mathboard.app/) and its source at
 [giacomobartoloni/mathboard](https://github.com/giacomobartoloni/mathboard).
+Upstream's own desktop beta (macOS, Windows, Linux, and
+[Homebrew on macOS](https://mathboard.app/download/macos/#homebrew)) talks to
+mathboard.app, not to this fork's Worker.
 Contributions meant for MathBoard itself should go upstream, following its
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
