@@ -4,20 +4,22 @@ Copyright (C) 2026 Giacomo Bartoloni
 SPDX-License-Identifier: AGPL-3.0-or-later
 */
 
-import { EraserGesture, isPenEraserEvent, STROKE_ERASER_RADIUS_PX } from './EraserGesture.js';
+import { EraserGesture, isPenEraserEvent, ERASER_RADIUS_PX, STROKE_ERASER_RADIUS_PX } from './EraserGesture.js';
 import { isCuttableStroke } from './strokeErasing.js';
 
 // Everything a person draws or places; never the transient ActiveSelection.
 const ERASABLE_KINDS = new Set(['path', 'shape', 'text', 'formula', 'plot', 'group', 'matrix']);
 
 /** A ring cursor the size of what the eraser removes from a stroke. */
-export const ERASER_CURSOR = (() => {
-  const r = STROKE_ERASER_RADIUS_PX;
+export function eraserCursor(radius = STROKE_ERASER_RADIUS_PX) {
+  const r = Math.round(radius);
   const size = 2 * r + 4;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}">`
     + `<circle cx="${r + 2}" cy="${r + 2}" r="${r}" fill="rgba(255,255,255,0.35)" stroke="#555" stroke-width="1.5"/></svg>`;
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}") ${r + 2} ${r + 2}, crosshair`;
-})();
+}
+
+export const ERASER_CURSOR = eraserCursor();
 
 /**
  * The eraser tool (E) and the pen's eraser end. Owns the erase gesture, the
@@ -43,6 +45,7 @@ export class EraserToolController {
     });
     this.penSession = null;
     this.savedCursors = null;
+    this.cursor = ERASER_CURSOR;
     this._onPointerDown = (event) => this._onPenEraserDown(event);
     canvas.upperCanvasEl.addEventListener('pointerdown', this._onPointerDown, true);
   }
@@ -65,9 +68,25 @@ export class EraserToolController {
     this.setObjectsSelectable(false);
     this.gesture.activate();
     this.savedCursors = { defaultCursor: canvas.defaultCursor, hoverCursor: canvas.hoverCursor };
-    canvas.defaultCursor = ERASER_CURSOR;
-    canvas.hoverCursor = ERASER_CURSOR;
-    canvas.setCursor(ERASER_CURSOR);
+    canvas.defaultCursor = this.cursor;
+    canvas.hoverCursor = this.cursor;
+    canvas.setCursor(this.cursor);
+  }
+
+  /**
+   * Eraser size: `scale` times the base size (1 = fine). Grows both what a
+   * stroke loses and how close other objects must be, and the ring cursor.
+   */
+  setScale(scale) {
+    const factor = Number(scale) > 0 ? Number(scale) : 1;
+    this.gesture.radius = ERASER_RADIUS_PX * factor;
+    this.gesture.strokeRadius = STROKE_ERASER_RADIUS_PX * factor;
+    this.cursor = eraserCursor(this.gesture.strokeRadius);
+    if (this.gesture.active) {
+      this.canvas.defaultCursor = this.cursor;
+      this.canvas.hoverCursor = this.cursor;
+      this.canvas.setCursor(this.cursor);
+    }
   }
 
   /** Another tool was selected. */

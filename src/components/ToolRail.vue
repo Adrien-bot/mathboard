@@ -950,6 +950,19 @@ export default {
   border: none;
 }
 
+.eraser-size-indicator {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.eraser-size-indicator > span {
+  display: block;
+  border-radius: 50%;
+  border: 1.5px solid currentColor;
+  box-sizing: border-box;
+}
+
 .color-indicator.white,
 .swatch.white {
   border: 1px solid var(--border-color);

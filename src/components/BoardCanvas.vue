@@ -102,7 +102,7 @@ import {
 import SelectionActionsPanel from "./SelectionActionsPanel.vue";
 import MatrixCellEditor from "../matrices/MatrixCellEditor.vue";
 import { creationInkProps } from "../board/objects/creationInk.js";
-import { BASE_LINE_WIDTH, DEFAULT_LINE_STYLE, strokeStyleProps } from "../config/lineStyles.js";
+import { BASE_LINE_WIDTH, DEFAULT_ERASER_WIDTH, DEFAULT_LINE_STYLE, eraserScaleFor, strokeStyleProps } from "../config/lineStyles.js";
 import { resolveStampEncoding } from "../stamps/resolveStampEncoding.js";
 import { BoardInsertionEditor } from "../board/insertion/BoardInsertionEditor.js";
 import { MatrixCellController, CLOSED_MATRIX_CELL_EDITOR } from "../matrices/MatrixCellController.js";
@@ -197,6 +197,7 @@ export default {
     boardTheme: { type: String, default: "light" },
     selectedColor: { type: String, default: null },
     lineStyle: { type: Object, default: () => ({ ...DEFAULT_LINE_STYLE }) },
+    eraserWidth: { type: String, default: DEFAULT_ERASER_WIDTH },
     sessionReady: { type: Boolean, default: true },
     sidebarPinned: { type: Boolean, default: false },
     selectionPanelSuspended: { type: Boolean, default: false },
@@ -1073,6 +1074,7 @@ export default {
         isReady: () => this.sessionReady,
         spatialIndex: this._bigBoardCaches.spatialIndex,
       });
+      this._eraser.setScale(eraserScaleFor(this.eraserWidth));
       this._laser = new LaserToolController({
         canvas: this.canvas,
         isReady: () => this.sessionReady,
@@ -1225,6 +1227,9 @@ export default {
     lineStyle: {
       deep: true,
       handler() { this._ink.updateBrushLineStyle(); },
+    },
+    eraserWidth(widthId) {
+      this._eraser?.setScale(eraserScaleFor(widthId));
     },
     selectedColor() {
       // Brush only. The current selection is recolored from the palette event,

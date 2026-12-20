@@ -78,6 +78,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :board-theme="boardTheme"
         :selected-color="selectedColor"
         :line-style="lineStyle"
+        :eraser-width="eraserWidth"
         :selection-panel-suspended="showPlotModal || showFormulaModal || showShareStampModal || Boolean(stampModal) || showBoardSharePanel"
         ref="boardCanvasRef"
         @request-formula="onRequestFormula"
@@ -107,10 +108,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :main-color="boardThemeConfig.defaultInk"
         :main-ink-is-light="mainInkIsLight"
         :line-style="lineStyle"
+        :eraser-width="eraserWidth"
         @tool-selected="onToolSelected"
         @shape-selected="onShapeSelected"
         @color-selected="onColorSelected"
         @line-style-selected="onLineStyleSelected"
+        @eraser-width-selected="onEraserWidthSelected"
         @kit-selected="onKitSelected"
         @manage-stamps="openStampSettings"
         @insert-picture="openPicturePicker"
@@ -216,7 +219,7 @@ import BoardCanvas from './components/BoardCanvas.vue'
 import MathBoardWordmark from './components/MathBoardWordmark.vue'
 import LibrarySidebar from './components/LibrarySidebar.vue'
 import ToolRail from './components/ToolRail.vue'
-import { DEFAULT_LINE_STYLE, normalizeLineStyle } from './config/lineStyles.js'
+import { DEFAULT_ERASER_WIDTH, DEFAULT_LINE_STYLE, normalizeEraserWidth, normalizeLineStyle } from './config/lineStyles.js'
 // Deferred until opened: FormulaModal brings the KaTeX preview renderer.
 const FormulaModal = defineAsyncComponent(() => import('./components/FormulaModal.vue'))
 const PlotModal = defineAsyncComponent(() => import('./components/PlotModal.vue'))
@@ -352,6 +355,12 @@ export default {
     const onLineStyleSelected = (change) => {
       lineStyle.value = normalizeLineStyle({ ...lineStyle.value, ...change })
       boardCanvasRef.value?.restyleSelection(change)
+    }
+
+    // The eraser offers only a size, separate from the pen thickness.
+    const eraserWidth = ref(DEFAULT_ERASER_WIDTH)
+    const onEraserWidthSelected = (widthId) => {
+      eraserWidth.value = normalizeEraserWidth(widthId)
     }
 
     // Mirror selection ink into the palette only. Never recolor here.
@@ -1246,6 +1255,8 @@ export default {
       boardTheme,
       selectedColor,
       lineStyle,
+      eraserWidth,
+      onEraserWidthSelected,
       onLineStyleSelected,
       displayColor,
       boardThemeConfig,
