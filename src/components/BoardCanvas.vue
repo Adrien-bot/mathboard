@@ -1140,6 +1140,7 @@ export default {
           matrix: this.onMatrixToolPointerDown,
           stamps: this.onStampToolPointerDown,
         },
+        cancels: { matrix: () => this._matrixCells.cancelPlacement() },
       });
     },
   },

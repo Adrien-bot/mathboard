@@ -29,12 +29,12 @@ import {
 } from '../config/selectionActions.js'
 import {
   applyMatrixStructureEdit,
-  createMatrixSpec,
   matrixToLatex,
   nextMatrixBorder,
   nextMatrixCell,
   setMatrixCell,
 } from './matrixSpec.js'
+import { MatrixPlacementGesture } from './matrixPlacement.js'
 
 const STRUCTURE_ACTIONS = Object.freeze({
   [ACTION_MATRIX_ADD_ROW]: 'add-row',
@@ -102,6 +102,16 @@ export class MatrixCellController {
     this._click = null
     /** The cell that row/column actions apply to: the one being edited or last edited. */
     this._cell = null
+    /** A Matrix tool press on the empty board, until release (see matrixPlacement.js). */
+    this._placement = null
+  }
+
+  /** Drops a matrix placement in progress (tool switch, Escape). Returns true if there was one. */
+  cancelPlacement() {
+    if (!this._placement) return false
+    this._placement.cancel()
+    this._placement = null
+    return true
   }
 
   isEditing() {
@@ -114,7 +124,11 @@ export class MatrixCellController {
     return canvas.getObjects().find((object) => getMathBoardObjectId(object) === id) || null
   }
 
-  /** Matrix tool: a click on the board inserts a 2x2 matrix, a click on a matrix edits that cell. */
+  /**
+   * Matrix tool: a click on the board inserts a 2x2 matrix, a drag inserts a
+   * matrix whose rows and columns fill the dragged area (the preview shows its
+   * exact size), and a click on a matrix edits that cell.
+   */
   async onToolPointerDown(opt) {
     if (this._getSelectedTool() !== 'matrix' || (opt.e?.button !== undefined && opt.e.button !== 0)) return
     if (!this._isBoardReady()) return
@@ -128,9 +142,17 @@ export class MatrixCellController {
       id = ensureMathBoardObjectId(target)
       cell = target.cellAtScenePoint(point) || cell
     } else {
+      if (this._placement) return
+      const placement = new MatrixPlacementGesture({
+        canvas, origin: point, clientX: opt.e?.clientX, clientY: opt.e?.clientY,
+      })
+      this._placement = placement
+      const placed = await placement.done
+      if (this._placement === placement) this._placement = null
+      if (!placed || this._getSelectedTool() !== 'matrix') return
       try {
         const created = await this._getCommandApi().create({
-          type: 'matrix', ...createMatrixSpec(), left: point.x, top: point.y, ...this._getCreationInk('matrix'),
+          type: 'matrix', ...placed.spec, left: placed.left, top: placed.top, ...this._getCreationInk('matrix'),
         }, { select: true })
         id = created.id
       } catch (error) {

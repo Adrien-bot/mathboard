@@ -102,10 +102,12 @@ export class BoardTool {
 
 /** A tool that does one thing where the board is clicked (insert a formula, a plot, ...). */
 export class ClickTool extends BoardTool {
-  /** @param {ConstructorParameters<typeof BoardTool>[0] & { onPointerDown(opt: object): void }} options */
-  constructor({ onPointerDown, ...options }) {
+  /** @param {ConstructorParameters<typeof BoardTool>[0] & { onPointerDown(opt: object): void, cancel?: () => boolean }} options
+   *   cancel: drops a press in progress (Escape, or another tool picked); default: nothing */
+  constructor({ onPointerDown, cancel, ...options }) {
     super(options);
     this.onPointerDown = onPointerDown;
+    this._cancel = cancel ?? (() => false);
   }
 
   onActivate() {
@@ -114,6 +116,11 @@ export class ClickTool extends BoardTool {
 
   onDeactivate() {
     this.board.canvas.off('mouse:down', this.onPointerDown);
+    this._cancel();
+  }
+
+  cancel() {
+    return this._cancel();
   }
 }
 
