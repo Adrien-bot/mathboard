@@ -19,7 +19,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createPatchingCache, disableCeilMode } from '../src/texify/texoModelPatch.js'
+import { createPatchingCache, disableCeilMode, fetchModelFile } from '../src/texify/texoModelPatch.js'
 
 const encode = (text) => new TextEncoder().encode(text)
 const attribute = (value) => Uint8Array.from([0x0a, 0x09, ...encode('ceil_mode'), 0x18, value, 0xa0, 0x01, 0x02])
@@ -188,4 +188,14 @@ test('model files bundled with the desktop app are read from the app and never c
   await cache.put(key, new Response('{"a":1}'))
   assert.equal(await store.match(key), undefined)
   assert.equal(await cache.match('/models/alephpi/FormulaNet/config.json'), undefined)
+})
+
+test('model files are fetched without a Referer (Hugging Face rejects *.workers.dev referers)', async () => {
+  const calls = []
+  const fake = (input, init) => { calls.push({ input, init }); return Promise.resolve('ok') }
+  await fetchModelFile('https://huggingface.co/x/config.json', { headers: { Range: 'bytes=0-0' } }, fake)
+  await fetchModelFile('https://huggingface.co/x/model.onnx', undefined, fake)
+  assert.equal(calls[0].init.referrerPolicy, 'no-referrer')
+  assert.deepEqual(calls[0].init.headers, { Range: 'bytes=0-0' })
+  assert.equal(calls[1].init.referrerPolicy, 'no-referrer')
 })
