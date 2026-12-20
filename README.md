@@ -45,7 +45,6 @@ desktop app, and it is kept in sync with upstream's `develop` branch.
   a pen too. See [docs/live-viewing.md](docs/live-viewing.md).
 - **Laser pointer**: the pen's second mode (Shift+P, or hold Shift while
   drawing). The student sees it on their screen and it fades on its own.
-  See [docs/live-viewing.md](docs/live-viewing.md).
 - **Share links with storage**: encrypted share links are kept in the fork's
   own R2 bucket, with a storage meter and a 5 GB cap.
 
