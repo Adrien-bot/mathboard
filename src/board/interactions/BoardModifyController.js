@@ -123,6 +123,17 @@ export class BoardModifyController {
   }
 
   /**
+   * The finished drag will be replaced by another change (a formula dropped
+   * into a matrix cell): put the dragged objects back, with no undo step.
+   */
+  discardFinishedTransform() {
+    this._transform?.forEach(({ object, before }) => applySnapshot(object, before))
+    this._transform = null
+    this._dragging = false
+    this._getCanvas()?.requestRenderAll()
+  }
+
+  /**
    * Escape or a tool switch during a line/arrow endpoint drag: put the
    * object back as it was, with no undo step. Returns whether a drag was cancelled.
    */

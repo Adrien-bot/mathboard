@@ -425,13 +425,23 @@ export class BoardCommandApi {
    * formula on the box and scales it to the box height within the scale bounds. Nothing changes if rendering fails.
    */
   async replaceWithFormula(ids, spec, options = {}) {
+    if (!spec || spec.type !== 'formula') throw new BoardCommandApiError(C.INVALID_SPEC, 'Expected a formula spec.')
+    return this.replaceWithObject(ids, spec, options)
+  }
+
+  /**
+   * Replaces top-level objects with one new object in a single history command,
+   * inserted where the first of them was. Used to put a dropped formula into a
+   * matrix cell or graph legend: the old matrix and the formula become the new
+   * matrix. Accepts the same options as replaceWithFormula().
+   */
+  async replaceWithObject(ids, spec, options = {}) {
     const canvas = this._canvas()
     this._assertCanMutate()
     if (!Array.isArray(ids) || !ids.length || Array.from(ids).some((id) => typeof id !== 'string' || !id.trim())
       || new Set(ids).size !== ids.length) {
       throw new BoardCommandApiError(C.INVALID_SPEC, 'Expected a non-empty array of unique object IDs.')
     }
-    if (!spec || spec.type !== 'formula') throw new BoardCommandApiError(C.INVALID_SPEC, 'Expected a formula spec.')
     validateCreateSpec(spec)
     const targets = new Set(ids.map((id) => this._target(canvas, id)))
     const lease = this._lifecycle?.capture()
@@ -463,7 +473,7 @@ export class BoardCommandApi {
           if (canvas.getObjects().includes(object)) throw new Error('Object was not removed.')
         }
         canvas.insertAt(index, next)
-        if (!canvas.getObjects().includes(next)) throw new Error('Formula was not inserted.')
+        if (!canvas.getObjects().includes(next)) throw new Error('Replacement was not inserted.')
         if (options.select === true) canvas.setActiveObject(next)
       }, () => this._rollback([
         () => { if (this._selectionContains(canvas, next)) canvas.discardActiveObject() },

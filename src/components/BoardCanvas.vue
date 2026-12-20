@@ -109,6 +109,7 @@ import { MatrixCellController, CLOSED_MATRIX_CELL_EDITOR } from "../matrices/Mat
 import { BoardHistory } from "../history/BoardHistory.js";
 import { BoardSelectionEditor } from "../board/selection/BoardSelectionEditor.js";
 import { BoardModifyController } from "../board/interactions/BoardModifyController.js";
+import { BoardFieldDropEditor } from "../board/interactions/BoardFieldDropEditor.js";
 import { ShapeGesture } from "../board/interactions/ShapeGesture.js";
 import { EraserToolController } from '../board/interactions/EraserToolController.js';
 import { LaserToolController } from '../board/interactions/LaserToolController.js';
@@ -346,6 +347,11 @@ export default {
         refreshPanel: () => this.refreshSelectionPanel(),
         onTextEditStarted: () => trackEvent(ANALYTICS_EVENTS.TEXT_EDIT_STARTED),
       });
+      this._fieldDrop = new BoardFieldDropEditor({
+        getCanvas: () => this.canvas,
+        kindRegistry: this._kindRegistry,
+        getCommandApi: () => this._commandApis.forChannel('ui'),
+      });
       this._matrixCells = new MatrixCellController({
         getCanvas: () => this.canvas,
         boardKindRegistry: this._kindRegistry,
@@ -557,6 +563,19 @@ export default {
     },
     onPencilPointerDown() {
       if (this.canvas.isDrawingMode) this._pencilGesture = true;
+    },
+    /** A drag ended: a formula or text dropped on a matrix cell or graph goes into it; anything else is a move. */
+    onObjectModified(event) {
+      const dropped = event?.transform?.action === "drag" ? event.target : null;
+      const field = dropped && event.e ? this._fieldDrop.findField(dropped, this.canvas.getScenePoint(event.e)) : null;
+      if (!field) {
+        this._modify.onObjectModified(event);
+        return;
+      }
+      this._modify.discardFinishedTransform();
+      this._fieldDrop.attach(field)
+        .catch((error) => console.error("Could not put the dropped object into the field.", error))
+        .finally(() => this.refreshSelectionPanel());
     },
     onSelectionPointerUp() {
       this._pencilGesture = false;
@@ -970,7 +989,7 @@ export default {
         ['object:added', this.configureObjectRendering],
         // Drags, resizes and text edits become undo steps.
         ['before:transform', (event) => this._modify.onBeforeTransform(event)],
-        ['object:modified', (event) => this._modify.onObjectModified(event)],
+        ['object:modified', (event) => this.onObjectModified(event)],
         ['text:editing:entered', (event) => this._modify.onTextEditingEntered(event)],
         ['text:editing:exited', (event) => this._modify.onTextEditingExited(event)],
         ['selection:created', this.onSelectionChanged],
