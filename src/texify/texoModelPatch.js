@@ -82,6 +82,16 @@ export const TEXO_MODEL_PATCHES = Object.freeze([
 ])
 
 /**
+ * fetch() for model files: sends no Referer. Hugging Face answers 404, without
+ * CORS headers, to any request whose Referer is a *.workers.dev page (checked
+ * 2026-12-20), which the browser reports as a network error. The default
+ * referrer policy sends the page origin cross-origin, so it must be dropped.
+ */
+export function fetchModelFile(input, init = {}, fetchImpl = globalThis.fetch) {
+  return fetchImpl(input, { ...init, referrerPolicy: 'no-referrer' })
+}
+
+/**
  * Wraps a Cache API cache for transformers.js (`env.customCache`) and becomes
  * the model-file loader: every remote file is served from here, downloaded with
  * retries when it is not cached yet, and stored unchanged. Files with a patch
@@ -89,7 +99,7 @@ export const TEXO_MODEL_PATCHES = Object.freeze([
  * `onProgress` reports downloads by file path inside the model repository.
  */
 export function createPatchingCache({
-  openCache, fetchFile = (url) => fetch(url), patches = TEXO_MODEL_PATCHES, onProgress = () => {},
+  openCache, fetchFile = (url) => fetchModelFile(url), patches = TEXO_MODEL_PATCHES, onProgress = () => {},
   expectedSizes = TEXO_MODEL_FILE_SIZES,
   bundledOrigin = globalThis.location?.origin,
   retries = 2, retryDelayMs = 1000, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),

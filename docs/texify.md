@@ -35,7 +35,7 @@ Nothing is uploaded. The recognizer settings in the review panel show how many c
 
 ## Model hosting
 
-The worker loads `alephpi/FormulaNet` at a pinned revision from `https://huggingface.co/` (fp32 encoder 54 MB + merged decoder 26 MB). Set `VITE_TEXIFY_MODEL_HOST` at build time to serve the same `{model}/resolve/{revision}/` layout from another host. The ONNX Runtime wasm is bundled with the app.
+The worker loads `alephpi/FormulaNet` at a pinned revision from `https://huggingface.co/` (fp32 encoder 54 MB + merged decoder 26 MB). Set `VITE_TEXIFY_MODEL_HOST` at build time to serve the same `{model}/resolve/{revision}/` layout from another host. The ONNX Runtime wasm is bundled with the app. Model files are fetched with `referrerPolicy: 'no-referrer'` (`fetchModelFile` in `src/texify/texoModelPatch.js`, also set as transformers.js `env.fetch`): Hugging Face answers 404 without CORS headers to requests whose Referer is a `*.workers.dev` page, which browsers report as a network error.
 
 ## Measured accuracy and speed
 

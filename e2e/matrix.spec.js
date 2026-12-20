@@ -20,7 +20,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 import { test, expect } from '@playwright/test'
 import { gotoBoard } from './fixtures.js'
 import { selectTool, clickUndo } from './helpers/board.js'
-import { clickOnCanvas, getBoardState, waitForState } from './helpers/canvas.js'
+import { canvasBox, clickOnCanvas, getBoardState, waitForState } from './helpers/canvas.js'
+import { emptyMatrixSize } from '../src/matrices/matrixPlacement.js'
 
 const matrices = (state) => state.objects.filter((o) => o.objectKind === 'matrix')
 
@@ -141,4 +142,35 @@ test('remove row and column act on the selected cell', async ({ page }) => {
   await page.getByRole('button', { name: 'Remove column' }).click()
   state = await waitForState(page, (s) => matrices(s)[0]?.matrixSpec.cols === 1)
   expect(matrices(state)[0].matrixSpec.cells).toEqual([['d']])
+})
+
+test('dragging with the matrix tool creates a matrix exactly the size of the dragged preview', async ({ page }) => {
+  await gotoBoard(page)
+  await selectTool(page, 'Matrix')
+  const box = await canvasBox(page)
+  const target = emptyMatrixSize({ rows: 3, cols: 4 })
+  await page.mouse.move(box.x + 300, box.y + 200)
+  await page.mouse.down()
+  await page.mouse.move(box.x + 300 + target.width, box.y + 200 + target.height, { steps: 10 })
+  await page.mouse.up()
+  const state = await waitForState(page, (s) => matrices(s).length === 1)
+  const matrix = matrices(state)[0]
+  expect(matrix.matrixSpec.rows).toBe(3)
+  expect(matrix.matrixSpec.cols).toBe(4)
+  expect(Math.abs(matrix.left - 300)).toBeLessThan(3)
+  expect(Math.abs(matrix.top - 200)).toBeLessThan(3)
+  expect(Math.abs(matrix.width - target.width)).toBeLessThan(3)
+  expect(Math.abs(matrix.height - target.height)).toBeLessThan(3)
+  await expect(page.getByRole('textbox', { name: 'Matrix cell' })).toBeFocused()
+
+  // Escape during a drag places nothing.
+  await page.keyboard.press('Escape')
+  await selectTool(page, 'Matrix')
+  await page.mouse.move(box.x + 300, box.y + 450)
+  await page.mouse.down()
+  await page.mouse.move(box.x + 500, box.y + 560, { steps: 6 })
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await page.waitForTimeout(300)
+  expect(matrices(await getBoardState(page))).toHaveLength(1)
 })

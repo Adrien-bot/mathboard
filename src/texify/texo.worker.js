@@ -31,9 +31,11 @@ import ortFactoryUrl from 'onnxruntime-web/ort-wasm-simd-threaded.mjs?url'
 import { TEXO_INPUT_SIZE } from './texoPreprocess.js'
 import { serveWorkerRequests } from './workerProtocol.js'
 import { endsInRunawayRepetition, maxTokensForInk } from './texoDecoding.js'
-import { createPatchingCache } from './texoModelPatch.js'
+import { createPatchingCache, fetchModelFile } from './texoModelPatch.js'
 
 env.allowLocalModels = false
+// transformers.js also fetches on its own (file probes): never with a Referer (see fetchModelFile).
+env.fetch = (input, init) => fetchModelFile(input, init)
 env.backends.onnx.wasm.wasmPaths = { wasm: ortWasmUrl, mjs: ortFactoryUrl }
 // ONNX Runtime loads its own files from MathBoard; keep them out of the model cache below.
 env.useWasmCache = false

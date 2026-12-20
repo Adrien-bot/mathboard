@@ -24,6 +24,21 @@ export const LINE_WIDTHS = Object.freeze([
 
 export const DEFAULT_LINE_STYLE = Object.freeze({ dash: 'solid', width: 'fine' })
 
+/**
+ * The eraser has its own size (one of the LINE_WIDTHS ids), kept apart from
+ * the pen thickness: a big eraser never makes the next stroke bold.
+ */
+export const DEFAULT_ERASER_WIDTH = 'fine'
+
+export function normalizeEraserWidth(widthId) {
+  return LINE_WIDTHS.some((entry) => entry.id === widthId) ? widthId : DEFAULT_ERASER_WIDTH
+}
+
+/** How much bigger than the base eraser a size is (1, 2 or 3.5). */
+export function eraserScaleFor(widthId) {
+  return (LINE_WIDTHS.find((entry) => entry.id === widthId) ?? LINE_WIDTHS[0]).factor
+}
+
 /** Pen strokes and outlines start at 2 px; straight lines at 3 px. */
 export const BASE_STROKE_WIDTH = 2
 export const BASE_LINE_WIDTH = 3

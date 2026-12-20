@@ -50,9 +50,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <input v-model="draft.myscriptHmacKey" type="password" autocomplete="off" spellcheck="false">
         </label>
         <p class="texify-settings-note">
-          Keys stay in this browser. Free keys at developer.myscript.com.
+          Keys stay in this browser.
+          <button type="button" class="texify-settings-help" aria-label="Where do I get MyScript keys?"
+            title="Where do I get MyScript keys?" :aria-expanded="showKeyHelp" aria-controls="texify-myscript-key-help"
+            @click="showKeyHelp = !showKeyHelp">?</button>
           <button v-if="relayAvailable" type="button" class="texify-settings-link" @click="draft.myscriptKeySource = KEY_SOURCES.SITE">Use this site's keys</button>
         </p>
+        <div v-if="showKeyHelp" id="texify-myscript-key-help" class="texify-settings-help-box">
+          <p>MyScript gives free keys with a monthly quota of conversions:</p>
+          <ol>
+            <li>Create a free account: <a :href="MYSCRIPT_SIGNUP_URL" target="_blank" rel="noopener noreferrer">developer.myscript.com</a>.</li>
+            <li>Sign in to the <a :href="MYSCRIPT_DASHBOARD_URL" target="_blank" rel="noopener noreferrer">MyScript Cloud dashboard</a>, open <b>Applications</b> and create an application.</li>
+            <li>In the application, generate a key. Copy the <b>application key</b> and the <b>HMAC key</b> into the two fields above.</li>
+          </ol>
+        </div>
       </template>
     </div>
     <div v-if="corrections" class="texify-settings-corrections">
@@ -85,12 +96,17 @@ export default {
     corrections: { type: Object, default: null },
   },
   setup() {
-    return { ENGINES: TEXIFY_ENGINE_IDS, KEY_SOURCES: MYSCRIPT_KEY_SOURCES }
+    return {
+      ENGINES: TEXIFY_ENGINE_IDS, KEY_SOURCES: MYSCRIPT_KEY_SOURCES,
+      MYSCRIPT_SIGNUP_URL: 'https://developer.myscript.com/getting-started/web',
+      MYSCRIPT_DASHBOARD_URL: 'https://cloud.myscript.com/',
+    }
   },
   data() {
     return {
       draft: { ...this.settings.get() },
       relayAvailable: false,
+      showKeyHelp: false,
       correctionCount: 0,
       confirmClear: false,
     }
@@ -161,4 +177,14 @@ export default {
   color: var(--text-secondary); text-decoration: underline; text-underline-offset: 2px; }
 .texify-settings-link:hover { color: var(--text-primary); }
 .texify-settings-link:disabled { opacity: .45; cursor: default; text-decoration: none; }
+.texify-settings-help { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px;
+  margin-left: 4px; padding: 0; border: 1px solid var(--border-color); border-radius: 50%; background: none;
+  font: inherit; font-size: 12px; font-weight: 600; line-height: 1; color: var(--text-secondary); cursor: pointer;
+  vertical-align: middle; }
+.texify-settings-help:hover, .texify-settings-help[aria-expanded="true"] { color: var(--text-primary); border-color: var(--text-secondary); }
+.texify-settings-help-box { margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: var(--surface-muted, rgba(0, 0, 0, .04));
+  font-size: 13px; color: var(--text-secondary); }
+.texify-settings-help-box p { margin: 0 0 4px; }
+.texify-settings-help-box ol { margin: 0; padding-left: 18px; }
+.texify-settings-help-box a { color: inherit; text-decoration: underline; }
 </style>

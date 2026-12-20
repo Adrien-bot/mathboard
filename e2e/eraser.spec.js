@@ -130,3 +130,31 @@ test("the pen's eraser end erases while the Pen tool stays selected", async ({ p
   await dragOnCanvas(page, { x1: 520, y1: 200, x2: 600, y2: 260 })
   await waitForState(page, (s) => paths(s).length === 4)
 })
+
+test('the eraser offers only a size, and a bigger eraser cuts a wider gap without changing the pen', async ({ page }) => {
+  await gotoBoard(page)
+  await selectTool(page, 'Pen')
+  await dragOnCanvas(page, { x1: 260, y1: 260, x2: 520, y2: 260 })
+  await waitForState(page, (s) => paths(s).length === 1)
+
+  await page.keyboard.press('e')
+  const sizeButton = page.getByRole('img', { name: 'Eraser size' })
+  await sizeButton.hover()
+  // No colours and no dash patterns for the eraser: only its size.
+  await expect(page.getByRole('group', { name: 'Pen colors' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Dashed line' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Bold eraser' }).click()
+  await expect(page.getByRole('button', { name: 'Bold eraser' })).toHaveAttribute('aria-pressed', 'true')
+
+  await dragOnCanvas(page, { x1: 390, y1: 200, x2: 390, y2: 320 })
+  const state = await waitForState(page, (s) => paths(s).length === 2)
+  const [left, right] = paths(state).sort((a, b) => a.left - b.left)
+  // A bold eraser is 3.5 times the fine one (10 px radius): the gap is ~70 px.
+  expect(right.left - (left.left + left.width)).toBeGreaterThan(50)
+
+  // The pen keeps its own thickness and its colour/style menu.
+  await page.keyboard.press('p')
+  await page.getByRole('img', { name: 'Pen color' }).hover()
+  await expect(page.getByRole('button', { name: 'Fine thickness' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: 'Dashed line' })).toBeVisible()
+})

@@ -62,9 +62,10 @@ class TexifyTool extends ControllerTool {
  * @param {{ pan: object, text: object, shapes: object, texify: object, eraser: object, laser: object }} options.controllers
  * @param {{ formula(opt: object): void, graph(opt: object): void, matrix(opt: object): void, stamps(opt: object): void }} options.clicks
  *   what a click on the board does for the click-to-insert tools
+ * @param {{ matrix?: () => boolean }} [options.cancels] what Escape drops for those tools (a matrix being dragged)
  * @returns {Map<string, BoardTool>}
  */
-export function createBoardTools({ board, controllers, clicks }) {
+export function createBoardTools({ board, controllers, clicks, cancels = {} }) {
   const tools = [
     new SelectTool({
       id: 'select', board,
@@ -94,7 +95,7 @@ export function createBoardTools({ board, controllers, clicks }) {
       mode: { clearSelection: true }, findsTargets: false,
     }),
     new ClickTool({
-      id: 'matrix', board, onPointerDown: clicks.matrix,
+      id: 'matrix', board, onPointerDown: clicks.matrix, cancel: cancels.matrix,
       mode: { clearSelection: true },
     }),
     new ClickTool({
