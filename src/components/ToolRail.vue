@@ -325,9 +325,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       class="color-panel"
       @mouseenter="showColorPopover = true"
       @mouseleave="showColorPopover = false"
-      title="Pen color"
+      :title="isEraser ? 'Eraser size' : 'Pen color'"
     >
       <span
+        v-if="isEraser"
+        class="color-indicator eraser-size-indicator"
+        role="img"
+        aria-label="Eraser size"
+      ><span :style="eraserIndicatorStyle"></span></span>
+      <span
+        v-else
         class="color-indicator"
         :class="{ white: isLightDisplayColor }"
         :style="{ background: displayColor }"
@@ -341,6 +348,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="color-popover"
           @click.stop
         >
+          <!-- The eraser has no colour or line style: only its size. -->
+          <div v-if="isEraser" class="color-popover-row line-style-row" role="group" aria-label="Eraser sizes">
+            <button
+              v-for="width in lineWidths"
+              :key="width.id"
+              type="button"
+              class="line-style-option"
+              :class="{ selected: eraserWidth === width.id }"
+              :aria-label="`${width.label} eraser`"
+              :title="`${width.label} eraser`"
+              :aria-pressed="eraserWidth === width.id"
+              @click="$emit('eraser-width-selected', width.id)"
+            >
+              <svg width="28" height="20" viewBox="0 0 28 20" aria-hidden="true">
+                <circle cx="14" cy="10" :r="eraserPreviewRadius(width.id)" fill="none" stroke="currentColor"
+                  stroke-width="1.5" />
+              </svg>
+            </button>
+          </div>
+          <template v-else>
           <div class="color-popover-row" role="group" aria-label="Pen colors">
             <button
               v-for="preset in colorPresets"
@@ -394,6 +421,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </svg>
             </button>
           </div>
+          </template>
         </div>
       </transition>
     </div>
@@ -409,7 +437,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 import { getToolShortcutHint } from '../config/shortcuts.js'
 import { COLOR_PRESETS } from '../config/colors.js'
-import { DEFAULT_LINE_STYLE, LINE_DASHES, LINE_WIDTHS } from '../config/lineStyles.js'
+import { DEFAULT_ERASER_WIDTH, DEFAULT_LINE_STYLE, LINE_DASHES, LINE_WIDTHS } from '../config/lineStyles.js'
 import { listKits } from '../stamps/registry.js'
 import { customStampLibrary } from '../stamps/customStampStore.js'
 import { formatShortcut } from '../stamps/stampShortcuts.js'
@@ -448,6 +476,10 @@ export default {
     lineStyle: {
       type: Object,
       default: () => ({ ...DEFAULT_LINE_STYLE })
+    },
+    eraserWidth: {
+      type: String,
+      default: DEFAULT_ERASER_WIDTH
     }
   },
   emits: [
@@ -455,6 +487,7 @@ export default {
     'shape-selected',
     'color-selected',
     'line-style-selected',
+    'eraser-width-selected',
     'kit-selected',
     'manage-stamps',
     'insert-picture',
@@ -522,6 +555,13 @@ export default {
   computed: {
     isPenFamily() {
       return this.selected === 'pencil' || this.selected === 'laser';
+    },
+    isEraser() {
+      return this.selected === 'eraser';
+    },
+    eraserIndicatorStyle() {
+      const size = Math.min(2 * this.eraserPreviewRadius(this.eraserWidth), 18);
+      return { width: `${size}px`, height: `${size}px` };
     },
     isLightDisplayColor() {
       return this.selectedColor === null && this.mainInkIsLight;
@@ -651,6 +691,9 @@ export default {
       this.$emit('manage-stamps');
     },
     formatShortcut,
+    eraserPreviewRadius(widthId) {
+      return { fine: 3, medium: 5.5, bold: 8.5 }[widthId] ?? 3;
+    },
     swatchColor(preset) {
       return preset.value ?? this.mainColor;
     },
