@@ -11,9 +11,11 @@ can carry a caption such as "Graph of f(x) = x²" underneath it.
   formula; other cells stay plain text. A tall formula makes its row taller.
 - **Graph legend:** the graph dialog has a "Legend below the graph" field.
   Text between dollar signs is math: `Graph of $f(x) = x^2$`. `\$` is a
-  dollar sign.
+  dollar sign. A legend longer than the graph is wide wraps onto several
+  centred lines, breaking between words and formulas.
 - **Drop to attach:** drag a formula or a text and release it over a matrix
-  cell or a graph. It goes into that cell (replacing its content) or becomes
+  cell or a graph. While you drag, the cell or graph it would go into is
+  highlighted in blue. It goes into that cell (replacing its content) or becomes
   the graph's legend, and the separate object disappears. One undo puts
   everything back.
 

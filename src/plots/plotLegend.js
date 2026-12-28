@@ -32,6 +32,8 @@ export const PLOT_LEGEND_FONT_SIZE = 16
 
 /** Space between the bottom of the frame and the legend. */
 const GAP = 8
+/** Space between two lines of a long legend. */
+const LINE_GAP = 2
 
 /** Splits a legend into text and math parts. `\$` is a literal dollar sign. */
 export function splitLegend(legend) {
@@ -62,32 +64,90 @@ export function splitLegend(legend) {
 }
 
 /**
- * Draws the legend centred under a frame of `frameWidth` x `frameHeight`.
+ * The legend as words and formulas, the pieces a line may break between.
+ * `spaceBefore` says whether the legend has a space before the piece, so
+ * "$f$'s graph" keeps "'s" against the formula.
+ * @returns {({ text: string } | { latex: string }) & { spaceBefore: boolean }}[]
+ */
+export function legendPieces(parts) {
+  const pieces = []
+  let space = false
+  for (const part of parts) {
+    if (part.latex !== undefined) {
+      pieces.push({ latex: part.latex, spaceBefore: space })
+      space = false
+      continue
+    }
+    for (const [, before, word] of part.text.matchAll(/(\s*)(\S+)/g)) {
+      pieces.push({ text: word, spaceBefore: space || before.length > 0 })
+      space = false
+    }
+    space = /\s$/.test(part.text)
+  }
+  return pieces
+}
+
+/**
+ * Fills lines no wider than `maxWidth` (a piece wider than that gets a line
+ * of its own).
+ * @param {{ width: number, spaceBefore: boolean }[]} pieces
+ * @returns {number[][]} the indexes of the pieces on each line
+ */
+export function breakLegendLines(pieces, maxWidth, spaceWidth) {
+  const lines = []
+  let line = []
+  let width = 0
+  pieces.forEach((piece, index) => {
+    const gap = line.length && piece.spaceBefore ? spaceWidth : 0
+    if (line.length && width + gap + piece.width > maxWidth) {
+      lines.push(line)
+      line = []
+      width = 0
+    }
+    width += (line.length ? gap : 0) + piece.width
+    line.push(index)
+  })
+  if (line.length) lines.push(line)
+  return lines
+}
+
+/**
+ * Draws the legend under a frame of `frameWidth` x `frameHeight`, each line
+ * centred, wrapping to the frame width.
  * @returns {Promise<import('fabric').FabricObject[]>} empty for an empty legend
  */
 export async function buildPlotLegend(legend, { frameWidth, frameHeight, ink }) {
-  const parts = splitLegend(String(legend ?? ''))
-  if (!parts.length) return []
+  const pieces = legendPieces(splitLegend(String(legend ?? '')))
+  if (!pieces.length) return []
   const scale = PLOT_LEGEND_FONT_SIZE / FORMULA_EM_PX
   const text = (value) => new Text(value, {
     fontSize: PLOT_LEGEND_FONT_SIZE, fontFamily: MATRIX_MAIN_FAMILY, fill: ink, originX: 'center', originY: 'center',
   })
-  const objects = await Promise.all(parts.map(async (part) => {
-    if (part.text !== undefined) return text(part.text)
+  const objects = await Promise.all(pieces.map(async (piece) => {
+    if (piece.text !== undefined) return text(piece.text)
     // A formula MathJax cannot draw is shown as its LaTeX.
-    return (await renderFieldFormula(part.latex, scale)) || text(part.latex)
+    return (await renderFieldFormula(piece.latex, scale)) || text(piece.latex)
   }))
   objects.forEach((object) => {
     object.plotLegend = true
     if (object.fieldFormula) object.applyInk(ink)
   })
-  const widths = objects.map((object) => object.getScaledWidth())
-  const lineHeight = Math.max(...objects.map((object) => object.getScaledHeight()))
-  const centreY = frameHeight + GAP + lineHeight / 2
-  let x = (frameWidth - widths.reduce((sum, width) => sum + width, 0)) / 2
-  objects.forEach((object, index) => {
-    object.set({ left: x + widths[index] / 2, top: centreY })
-    x += widths[index]
-  })
+  const sized = objects.map((object, index) => ({
+    width: object.getScaledWidth(), height: object.getScaledHeight(), spaceBefore: pieces[index].spaceBefore,
+  }))
+  const spaceWidth = PLOT_LEGEND_FONT_SIZE * 0.25
+  let top = frameHeight + GAP
+  for (const line of breakLegendLines(sized, frameWidth, spaceWidth)) {
+    const gaps = line.map((index, at) => (at && sized[index].spaceBefore ? spaceWidth : 0))
+    const lineWidth = line.reduce((sum, index, at) => sum + gaps[at] + sized[index].width, 0)
+    const lineHeight = Math.max(PLOT_LEGEND_FONT_SIZE * 1.2, ...line.map((index) => sized[index].height))
+    let x = (frameWidth - lineWidth) / 2
+    line.forEach((index, at) => {
+      x += gaps[at]
+      objects[index].set({ left: x + sized[index].width / 2, top: top + lineHeight / 2 })
+      x += sized[index].width
+    })
+    top += lineHeight + LINE_GAP
+  }
   return objects
 }

@@ -566,7 +566,12 @@ export default {
       if (this.canvas.isDrawingMode) this._pencilGesture = true;
     },
     /** A drag ended: a formula or text dropped on a matrix cell or graph goes into it; anything else is a move. */
+    onObjectMoving(event) {
+      if (event?.transform?.action !== "drag" || !event.e) return;
+      if (this._fieldDrop.showHint(event.target, this.canvas.getScenePoint(event.e))) this.canvas.requestRenderAll();
+    },
     onObjectModified(event) {
+      if (this._fieldDrop.clearHint()) this.canvas.requestRenderAll();
       const dropped = event?.transform?.action === "drag" ? event.target : null;
       const field = dropped && event.e ? this._fieldDrop.findField(dropped, this.canvas.getScenePoint(event.e)) : null;
       if (!field) {
@@ -580,6 +585,7 @@ export default {
     },
     onSelectionPointerUp() {
       this._pencilGesture = false;
+      if (this._fieldDrop.clearHint()) this.canvas.requestRenderAll();
       this._modify.onPointerUp();
     },
     onSelectionAction(actionId) {
@@ -1004,6 +1010,9 @@ export default {
         ['mouse:down:before', (event) => this._matrixCells.onPointerDownBefore(event)],
         ['mouse:up', (event) => this._matrixCells.onPointerUp(event)],
         ['after:render', () => this._matrixCells.positionEditor()],
+        // Dragging a formula or text over a matrix cell or graph highlights where it would go.
+        ['object:moving', (event) => this.onObjectMoving(event)],
+        ['after:render', (event) => this._fieldDrop.drawHint(event?.ctx)],
         // Every Fabric event is also re-emitted as a Vue event (object:added -> object-added).
         ...CANVAS_EVENTS.map((event) => [event, (payload) => this.$emit(event.replace(/:/g, '-'), payload)]),
       ];

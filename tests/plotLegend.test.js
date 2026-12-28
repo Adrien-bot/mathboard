@@ -23,7 +23,7 @@ import { Rect } from 'fabric'
 import { installFabricDomStub } from './helpers/fabric-dom-stub.js'
 import { FormulaObject } from '../src/formulas/FormulaObject.js'
 import { setFieldFormulaRenderer } from '../src/formulas/fieldFormulas.js'
-import { splitLegend } from '../src/plots/plotLegend.js'
+import { breakLegendLines, legendPieces, splitLegend } from '../src/plots/plotLegend.js'
 import { buildPlotObject } from '../src/plots/buildPlotObject.js'
 import { PlotObject } from '../src/plots/PlotObject.js'
 import { DEFAULT_PLOT, validatePlotSpec } from '../src/plots/plotSpec.js'
@@ -56,14 +56,14 @@ test('a graph draws its legend below the frame and keeps it in its spec', async 
   const plain = await buildPlotObject({ ...DEFAULT_PLOT })
   const plot = await buildPlotObject({ ...DEFAULT_PLOT, legend: 'Graph of $f(x)$', left: 10, top: 20 })
   const legend = plot.getObjects().filter((child) => child.plotLegend)
-  assert.equal(legend.length, 2)
+  assert.equal(legend.length, 3, 'two words and a formula')
   assert.ok(legend.some((child) => child.fieldFormula))
   assert.ok(plot.height > plain.height, 'the legend adds height below the frame')
   assert.ok(legend.every((child) => child.top > 0), 'the legend sits below the frame')
   const node = readSemanticBoardObject(plot, { includeId: false })
   assert.equal(node.legend, 'Graph of $f(x)$')
   const again = await PlotObject.fromObject(plot.toObject())
-  assert.equal(again.getObjects().filter((child) => child.plotLegend).length, 2)
+  assert.equal(again.getObjects().filter((child) => child.plotLegend).length, 3)
 })
 
 test('graph ink reaches the legend formula', async () => {
@@ -73,3 +73,20 @@ test('graph ink reaches the legend formula', async () => {
   const formula = plot.getObjects().find((child) => child.fieldFormula)
   assert.equal(formula.getObjects()[0].fill, '#ff0000')
 })
+
+test('a legend breaks between words and formulas, keeping what touches together', () => {
+  const pieces = legendPieces(splitLegend("Graph of $f$'s curve"))
+  assert.deepEqual(pieces, [
+    { text: 'Graph', spaceBefore: false },
+    { text: 'of', spaceBefore: true },
+    { latex: 'f', spaceBefore: true },
+    { text: "'s", spaceBefore: false },
+    { text: 'curve', spaceBefore: true },
+  ])
+  const sized = (widths) => widths.map((width, index) => ({ width, spaceBefore: index > 0 }))
+  assert.deepEqual(breakLegendLines(sized([40, 40, 40]), 100, 5), [[0, 1], [2]])
+  assert.deepEqual(breakLegendLines(sized([150, 10]), 100, 5), [[0], [1]])
+  assert.deepEqual(breakLegendLines(sized([30, 30, 30]), 100, 5), [[0, 1, 2]])
+})
+
+// Wrapping needs real text measurement: see e2e/composable-objects.spec.js.

@@ -29,7 +29,8 @@ import { PLOT_LEGEND_MAX_LENGTH } from '../../plots/plotSpec.js'
  *   a graph           the graph's legend (a formula is written as $LaTeX$)
  *
  * The dropped object goes away and the matrix or graph is redrawn with the new
- * content, as one undo step. Matrix cells and legends hold text, so the result
+ * content, as one undo step. While the object is dragged, the cell or graph it
+ * would go into is highlighted. Matrix cells and legends hold text, so the result
  * saves, syncs and converts like any other matrix or graph
  * (see src/formulas/fieldFormulas.js).
  */
@@ -44,11 +45,52 @@ export class BoardFieldDropEditor {
     this._getCanvas = getCanvas
     this._kinds = kindRegistry
     this._getCommandApi = getCommandApi
+    /** Scene corners of the highlighted cell or graph, or null. */
+    this._hint = null
+  }
+
+  /**
+   * During a drag: highlight the field `dropped` would go into at `scenePoint`.
+   * @returns {boolean} whether the highlight changed (the canvas needs a render)
+   */
+  showHint(dropped, scenePoint) {
+    const corners = this.findField(dropped, scenePoint)?.corners ?? null
+    const changed = JSON.stringify(corners) !== JSON.stringify(this._hint)
+    this._hint = corners
+    return changed
+  }
+
+  /** @returns {boolean} whether a highlight was showing */
+  clearHint() {
+    const had = Boolean(this._hint)
+    this._hint = null
+    return had
+  }
+
+  /** Fabric's `after:render`: paints the highlight over the board. */
+  drawHint(ctx) {
+    const canvas = this._getCanvas()
+    if (!this._hint || !ctx || !canvas) return
+    const [a, b, c, d, e, f] = canvas.viewportTransform
+    const toScreen = ({ x, y }) => ({ x: a * x + c * y + e, y: b * x + d * y + f })
+    const points = this._hint.map(toScreen)
+    ctx.save()
+    ctx.beginPath()
+    points.forEach(({ x, y }, index) => (index ? ctx.lineTo(x, y) : ctx.moveTo(x, y)))
+    ctx.closePath()
+    ctx.fillStyle = 'rgba(37, 99, 235, 0.12)'
+    ctx.fill()
+    ctx.setLineDash([4, 3])
+    ctx.lineWidth = 1.5
+    ctx.strokeStyle = '#2563eb'
+    ctx.stroke()
+    ctx.restore()
   }
 
   /**
    * The field under `scenePoint` that `dropped` can go into, or null.
-   * @returns {{ owner: object, dropped: object, patch: object } | null}
+   * @returns {{ owner: object, dropped: object, patch: object, corners: {x: number, y: number}[] } | null}
+   *   `corners`: scene corners of the cell or graph, clockwise from top-left
    */
   findField(dropped, scenePoint) {
     const canvas = this._getCanvas()
@@ -61,12 +103,16 @@ export class BoardFieldDropEditor {
         const cell = owner.cellAtScenePoint(scenePoint)
         if (!cell) continue
         if (content.length > MATRIX_LIMITS.maxCellLength) return null
-        return { owner, dropped, patch: { cells: setMatrixCell(owner.matrixSpec, cell.row, cell.col, content).cells } }
+        return {
+          owner, dropped,
+          patch: { cells: setMatrixCell(owner.matrixSpec, cell.row, cell.col, content).cells },
+          corners: owner.cellSceneCorners(cell.row, cell.col).map(({ x, y }) => ({ x, y })),
+        }
       }
       if (this._kinds.isPlot(owner) && owner.containsPoint(scenePoint)) {
         const legend = this._kinds.isFormula(dropped) ? `$${content}$` : content.replace(/\$/g, '\\$')
         if (legend.length > PLOT_LEGEND_MAX_LENGTH) return null
-        return { owner, dropped, patch: { legend } }
+        return { owner, dropped, patch: { legend }, corners: owner.getCoords().map(({ x, y }) => ({ x, y })) }
       }
     }
     return null
@@ -74,6 +120,7 @@ export class BoardFieldDropEditor {
 
   /** Puts the dropped object into the field found by findField(). */
   async attach({ owner, dropped, patch }) {
+    this._hint = null
     const api = this._getCommandApi()
     const ownerId = getMathBoardObjectId(owner)
     const { id, ...current } = api.get(ownerId)
