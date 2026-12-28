@@ -12,9 +12,7 @@ rust-version = "1.90"
 
 [lib]
 name = "app_lib"
-# Upstream also lists "staticlib" and "cdylib", which only mobile apps use.
-# Building them ran the slow link-time optimization twice.
-crate-type = ["rlib"]
+crate-type = ["staticlib", "cdylib", "rlib"]
 
 [features]
 # Never enabled in normal distribution builds.
