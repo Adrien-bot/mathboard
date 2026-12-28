@@ -1,0 +1,16 @@
+# Weekly pull request that moves the pinned GitHub Actions to newer releases.
+# Forks must also turn on Dependabot version updates once:
+# Settings > Advanced Security > Dependabot version updates.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    # A tampered release is usually found within days: don't take it at once.
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ['*']

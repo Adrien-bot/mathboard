@@ -138,6 +138,17 @@ https://github.com/Adrien-bot/mathboard/releases. The desktop app's
 **Check for Updates** then offers it. An upstream sync that bumps the version
 releases too. Pushes that don't change the version build nothing.
 
+The installers are built while the tests run, and published only if both
+succeed. `desktop-release-cache.yml` keeps the compiled Rust dependencies ready
+every night. A pull request that changes the release workflow or
+`tools/desktop-fork.mjs` gets a test build without the signing key.
+
+Every action in the release and desktop workflows is pinned to a commit SHA
+(the version is in the comment), because a moved tag could run foreign code next
+to the update signing key. When you add one, pin it the same way. Dependabot
+(`.github/dependabot.yml`) proposes updates weekly once **Settings > Advanced
+Security > Dependabot version updates** is on; GitHub turns it off for forks.
+
 ### Windows and macOS (opt-in)
 
 Only Linux is compiled by default, in releases and in Desktop CI. To add them:

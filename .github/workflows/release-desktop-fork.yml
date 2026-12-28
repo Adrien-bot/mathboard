@@ -21,6 +21,15 @@
 # Run it by hand (Actions > Fork Desktop Build > Run workflow) for a test build:
 # the installers are attached to the run as an artifact and nothing is published.
 # Its "platforms" choice (default linux) picks `all` to also build Windows and macOS.
+# A pull request that changes this workflow or tools/desktop-fork.mjs gets the
+# same test build (without the signing key), so a bad action update shows there.
+#
+# Speed: packaging runs next to the tests, not after them; nothing is published
+# unless the tests pass. desktop-release-cache.yml keeps the compiled
+# dependencies ("desktop-release" cache) ready between releases.
+#
+# Safety: actions are pinned to commit SHAs (.github/dependabot.yml updates
+# them), and only the jobs that write to the release get a write token.
 #
 # The installers use the Worker in tools/desktop-fork.mjs (FORK_SITE_ORIGIN).
 # To use another one, set the repository variable DESKTOP_SITE_ORIGIN.
@@ -48,6 +57,11 @@ on:
       - 'package.json'
     tags:
       - 'v*'
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-desktop-fork.yml'
+      - 'tools/desktop-fork.mjs'
 
 permissions:
   contents: read
@@ -55,28 +69,28 @@ permissions:
 # One release at a time; a main push and a hand-pushed tag for the same
 # version then reuse the same release instead of racing.
 concurrency:
-  group: fork-desktop-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'release' }}
-  cancel-in-progress: false
+  group: fork-desktop-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event.pull_request.number || 'release' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  verify:
-    name: Verify source
+  decide:
+    name: Decide what to build
     runs-on: ubuntu-22.04
-    timeout-minutes: 25
+    timeout-minutes: 5
     outputs:
+      build: ${{ steps.decide.outputs.build }}
       release: ${{ steps.decide.outputs.release }}
       tag: ${{ steps.decide.outputs.tag }}
       matrix: ${{ steps.matrix.outputs.matrix }}
       platforms: ${{ steps.matrix.outputs.platforms }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version-file: '.node-version'
-          cache: npm
 
       - name: Decide whether this is a release
         id: decide
@@ -115,7 +129,11 @@ jobs:
               release=true
             fi
           fi
-          echo "Release: $release ($tag)"
+          # Manual and pull request runs always make a test build.
+          build="$release"
+          [[ "$EVENT" == "push" ]] || build=true
+          echo "Release: $release ($tag), build: $build"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "release=$release" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
@@ -140,8 +158,21 @@ jobs:
             echo "matrix={\"include\":[$linux]}" >> "$GITHUB_OUTPUT"
           fi
 
+  verify:
+    name: Verify source
+    needs: decide
+    if: needs.decide.outputs.build == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: '.node-version'
+          cache: npm
+
       - name: Install, lint, test and build the web app
-        if: steps.decide.outputs.release == 'true' || github.event_name == 'workflow_dispatch'
         run: |
           npm ci
           npm run lint
@@ -151,8 +182,8 @@ jobs:
 
   prepare_release:
     name: Prepare the release
-    if: needs.verify.outputs.release == 'true'
-    needs: verify
+    if: needs.decide.outputs.release == 'true'
+    needs: [decide, verify]
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     permissions:
@@ -162,7 +193,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ needs.verify.outputs.tag }}
+          TAG: ${{ needs.decide.outputs.tag }}
         run: |
           set -euo pipefail
           release="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100&page=1" |
@@ -217,35 +248,36 @@ jobs:
 
   package:
     name: Package ${{ matrix.label }}
-    needs: [verify, prepare_release]
-    # Manual runs build without a release; prepare_release is skipped then.
-    if: ${{ !cancelled() && needs.verify.result == 'success' && (needs.verify.outputs.release == 'true' && needs.prepare_release.result == 'success' || github.event_name == 'workflow_dispatch') }}
+    # Runs next to the tests; publishing waits for both.
+    needs: decide
+    if: needs.decide.outputs.build == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
-    permissions:
-      contents: write
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.verify.outputs.matrix) }}
+      matrix: ${{ fromJSON(needs.decide.outputs.matrix) }}
     env:
       MATHBOARD_SITE_ORIGIN: ${{ vars.DESKTOP_SITE_ORIGIN }}
       # Public update key (repository variable); see docs/desktop/FORK.md.
       MATHBOARD_UPDATER_PUBKEY: ${{ vars.DESKTOP_UPDATER_PUBKEY }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version-file: '.node-version'
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
+          toolchain: stable
           targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
-      - uses: swatinem/rust-cache@v2
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: './src-tauri -> target'
+          # Same key as desktop-release-cache.yml, which refreshes it nightly.
+          shared-key: desktop-release
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
@@ -271,8 +303,9 @@ jobs:
           # An ad-hoc signature is not Developer ID signing or notarization.
           APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && '-' || '' }}
           # Signs the in-app update files (not OS code signing); optional.
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # Never handed to pull request builds.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name != 'pull_request' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         run: npm run desktop:build:fork -- ${{ matrix.args }}
 
       - name: Collect installers
@@ -295,48 +328,49 @@ jobs:
           ls -l out
           test -n "$(ls out)"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installers-${{ runner.os }}-${{ strategy.job-index }}
           path: out/
           retention-days: 14
-
-      - name: Upload to the release
-        if: needs.verify.outputs.release == 'true'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ needs.verify.outputs.tag }}
-        run: gh release upload "$TAG" out/* --repo "$GITHUB_REPOSITORY" --clobber
+          # Installers are already compressed.
+          compression-level: 0
+          # A re-run of a failed job replaces its earlier files.
+          overwrite: true
 
   publish:
     name: Checksums and publish
     # Runs even if a Windows or macOS build failed (e.g. GitHub had no macOS
     # runner free): the Linux installers are required, the others are optional
     # (and only built when DESKTOP_RELEASE_PLATFORMS is `all`).
-    if: ${{ !cancelled() && needs.verify.outputs.release == 'true' && needs.prepare_release.result == 'success' }}
-    needs: [verify, prepare_release, package]
+    # A test build runs the checks here too, but not the publishing steps.
+    if: ${{ !cancelled() && needs.decide.outputs.build == 'true' && needs.verify.result == 'success' && (needs.decide.outputs.release != 'true' || needs.prepare_release.result == 'success') }}
+    needs: [decide, verify, prepare_release, package]
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      TAG: ${{ needs.verify.outputs.tag }}
-      PLATFORMS: ${{ needs.verify.outputs.platforms }}
+      TAG: ${{ needs.decide.outputs.tag }}
+      PLATFORMS: ${{ needs.decide.outputs.platforms }}
+      RELEASE: ${{ needs.decide.outputs.release }}
       FEED_TAG: update-feed
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
-      - name: Download release assets
-        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir downloaded --skip-existing
+      - name: Download the installers built in this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: installers-*
+          path: downloaded
+          merge-multiple: true
 
       - name: Check every platform is there and write SHA256SUMS.txt
         working-directory: downloaded
         shell: bash
         run: |
           set -euo pipefail
-          rm -f SHA256SUMS.txt latest.json
           for pattern in '*_amd64.deb' '*_amd64.AppImage'; do
             compgen -G "$pattern" > /dev/null || { echo "::error::Missing Linux installer $pattern"; exit 1; }
           done
@@ -359,9 +393,10 @@ jobs:
             echo "::warning::No .sig files: set the DESKTOP_UPDATER_PUBKEY variable and the TAURI_SIGNING_PRIVATE_KEY (+ _PASSWORD) secrets to offer releases as in-app updates."
           fi
 
-      - name: Attach checksums and publish as a prerelease
+      - name: Attach installers and checksums, publish as a prerelease
+        if: env.RELEASE == 'true'
         run: |
-          gh release upload "$TAG" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$TAG" downloaded/* SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
           if [[ -f latest.json ]]; then gh release upload "$TAG" latest.json --repo "$GITHUB_REPOSITORY" --clobber; fi
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
 
@@ -370,7 +405,7 @@ jobs:
       # Cloudflare's shared outgoing IPs often exhaust (the feed then answered
       # releases_unavailable). Never moves the feed back to an older version.
       - name: Point the update feed (update-feed release) at this version
-        if: ${{ hashFiles('latest.json') != '' }}
+        if: ${{ env.RELEASE == 'true' && hashFiles('latest.json') != '' }}
         shell: bash
         run: |
           set -euo pipefail

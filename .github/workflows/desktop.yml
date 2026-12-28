@@ -42,7 +42,7 @@ jobs:
     steps:
       - name: Check out PR merge commit
         if: github.event_name == 'pull_request'
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
 
@@ -99,20 +99,27 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ github.event_name == 'schedule' && github.repository == 'giacomobartoloni/mathboard' && 'develop' || github.ref }}
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version-file: '.node-version'
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
 
-      - uses: swatinem/rust-cache@v2
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: './src-tauri -> target'
+          # One cache for both jobs, saved by nightly/manual runs only. A copy
+          # per PR (over 1 GB each) pushed the release cache out of GitHub's
+          # 10 GB per repository.
+          shared-key: desktop-ci
+          save-if: ${{ github.event_name != 'pull_request' && github.job == 'desktop' }}
 
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
@@ -157,19 +164,26 @@ jobs:
     steps:
       # The PR case checks out the feature head rather than a synthetic merge
       # ref, so the binary SHA in acceptance evidence is the actual source head.
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.ref }}
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version-file: '.node-version'
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: './src-tauri -> target'
+          # One cache for both jobs, saved by nightly/manual runs only. A copy
+          # per PR (over 1 GB each) pushed the release cache out of GitHub's
+          # 10 GB per repository.
+          shared-key: desktop-ci
+          save-if: ${{ github.event_name != 'pull_request' && github.job == 'desktop' }}
 
       - name: Install packaging, WebKit and virtual-display prerequisites
         run: |
@@ -225,7 +239,7 @@ jobs:
 
       - name: Upload native MCP acceptance evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: native-mcp-linux-${{ github.run_id }}
           path: ${{ runner.temp }}/mathboard-native-mcp-artifacts/
