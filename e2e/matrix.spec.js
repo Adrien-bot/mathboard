@@ -82,7 +82,7 @@ test('selection panel changes rows, columns and border as undoable steps', async
   await waitForState(page, (s) => matrices(s)[0]?.matrixSpec.rows === 3)
 })
 
-test('double-click with the Formula tool converts a matrix into a formula', async ({ page }) => {
+test('Convert to formula in the selection panel turns a matrix into a formula', async ({ page }) => {
   await gotoBoard(page)
   const cell = await insertMatrix(page)
   for (const value of ['1', '0', '0']) {
@@ -94,12 +94,7 @@ test('double-click with the Formula tool converts a matrix into a formula', asyn
   let state = await waitForState(page, (s) => matrices(s)[0]?.matrixSpec.cells[1][1] === '1')
   const matrix = matrices(state)[0]
 
-  await selectTool(page, 'Formula')
-  await clickOnCanvas(page, {
-    x: Math.round(matrix.left + matrix.width / 2),
-    y: Math.round(matrix.top + matrix.height / 2),
-    clickCount: 2,
-  })
+  await page.getByRole('button', { name: 'Convert to formula' }).click()
   state = await waitForState(page, (s) => s.objects.length === 1 && Boolean(s.objects[0].latex), { timeout: 15000 })
   expect(state.objects[0].latex).toBe('\\begin{bmatrix} 1 & 0 \\\\ 0 & 1 \\end{bmatrix}')
   expect(state.objects[0].mathboardId).toBe(matrix.mathboardId)

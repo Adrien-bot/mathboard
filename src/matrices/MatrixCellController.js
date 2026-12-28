@@ -102,6 +102,12 @@ export class MatrixCellController {
     this._click = null
     /** The cell that row/column actions apply to: the one being edited or last edited. */
     this._cell = null
+    /**
+     * The cell being typed in, kept when the editor loses focus to the tool
+     * rail, dropped when the user leaves it (Escape, Enter past the end, a
+     * click elsewhere). Picking the Formula tool edits this cell's formula.
+     */
+    this._typingCell = null
     /** A Matrix tool press on the empty board, until release (see matrixPlacement.js). */
     this._placement = null
   }
@@ -178,6 +184,7 @@ export class MatrixCellController {
     if (this._cell && (!target || getMathBoardObjectId(target) !== this._cell.id)) {
       this._cell = null
     }
+    this._typingCell = null
     if (this._getSelectedTool() !== 'select' || !this._policy.isMatrix(target)) return
     if (this._getCanvas().getActiveObject() !== target || opt.e?.button) return
     this._click = { target, x: opt.e?.clientX ?? 0, y: opt.e?.clientY ?? 0 }
@@ -194,13 +201,14 @@ export class MatrixCellController {
     if (cell) this.openCell(click.target, cell.row, cell.col)
   }
 
-  /** Double-click: edit the cell under the pointer, or convert with the Formula tool. */
+  /**
+   * Double-click: edit the cell under the pointer. (With the Formula tool a
+   * single click already opens the cell's formula; converting the whole
+   * matrix is the selection panel's "Convert to formula".)
+   */
   onDoubleClick(target, opt) {
     if (!this._policy.isMatrix(target)) return false
-    if (this._getSelectedTool() === 'formula') {
-      this.convertToFormula(target)
-      return true
-    }
+    if (this._getSelectedTool() === 'formula') return true
     const canvas = this._getCanvas()
     const cell = target.cellAtScenePoint(opt.scenePoint || canvas.getScenePoint(opt.e))
     if (cell) this.openCell(target, cell.row, cell.col)
@@ -229,6 +237,7 @@ export class MatrixCellController {
     if (!box) return false
     this._edit = { id, row, col }
     this._cell = { id, row, col }
+    this._typingCell = { id, row, col }
     const scale = Math.abs(object.scaleY ?? 1) * this._getCanvas().getZoom()
     this._setEditor({
       visible: true,
@@ -264,6 +273,7 @@ export class MatrixCellController {
 
   cancelCell() {
     if (!this._edit) return
+    this._typingCell = null
     this._closeEditor()
     this._focusBoard()
   }
@@ -298,7 +308,10 @@ export class MatrixCellController {
     }
     const next = direction && object ? nextMatrixCell(object.matrixSpec, edit.row, edit.col, direction) : null
     if (next) this.openCell(object, next.row, next.col)
-    else if (direction) this._focusBoard()
+    else if (direction) {
+      this._typingCell = null
+      this._focusBoard()
+    }
     return true
   }
 
@@ -325,6 +338,48 @@ export class MatrixCellController {
     const cell = this._cell
     if (!cell || !object || cell.id !== getMathBoardObjectId(object)) return null
     return { row: cell.row, col: cell.col }
+  }
+
+  /**
+   * The cell being typed in (or just left for the tool rail), with its text,
+   * or null. Switching to the Formula tool edits this cell's formula.
+   * @returns {{ id: string, row: number, col: number, text: string } | null}
+   */
+  activeCell() {
+    const active = this._getCanvas()?.getActiveObject()
+    const typing = this._typingCell
+    if (!this._policy.isMatrix(active) || !typing || typing.id !== getMathBoardObjectId(active)) return null
+    const cell = { row: typing.row, col: typing.col }
+    const text = this._edit ? this._getEditor().value : active.matrixSpec.cells[cell.row][cell.col]
+    return { id: getMathBoardObjectId(active), ...cell, text }
+  }
+
+  /** The cell of `object` under a scene point, with its text, or null. */
+  cellAt(object, scenePoint) {
+    if (!this._policy.isMatrix(object)) return null
+    const cell = object.cellAtScenePoint(scenePoint)
+    if (!cell) return null
+    return { id: ensureMathBoardObjectId(object), ...cell, text: object.matrixSpec.cells[cell.row][cell.col] }
+  }
+
+  /** Replaces one cell's text (the Formula tool's LaTeX), as one undo step. */
+  async setCellText({ id, row, col }, text) {
+    // Let a cell commit started by the tool switch land first.
+    await this.commitCell(null)
+    this._closeEditor()
+    const object = this._findTopLevelObject(id)
+    if (!object || !this._policy.isMatrix(object)) return false
+    if (object.matrixSpec.cells[row]?.[col] === text) return true
+    const props = setMatrixCell(object.matrixSpec, row, col, text)
+    if (!props) return false
+    try {
+      await this._getCommandApi().update(id, props, { select: true })
+    } catch (error) {
+      console.error('Matrix cell update failed.', error)
+      return false
+    }
+    this._cell = { id, row, col }
+    return true
   }
 
   /** The cell the selection panel's row/column actions will use, for its labels. */

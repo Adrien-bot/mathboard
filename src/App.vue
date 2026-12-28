@@ -83,6 +83,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         ref="boardCanvasRef"
         @request-formula="onRequestFormula"
         @edit-formula="onEditFormula"
+        @edit-matrix-cell-formula="onEditMatrixCellFormula"
         @edit-plot="onEditPlot"
         @request-plot="onOpenPlot"
         @texify-region="onTexifyRegion"
@@ -406,6 +407,8 @@ export default {
     const formulaPosition = ref({ x: 0, y: 0 })
     const editingLatex = ref('')
     const editingElement = ref(null)
+    // Matrix cell whose formula the modal edits ({ id, row, col }), or null.
+    const editingMatrixCell = ref(null)
     const zoomLevel = ref(1)
     // Web follows the Fullscreen API; desktop follows the native Tauri window.
     const isFullscreen = ref(false)
@@ -1028,6 +1031,7 @@ export default {
     })
 
     const onRequestFormula = (position) => {
+      editingMatrixCell.value = null
       formulaPosition.value = position
       editingLatex.value = ''
       editingElement.value = null
@@ -1038,7 +1042,19 @@ export default {
       })
     }
 
+    const onEditMatrixCellFormula = ({ latex, cell }) => {
+      editingMatrixCell.value = cell
+      editingLatex.value = latex
+      editingElement.value = null
+      formulaModalMode.value = ANALYTICS_FORMULA_MODES.EDIT
+      showFormulaModal.value = true
+      trackEvent(ANALYTICS_EVENTS.FORMULA_MODAL_OPENED, {
+        mode: ANALYTICS_FORMULA_MODES.EDIT,
+      })
+    }
+
     const onEditFormula = ({ latex, position, fabricObject }) => {
+      editingMatrixCell.value = null
       formulaPosition.value = position
       editingLatex.value = latex
       // markRaw: a reactive proxy breaks Fabric identity checks in replaceFormula.
@@ -1070,6 +1086,7 @@ export default {
         reason: closeReason,
       })
       showFormulaModal.value = false
+      editingMatrixCell.value = null
       resumeTexifyReview()
     }
 
@@ -1133,6 +1150,14 @@ export default {
       if (isEditingTexify()) {
         // Texify Edit: the edited LaTeX replaces the selected strokes in one gesture.
         acceptLatex(formulaData.latex)
+        showFormulaModal.value = false
+        editingLatex.value = ''
+        return
+      }
+      if (editingMatrixCell.value) {
+        // The formula becomes the cell's content; the matrix stays one object.
+        boardCanvasRef.value?.setMatrixCellLatex(editingMatrixCell.value, formulaData.latex)
+        editingMatrixCell.value = null
         showFormulaModal.value = false
         editingLatex.value = ''
         return
@@ -1241,6 +1266,7 @@ export default {
       onBoardLibraryAction,
       onRequestFormula,
       onEditFormula,
+      onEditMatrixCellFormula,
       onInsertFormula,
       onFormulaModalClose,
       onFormulaAssistUsed,

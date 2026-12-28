@@ -98,7 +98,7 @@ const ACTION_CATALOG = {
   },
   'matrix-to-formula': {
     label: 'Convert to formula',
-    title: 'Convert to formula (or double-click with the Formula tool)',
+    title: 'Convert the whole matrix to one formula',
     icon: ['fas', 'square-root-alt'],
   },
   'image-lock': {
