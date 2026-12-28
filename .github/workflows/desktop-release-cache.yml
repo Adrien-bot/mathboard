@@ -1,0 +1,60 @@
+# MathBoard
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Fork-only: keeps the compiled Rust dependencies for release-desktop-fork.yml
+# ready. GitHub drops a cache after 7 days without use, and a new stable Rust
+# makes the old one useless, so without this most releases compiled 400 crates
+# from scratch. When the cache is current a run only reads it (about a minute);
+# otherwise it compiles once with the release settings and saves it.
+name: Desktop release cache
+
+on:
+  schedule:
+    - cron: '47 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-cache
+  cancel-in-progress: false
+
+jobs:
+  warm:
+    name: Keep the release cache ready
+    if: github.repository != 'giacomobartoloni/mathboard'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        id: cache
+        with:
+          workspaces: './src-tauri -> target'
+          shared-key: desktop-release
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          node-version-file: '.node-version'
+          cache: npm
+
+      - name: Install Linux build dependencies
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev \
+            libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+
+      - name: Compile with the release settings
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          npm ci
+          npm run desktop:build:fork -- --no-bundle
