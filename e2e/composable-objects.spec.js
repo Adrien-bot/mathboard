@@ -127,3 +127,39 @@ test('dragging a formula over a matrix cell highlights that cell', async ({ page
   await page.mouse.up()
   await waitForState(page, (s) => ofKind(s, 'matrix')[0]?.matrixSpec.cells[0][1] === '\\pi')
 })
+
+test('picking the Formula tool while a matrix cell is selected writes the formula into that cell', async ({ page }) => {
+  await gotoBoard(page)
+  await selectTool(page, 'Matrix')
+  await clickOnCanvas(page, { x: 360, y: 240 })
+  const cell = page.getByRole('textbox', { name: 'Matrix cell' })
+  await expect(cell).toBeFocused()
+  await cell.fill('1')
+  await page.keyboard.press('Tab')
+  await expect(cell).toBeFocused()
+
+  await selectTool(page, 'Formula')
+  const latexInput = page.getByLabel('LaTeX Formula:')
+  await expect(latexInput).toBeVisible()
+  await latexInput.fill('\\frac{a}{b}')
+  await page.getByRole('button', { name: 'Update', exact: true }).click()
+  let state = await waitForState(page, (s) => ofKind(s, 'matrix')[0]?.matrixSpec.cells[0][1] === '\\frac{a}{b}'
+    && ofKind(s, 'matrix')[0]?.fieldFormulaCount === 1)
+  expect(state.objects.filter((o) => o.latex)).toHaveLength(0)
+  expect(ofKind(state, 'matrix')[0].matrixSpec.cells[0][0]).toBe('1')
+
+  // With the Formula tool still on, clicking another cell edits that cell's formula.
+  const matrix = ofKind(state, 'matrix')[0]
+  await clickOnCanvas(page, { x: Math.round(matrix.left + matrix.width * 0.3), y: Math.round(matrix.top + matrix.height * 0.75) })
+  await expect(latexInput).toBeVisible()
+  await latexInput.fill('\\sqrt{3}')
+  await page.getByRole('button', { name: 'Update', exact: true }).click()
+  state = await waitForState(page, (s) => ofKind(s, 'matrix')[0]?.matrixSpec.cells[1][0] === '\\sqrt{3}')
+  expect(state.objects.filter((o) => o.latex)).toHaveLength(0)
+  await page.screenshot({ path: test.info().outputPath('formula-tool-into-cell.png') })
+
+  // One undo removes the last cell formula only.
+  await clickUndo(page)
+  await waitForState(page, (s) => ofKind(s, 'matrix')[0]?.matrixSpec.cells[1][0] === ''
+    && ofKind(s, 'matrix')[0]?.matrixSpec.cells[0][1] === '\\frac{a}{b}')
+})

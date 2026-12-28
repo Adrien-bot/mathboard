@@ -9,6 +9,10 @@ can carry a caption such as "Graph of f(x) = x²" underneath it.
 - **Matrix cell:** type LaTeX in the cell (`\frac{1}{2}`, `x^2`, `\sqrt{2}`).
   A cell with LaTeX markup (a backslash, `^`, `_` or braces) is drawn as a
   formula; other cells stay plain text. A tall formula makes its row taller.
+- **Formula tool on a cell:** with a matrix cell selected, pick the Formula
+  tool (F), or click a cell with the Formula tool on. The formula editor opens
+  on that cell, and Update writes the formula into the cell. To turn the whole
+  matrix into one formula, use "Convert to formula" in the selection panel.
 - **Graph legend:** the graph dialog has a "Legend below the graph" field.
   Text between dollar signs is math: `Graph of $f(x) = x^2$`. `\$` is a
   dollar sign. A legend longer than the graph is wide wraps onto several

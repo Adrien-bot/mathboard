@@ -168,7 +168,7 @@ export default {
     "recolorSelection", "restyleSelection", "exportSelectionToStamp",
     "isTextEditing", "exitTextEditing", "cancelTransientAction",
     // Insertion
-    "addFormulaToCanvas", "replaceFormula", "savePlot", "insertImage", "insertCustomStamp", "bootstrapFromStamp",
+    "addFormulaToCanvas", "replaceFormula", "setMatrixCellLatex", "savePlot", "insertImage", "insertCustomStamp", "bootstrapFromStamp",
     // Texify review
     "acceptTexify", "setTexifyBusy", "clearTexifyRegion", "texifyClientRect",
     // View
@@ -722,10 +722,23 @@ export default {
       return changed;
     },
     requestFormulaInput(opt) {
-      if (this.selectedTool !== 'formula' || opt.target) return;
-      
+      if (this.selectedTool !== 'formula') return;
       const pointer = opt.scenePoint || this.canvas.getScenePoint(opt.e);
+      // On a matrix, the formula goes into the clicked cell.
+      const cell = this._matrixCells.cellAt(opt.target, pointer);
+      if (cell) {
+        this.requestMatrixCellFormula(cell);
+        return;
+      }
+      if (opt.target) return;
       this.$emit('request-formula', { x: pointer.x, y: pointer.y });
+    },
+    /** Opens the formula editor on a matrix cell; App puts the result back with setMatrixCellLatex(). */
+    requestMatrixCellFormula(cell) {
+      this.$emit('edit-matrix-cell-formula', { latex: cell.text, cell: { id: cell.id, row: cell.row, col: cell.col } });
+    },
+    setMatrixCellLatex(cell, latex) {
+      return this._matrixCells.setCellText(cell, latex);
     },
     requestPlotInput(opt) {
       if (this.selectedTool !== 'graph' || (opt.e?.button !== undefined && opt.e.button !== 0)) return;
@@ -1271,8 +1284,11 @@ export default {
       this._ink.applyTheme();
     },
     selectedTool(newTool) {
+      // Picking the Formula tool while a matrix cell is selected edits that cell's formula.
+      const cell = newTool === 'formula' ? this._matrixCells?.activeCell() : null;
       this._eraser?.stopPenEraser();
       this.applyTool(newTool);
+      if (cell) this.requestMatrixCellFormula(cell);
     },
     selectionPanelSuspended() {
       this.refreshSelectionPanel();
