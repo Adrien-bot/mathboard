@@ -80,3 +80,50 @@ test('dragging a formula onto a matrix cell puts it in that cell, undone in one 
   const restored = state.objects.find((o) => o.latex === '\\sqrt{2}')
   expect(Math.abs(restored.left - formula.left)).toBeLessThan(2)
 })
+
+test('a long graph legend wraps onto several lines within the graph width', async ({ page }) => {
+  await gotoBoard(page)
+  await page.evaluate(() => window.__MATHBOARD_E2E__.createObjects([{
+    type: 'plot', syntax: 'latex-v1', latex: '\\sin(x)',
+    mathWindow: { xMin: -6, xMax: 6, yMin: -2, yMax: 2 }, frame: { width: 240, height: 160 },
+    axes: true, grid: true, left: 300, top: 120,
+    legend: 'The graph of $f(x) = \\sin(x)$ repeats every $2\\pi$, so it is periodic with period $2\\pi$',
+  }]))
+  const state = await waitForState(page, (s) => ofKind(s, 'plot')[0]?.fieldFormulaCount === 3)
+  const plot = ofKind(state, 'plot')[0]
+  // Three lines or more of legend under a 160 px frame, and no wider than the frame.
+  expect(plot.height).toBeGreaterThan(160 + 3 * 18)
+  // The frame border's stroke adds a few pixels.
+  expect(plot.width).toBeLessThanOrEqual(246)
+  await page.screenshot({ path: test.info().outputPath('graph-legend-wrapped.png') })
+})
+
+test('dragging a formula over a matrix cell highlights that cell', async ({ page }) => {
+  await gotoBoard(page)
+  await page.evaluate(() => window.__MATHBOARD_E2E__.createObjects([
+    { type: 'matrix', rows: 2, cols: 2, cells: [['1', '2'], ['3', '4']], left: 300, top: 150 },
+    { type: 'formula', latex: '\\pi', left: 600, top: 400 },
+  ]))
+  const state = await waitForState(page, (s) => ofKind(s, 'matrix').length === 1 && s.objects.some((o) => o.latex === '\\pi'))
+  const matrix = ofKind(state, 'matrix')[0]
+  const formula = state.objects.find((o) => o.latex === '\\pi')
+  const box = await canvasBox(page)
+  const target = { x: box.x + matrix.left + matrix.width * 0.72, y: box.y + matrix.top + matrix.height * 0.25 }
+  const pixel = () => page.evaluate(({ x, y }) => {
+    const canvas = document.querySelector('canvas.lower-canvas')
+    const rect = canvas.getBoundingClientRect()
+    const ratio = canvas.width / rect.width
+    return Array.from(canvas.getContext('2d').getImageData((x - rect.left) * ratio, (y - rect.top) * ratio, 1, 1).data)
+  }, { x: target.x + 12, y: target.y + 12 })
+  const before = await pixel()
+  await page.mouse.move(box.x + formula.left + formula.width / 2, box.y + formula.top + formula.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(target.x, target.y, { steps: 15 })
+  await expect.poll(async () => {
+    const [r, g, b] = await pixel()
+    return b - r
+  }).toBeGreaterThan(before[2] - before[0] + 5)
+  await page.screenshot({ path: test.info().outputPath('drag-highlight.png') })
+  await page.mouse.up()
+  await waitForState(page, (s) => ofKind(s, 'matrix')[0]?.matrixSpec.cells[0][1] === '\\pi')
+})
